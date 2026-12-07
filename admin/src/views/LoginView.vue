@@ -2,7 +2,7 @@
 import { ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { apiRequest } from '../api/client'
-import { MBanner, MButton, MCard, MIcon, MIconButton, MTextField } from '../m3'
+import { MBanner, MButton, MCard, MIconButton, MTextField } from '../m3'
 import { useAdminAuthStore } from '../stores/auth'
 import type { User } from '../types'
 
@@ -42,9 +42,11 @@ async function submitLogin() {
   <div class="flex min-h-dvh items-center justify-center bg-surface px-4 py-12">
     <MCard variant="elevated" padding="lg" class="w-full max-w-md">
       <div class="mb-6 flex items-center gap-3">
-        <span class="flex h-12 w-12 items-center justify-center rounded-xl bg-primary text-on-primary">
-          <MIcon name="shield" :size="26" :filled="true" />
-        </span>
+        <img
+          src="/hrbustnekohub.png"
+          alt="HRBUSTNekoHub Admin"
+          class="h-12 w-12 shrink-0 rounded-xl object-cover"
+        />
         <div>
           <h1 class="typescale-headline-sm text-on-surface">管理员登录</h1>
           <p class="typescale-body-sm text-on-surface-variant">仅限 HRBUSTNekoHub 管理员账号访问</p>

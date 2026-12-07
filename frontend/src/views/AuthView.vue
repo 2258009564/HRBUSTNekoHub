@@ -190,6 +190,11 @@ async function submitRegister() {
       :class="['w-full transition-[max-width] spring-spatial-default', mode === 'register' ? 'max-w-lg' : 'max-w-md']"
     >
       <div class="mb-6 text-center">
+        <img
+          src="/hrbustnekohub.png"
+          alt="HRBUSTNekoHub"
+          class="mx-auto mb-3 h-14 w-14 rounded-2xl object-cover shadow-sm"
+        />
         <h1 id="auth-heading" class="typescale-headline-sm text-on-surface">欢迎使用 HRBUSTNekoHub</h1>
         <p class="mt-1 typescale-body-md text-on-surface-variant">
           登录后即可免费下载全校学习资料

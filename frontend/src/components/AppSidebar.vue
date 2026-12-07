@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
-import { MIcon } from '../m3'
 import { useAuthStore } from '../stores/auth'
 import { useCatalogStore } from '../stores/catalog'
 import type { Major } from '../types'
@@ -77,9 +76,11 @@ onMounted(() => {
         to="/"
         class="flex min-w-0 items-center gap-2.5 rounded-full pr-2"
       >
-        <span class="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-primary text-on-primary">
-          <MIcon name="menu_book" :size="20" :filled="true" />
-        </span>
+        <img
+          src="/hrbustnekohub.png"
+          alt="HRBUSTNekoHub"
+          class="h-9 w-9 shrink-0 rounded-xl object-cover"
+        />
         <span class="truncate typescale-title-md text-on-surface">理工猫娘聚集地</span>
       </RouterLink>
     </div>

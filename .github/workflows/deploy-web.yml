@@ -1,0 +1,100 @@
+name: Deploy Web
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'frontend/**'
+      - '.github/workflows/deploy-web.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-web-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  WEB_DEPLOY_DIR: /opt/1panel/www/sites/hrbustnekohub.vodyanitsa.top/index/dist
+
+jobs:
+  deploy-web:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies and build web
+        working-directory: frontend
+        env:
+          VITE_API_BASE_URL: ${{ secrets.VITE_API_BASE_URL }}
+        run: |
+          npm ci
+          npm run build
+
+      - name: Package web dist
+        run: tar -czf /tmp/web-dist.tar.gz -C frontend/dist .
+
+      - name: Deploy web dist to 1Panel site
+        env:
+          SERVER_HOST: ${{ secrets.SERVER_HOST }}
+          SERVER_PORT: ${{ secrets.SERVER_PORT }}
+          SERVER_USER: ${{ secrets.SERVER_USER }}
+          SERVER_SSH_KEY: ${{ secrets.SERVER_SSH_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "${SERVER_HOST}" ] || [ -z "${SERVER_USER}" ] || [ -z "${SERVER_SSH_KEY}" ]; then
+            echo "::error::缺少必要的 GitHub Secrets：SERVER_HOST、SERVER_USER 或 SERVER_SSH_KEY"
+            exit 1
+          fi
+
+          SSH_PORT="${SERVER_PORT:-22}"
+          mkdir -p ~/.ssh
+          printf '%s\n' "${SERVER_SSH_KEY}" | tr -d '\r' > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+
+          REMOTE_TAR="/tmp/nekohub-web-dist-${GITHUB_RUN_ID}.tar.gz"
+          scp -i ~/.ssh/deploy_key -P "${SSH_PORT}" \
+            -o BatchMode=yes \
+            -o StrictHostKeyChecking=accept-new \
+            /tmp/web-dist.tar.gz "${SERVER_USER}@${SERVER_HOST}:${REMOTE_TAR}"
+
+          ssh -i ~/.ssh/deploy_key -p "${SSH_PORT}" \
+            -o BatchMode=yes \
+            -o StrictHostKeyChecking=accept-new \
+            -o ServerAliveInterval=30 \
+            -o ServerAliveCountMax=6 \
+            "${SERVER_USER}@${SERVER_HOST}" \
+            bash -s -- "${REMOTE_TAR}" "${WEB_DEPLOY_DIR}" "${GITHUB_RUN_ID}" <<'EOF'
+          set -euo pipefail
+          REMOTE_TAR="$1"
+          TARGET_DIR="$2"
+          RUN_ID="$3"
+          STAGE_DIR="/tmp/nekohub-web-stage-${RUN_ID}"
+          trap 'rm -rf "${STAGE_DIR}" "${REMOTE_TAR}"' EXIT
+
+          rm -rf "${STAGE_DIR}"
+          mkdir -p "${STAGE_DIR}" "${TARGET_DIR}"
+          tar -xzf "${REMOTE_TAR}" -C "${STAGE_DIR}"
+          chmod -R u=rwX,go=rX "${STAGE_DIR}"
+
+          if command -v rsync >/dev/null 2>&1; then
+            rsync -a --delete "${STAGE_DIR}/" "${TARGET_DIR}/"
+          else
+            find "${TARGET_DIR}" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
+            cp -a "${STAGE_DIR}/." "${TARGET_DIR}/"
+          fi
+          EOF
+
+      - name: Cleanup SSH key
+        if: always()
+        run: rm -f ~/.ssh/deploy_key /tmp/web-dist.tar.gz

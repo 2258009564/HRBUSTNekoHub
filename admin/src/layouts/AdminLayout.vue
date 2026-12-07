@@ -4,7 +4,6 @@ import { RouterView, useRoute, useRouter } from 'vue-router'
 import {
   MAvatar,
   MBreadcrumb,
-  MIcon,
   MMenu,
   MMenuItem,
   MNavigationBar,
@@ -72,9 +71,11 @@ function handleLogout() {
       <MTopAppBar :title="(route.meta.title as string) ?? '管理控制台'">
         <template #leading>
           <span class="flex items-center gap-3 pr-2">
-            <span class="flex h-10 w-10 items-center justify-center rounded-xl bg-primary text-on-primary">
-              <MIcon name="shield" :size="22" :filled="true" />
-            </span>
+            <img
+              src="/hrbustnekohub.png"
+              alt="HRBUSTNekoHub Admin"
+              class="h-10 w-10 shrink-0 rounded-xl object-cover"
+            />
             <span class="hidden flex-col sm:flex">
               <span class="typescale-title-md text-on-surface">HRBUSTNekoHub Admin</span>
               <span class="typescale-body-sm text-on-surface-variant">独立管理控制台</span>

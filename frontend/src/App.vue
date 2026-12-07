@@ -6,7 +6,6 @@ import UploadDialog from './components/UploadDialog.vue'
 import {
   MAvatar,
   MButton,
-  MIcon,
   MIconButton,
   MNavigationDrawer,
   MSnackbarHost,
@@ -196,9 +195,11 @@ watch(
             to="/"
             class="flex min-w-0 items-center gap-2 rounded-full sm:gap-2.5 sm:pr-2"
           >
-            <span class="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-primary text-on-primary sm:h-9 sm:w-9">
-              <MIcon name="menu_book" :size="18" :filled="true" />
-            </span>
+            <img
+              src="/hrbustnekohub.png"
+              alt="HRBUSTNekoHub"
+              class="h-8 w-8 shrink-0 rounded-xl object-cover sm:h-9 sm:w-9"
+            />
             <span class="truncate typescale-title-sm text-on-surface sm:typescale-title-md">
               理工猫娘聚集地
             </span>
@@ -210,9 +211,11 @@ watch(
                 to="/"
                 class="flex min-w-0 items-center gap-2 rounded-full"
               >
-                <span class="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-primary text-on-primary">
-                  <MIcon name="menu_book" :size="18" :filled="true" />
-                </span>
+                <img
+                  src="/hrbustnekohub.png"
+                  alt="HRBUSTNekoHub"
+                  class="h-8 w-8 shrink-0 rounded-xl object-cover"
+                />
                 <span class="truncate typescale-title-sm text-on-surface">
                   理工猫娘聚集地
                 </span>
@@ -233,9 +236,11 @@ watch(
                   to="/"
                   class="flex min-w-0 items-center gap-2.5 rounded-full pr-2"
                 >
-                  <span class="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-primary text-on-primary">
-                    <MIcon name="menu_book" :size="20" :filled="true" />
-                  </span>
+                  <img
+                    src="/hrbustnekohub.png"
+                    alt="HRBUSTNekoHub"
+                    class="h-9 w-9 shrink-0 rounded-xl object-cover"
+                  />
                   <span class="truncate typescale-title-md text-on-surface">
                     理工猫娘聚集地
                   </span>
@@ -359,9 +364,11 @@ watch(
           class="flex min-w-0 items-center gap-2.5 rounded-full pr-2"
           @click="catalog.drawerOpen = false"
         >
-          <span class="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-primary text-on-primary">
-            <MIcon name="menu_book" :size="20" :filled="true" />
-          </span>
+          <img
+            src="/hrbustnekohub.png"
+            alt="HRBUSTNekoHub"
+            class="h-9 w-9 shrink-0 rounded-xl object-cover"
+          />
           <span class="truncate typescale-title-md text-on-surface">理工猫娘聚集地</span>
         </RouterLink>
       </template>
