@@ -1,0 +1,234 @@
+# HRBUSTNekoHub（理工猫娘聚集地）
+
+面向哈尔滨理工大学的课程学习资料共享平台，采用 **Go 后端 + PostgreSQL + S3/Cloudflare R2 多号存储池直传 + Vue 3 双端（用户端 / 独立管理后台）** 架构设计，前后端完全分离，界面基于自研 **Material Design 3 Expressive (`m3`)** 组件与设计令牌系统构建。
+
+---
+
+## 核心特性
+
+### 1. 专业与课程目录体系
+- **幂等预置数据**：后端启动时通过 `AutoMigrate` 自动建表，并幂等写入覆盖全校各学院的 **70 个本科专业**、**公共基础与通识（`GENERAL`）** 分类以及 **35 门常见公共基础课/专业课**（见 [`backend/internal/seed/seed.go`](backend/internal/seed/seed.go)）。
+- **多维度筛选与搜索**：支持按学院、专业、年级（大一～大四、通用）及关键词检索，支持游客匿名浏览目录（不暴露下载链接）。
+- **社区共建目录**：已认证且未被禁言的用户可在上传流程中补充缺失的自定义专业与课程。
+
+### 2. S3 / Cloudflare R2 多存储桶池与客户端直传/直下
+- **多账号容量池调度**：支持通过 `S3_POOL_JSON` 配置多个 S3 兼容存储桶（例如多个 10GB 免费额度的 Cloudflare R2 账号），也可通过单桶环境变量回退配置；上传时自动选择剩余配额（`quota_bytes - used_bytes`）最充裕的启用存储桶。
+- **浏览器直传对象存储**：上传请求先向后端申请 15 分钟有效期的预签名 `PUT` URL，由浏览器直传至对象存储，完成后调用确认接口执行 `HeadObject` 校验并原子更新资料状态与存储桶已用容量。
+- **限时临时签名下载**：下载接口按次签发短期预签名 `GET` URL（默认 `60` 秒，支持在 `15~600` 秒范围内配置），响应附带 `attachment` 下载头与 `private, no-store` 缓存控制，避免固定直链泄露与后端带宽中转，并内置下载频控（单用户每分钟最多 15 次、同一资料 5 秒冷却）。
+- **格式与大小限制**：默认单文件上限 `100MB`（可通过 `MAX_UPLOAD_SIZE_MB` 调整），支持 `.pdf`、`.doc`、`.docx`、`.ppt`、`.pptx`、`.xls`、`.xlsx`、`.zip`、`.rar`、`.7z`、`.md`、`.txt`、`.png`、`.jpg`、`.jpeg`。
+
+### 3. 账号体系与分级权限
+- **邮箱验证码注册与 JWT 认证**：支持基于 SMTP TLS（默认适配 QQ 邮箱 `smtp.qq.com:465`）发送 6 位注册验证码（10 分钟有效、60 秒防刷限制），配合 `JWT` 完成会话鉴权。
+- **细粒度状态与权限隔离**：支持 `verified`、`verified_banned`、`banned`、`none` 状态徽章：
+  - **游客**：浏览公开目录与资料详情。
+  - **登录用户（含被禁言用户）**：下载资料、提交举报、管理个人资料与自己上传的资料。
+  - **已认证且未禁言用户**：上传学习资料、创建自定义专业与课程。
+  - **管理员**：访问独立管理后台执行全量审核与运维操作。
+
+### 4. 独立管理控制台（`admin/`）
+- **举报审核**：查看并单个/批量处理用户举报（支持内容不符 `mismatch`、侵权 `copyright`、垃圾广告 `spam`、违法违规 `illegal`、其他 `other`），可执行删档或驳回。
+- **资料管理**：全局检索、按状态筛选、单个或批量删除资料并同步清理对象存储文件与释放存储桶配额。
+- **用户治理**：按用户列表管理认证状态（`verify`）与禁言状态（`ban`）。
+- **R2 多号池运维**：在线新增存储桶、调整启停与配额上限，支持按活跃资料重新核算实际已用字节数（`recalculate`）。
+- **课程批量导入**：支持通过 JSON 数组批量导入课程数据。
+
+### 5. Material Design 3 Expressive (`m3`) 与主题系统
+- **统一设计语言**：以 `#4355B9` 为品牌种子色，提供浅色/暗色模式切换、系统配色跟随与首屏防闪白脚本。
+- **组件单向同步**：用户端（`frontend/src/m3`）与管理台（`admin/src/m3`）各自保留独立依赖树，可通过 [`scripts/sync-m3.mjs`](scripts/sync-m3.mjs) 按文件 SHA-256 哈希增量同步，避免双端漂移。
+
+---
+
+## 技术栈
+
+| 模块 | 技术选型 | 说明 |
+| --- | --- | --- |
+| **后端服务** | Go 1.25 · Gin · GORM · AWS SDK Go v2 · `golang-jwt/jwt/v5` | REST API、JWT 鉴权、S3 预签名、SMTP 邮件与种子数据初始化 |
+| **数据库** | PostgreSQL 16 (`postgres:16-alpine`) | 持久化用户、验证码、专业/课程、存储桶池、资料与举报记录 |
+| **对象存储** | Cloudflare R2 / MinIO / 任意 S3 兼容服务 | 支持多账号存储池负载均衡与浏览器直传/直下 |
+| **用户端前端** | Vue 3.5 · TypeScript 5.7 · Vite 5 · Tailwind CSS v4 · Pinia · Vue Router | 资料目录检索、分步直传弹窗、个人中心、M3E 组件库 |
+| **管理后台** | Vue 3.5 · TypeScript 5.7 · Vite 5 · Tailwind CSS v4 · Pinia · Vue Router | 举报审核、资料管理、用户治理、存储桶池与课程批量导入 |
+| **容器化** | Docker · Docker Compose | 一键编排 PostgreSQL 与 Go 后端服务 |
+
+---
+
+## 目录结构
+
+```text
+HRBUSTNekoHub/
+├── admin/                  # 独立管理控制台（Vue 3 + Vite，默认开发端口 5174）
+│   ├── src/api/            # 管理端 API 封装
+│   ├── src/layouts/        # 管理端导航壳（MNavigationRail / MTopAppBar）
+│   ├── src/m3/             # 同步自 frontend/src/m3 的 M3E 组件与设计令牌
+│   └── src/views/          # 举报审核、资料管理、用户、存储池、课程导入页面
+├── backend/                # Go 后端服务（默认容器端口 8080，Compose 映射 18086）
+│   ├── cmd/server/         # 服务入口（迁移、Seed、路由启动）
+│   ├── internal/config/    # 环境变量与存储池种子解析
+│   ├── internal/handler/   # 认证、目录、资料直传/下载、管理台接口处理器
+│   ├── internal/middleware/# JWT 鉴权、认证/禁言/管理员守卫、CORS 中间件
+│   ├── internal/model/     # GORM 数据模型定义
+│   ├── internal/pkg/       # jwtutil / mailer / s3util 多桶池工具
+│   ├── internal/router/    # Gin 路由注册
+│   ├── internal/seed/      # 专业、课程、初始管理员与存储桶幂等初始化
+│   └── Dockerfile          # 多阶段 Alpine 构建配置
+├── frontend/               # 用户端 Web 应用（Vue 3 + Vite，默认开发端口 5173）
+│   ├── scripts/            # M3E 色板与弹簧动效生成脚本（gen-palette.mjs）
+│   └── src/                # 目录侧边栏、资料列表、直传弹窗、认证与个人资料页
+├── scripts/
+│   └── sync-m3.mjs         # 将 frontend/src/m3 增量同步至 admin/src/m3
+├── .env.example            # 环境变量模板
+├── .gitignore              # Git 忽略规则
+├── docker-compose.yml      # PostgreSQL + Backend 容器编排
+├── LICENSE                 # MIT 开源许可证
+└── README.md
+```
+
+---
+
+## 快速开始
+
+### 前置依赖
+- **Docker** 与 **Docker Compose**（推荐用于启动 PostgreSQL 与后端）
+- **Node.js**（18+ / 20+）与 `npm`（用于启动或构建 `frontend` 与 `admin`）
+- **Go 1.25+**（仅在宿主机直接运行后端或执行后端单元测试时需要）
+- **S3 兼容对象存储**（如 Cloudflare R2、MinIO 等，若使用浏览器直传需在存储桶配置对应前端域名的 CORS 规则，放行 `PUT` / `GET` / `HEAD`）
+
+### 1. 准备环境变量
+
+复制环境变量模板并按实际情况修改配置：
+
+```bash
+cp .env.example .env
+```
+
+Windows PowerShell：
+
+```powershell
+Copy-Item .env.example .env
+```
+
+关键配置项说明（完整列表见 [`.env.example`](.env.example)）：
+
+| 变量名 | 默认值 / 示例 | 说明 |
+| --- | --- | --- |
+| `POSTGRES_USER` / `POSTGRES_PASSWORD` / `POSTGRES_DB` | `nekohub` | PostgreSQL 账号、密码与库名 |
+| `APP_PORT` / `APP_ENV` | `8080` / `development` | 后端监听端口与运行模式（`production` 启用 Gin Release 模式） |
+| `JWT_SECRET` | — | JWT 签名密钥，**生产环境务必替换为高强度随机字符串** |
+| `CORS_ALLOW_ORIGINS` | `http://localhost:5173,...` | 逗号分隔的允许跨域来源列表 |
+| `ADMIN_EMAIL` / `ADMIN_PASSWORD` / `ADMIN_NICKNAME` | `admin@hrbust-nekohub.local` | 首次启动幂等创建的管理员账号，**生产环境务必修改密码** |
+| `SMTP_HOST` / `SMTP_PORT` / `SMTP_USE_TLS` | `smtp.qq.com` / `465` / `true` | 注册邮箱验证码 SMTP 配置 |
+| `SMTP_USERNAME` / `SMTP_PASSWORD` / `SMTP_FROM` | — | 发信邮箱账号与授权码（未配置时注册发送验证码将返回不可用） |
+| `S3_POOL_JSON` | — | 多桶存储池 JSON 数组配置（推荐用于多个 R2 账号池） |
+| `S3_ENDPOINT` / `S3_REGION` / `S3_BUCKET` / `S3_ACCESS_KEY_ID` / `S3_SECRET_ACCESS_KEY` | — | `S3_POOL_JSON` 为空时的单桶回退配置 |
+| `S3_FORCE_PATH_STYLE` / `S3_DEFAULT_QUOTA_BYTES` | `false` / `10200547328` | 是否启用 Path-Style（MinIO 常需 `true`）及默认桶配额（约 `9.5 GiB`） |
+| `MAX_UPLOAD_SIZE_MB` | `100` | 单文件上传大小上限（MB） |
+| `DOWNLOAD_URL_TTL_SECONDS` | `60` | 预签名下载链接有效期（秒，限定在 `15~600`） |
+
+> [!NOTE]
+> 配置多个 Cloudflare R2 存储桶时，可在 `S3_POOL_JSON` 中填入 JSON 数组，每项包含 `id`、`name`、`endpoint`、`region`、`bucket`、`access_key_id`、`secret_access_key`、`quota_bytes`、`enabled` 等字段。
+
+### 2. 启动 PostgreSQL 与后端服务（Docker Compose）
+
+在仓库根目录执行：
+
+```bash
+docker compose up -d --build
+```
+
+默认端口映射：
+- **PostgreSQL**：`127.0.0.1:25432` -> 容器内 `5432`
+- **Backend API**：`0.0.0.0:18086` -> 容器内 `8080`
+
+验证后端健康状态：
+
+```bash
+curl http://localhost:18086/api/health
+```
+
+> [!TIP]
+> 若需要在本地直接调试 Go 后端而不重建后端镜像，可仅启动数据库容器 `docker compose up -d postgres`。由于后端直接通过 `os.Getenv` 读取环境变量，本地运行 `go run ./cmd/server` 前需自行将 `.env` 导入当前 Shell 环境（若需沿用前端 Vite 代理目标，请设置 `APP_PORT=18086`）。
+
+### 3. 启动用户端与管理控制台
+
+用户端和后台管理端在开发模式下均通过 Vite 将 `/api` 代理到 `http://localhost:18086`。
+
+**启动用户端（端口 `5173`）：**
+
+```bash
+cd frontend
+npm install
+npm run dev
+```
+
+**启动管理控制台（端口 `5174`）：**
+
+```bash
+cd admin
+npm install
+npm run dev
+```
+
+启动后访问：
+- 用户端：`http://localhost:5173`
+- 管理后台：`http://localhost:5174`（使用 `.env` 中配置的 `ADMIN_EMAIL` 与 `ADMIN_PASSWORD` 登录）
+
+> [!NOTE]
+> 独立构建部署前端静态产物时，如接口域名与前端不同源，可通过构建时环境变量 `VITE_API_BASE_URL` 指定后端基础地址，并在后端 `CORS_ALLOW_ORIGINS` 中加入前端访问域名。
+
+---
+
+## 常用开发命令
+
+### M3E 组件与设计令牌
+- **同步 `frontend/src/m3` 到 `admin/src/m3`**（修改公共组件后执行）：
+  ```bash
+  node scripts/sync-m3.mjs
+  # 或在 frontend / admin 目录中执行：
+  npm run sync:m3
+  ```
+- **重新生成 M3E 色板与动效令牌**：
+  ```bash
+  cd frontend
+  npm run gen:tokens
+  ```
+
+### 类型检查与生产构建
+
+```bash
+# 用户端类型检查与构建
+cd frontend
+npm run type-check
+npm run build
+
+# 管理端类型检查与构建
+cd admin
+npm run type-check
+npm run build
+```
+
+### 后端单元测试
+
+```bash
+cd backend
+go test ./...
+```
+
+---
+
+## API 概览
+
+所有后端接口统一挂载在 `/api` 前缀下（完整路由定义见 [`backend/internal/router/router.go`](backend/internal/router/router.go)）：
+
+| 分组 | 权限要求 | 主要端点 |
+| --- | --- | --- |
+| **健康检查** | 公开 | `GET /api/health` |
+| **公开目录** | 公开 | `GET /api/majors`、`GET /api/courses`、`GET /api/materials`、`GET /api/materials/:id` |
+| **账号认证** | 公开 | `POST /api/auth/send-code`、`POST /api/auth/register`、`POST /api/auth/login` |
+| **登录用户** | 已登录（含禁言） | `GET /api/auth/me`、`PATCH /api/auth/profile`、`GET /api/my/materials`、`DELETE /api/materials/:id`、`POST /api/materials/:id/download`、`POST /api/materials/:id/report` |
+| **资料贡献** | 已认证且未禁言 | `POST /api/majors`、`POST /api/courses`、`POST /api/materials/presign-upload`、`POST /api/materials/:id/confirm` |
+| **管理后台** | 管理员（`admin`） | `GET /api/admin/materials`、`DELETE /api/admin/materials/:id`、`POST /api/admin/materials/batch-delete`、`GET /api/admin/reports`、`POST /api/admin/reports/:id/resolve`、`POST /api/admin/reports/batch-resolve`、`GET /api/admin/users`、`PATCH /api/admin/users/:id/verify`、`PATCH /api/admin/users/:id/ban`、`GET/POST /api/admin/buckets`、`PATCH /api/admin/buckets/:id`、`POST /api/admin/buckets/:id/recalculate`、`POST /api/admin/courses/import` |
+
+---
+
+## 开源许可
+
+本项目基于 [MIT License](./LICENSE) 开源。
