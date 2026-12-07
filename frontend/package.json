@@ -1,0 +1,28 @@
+{
+  "name": "hrbust-nekohub-frontend",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vue-tsc --noEmit && vite build",
+    "type-check": "vue-tsc --noEmit",
+    "preview": "vite preview",
+    "gen:tokens": "node scripts/gen-palette.mjs",
+    "sync:m3": "node ../scripts/sync-m3.mjs"
+  },
+  "dependencies": {
+    "material-symbols": "^0.50.0",
+    "pinia": "^2.3.1",
+    "vue": "^3.5.13",
+    "vue-router": "^4.5.0"
+  },
+  "devDependencies": {
+    "@material/material-color-utilities": "^0.4.0",
+    "@tailwindcss/vite": "^4.0.9",
+    "@vitejs/plugin-vue": "^5.2.1",
+    "tailwindcss": "^4.0.9",
+    "typescript": "^5.7.3",
+    "vue-tsc": "^2.2.4"
+  }
+}

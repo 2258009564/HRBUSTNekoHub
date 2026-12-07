@@ -1,0 +1,70 @@
+import { createRouter, createWebHistory } from 'vue-router'
+import { setUnauthorizedHandler } from '../api/client'
+import { useAuthStore } from '../stores/auth'
+
+const APP_TITLE = '理工猫娘聚集地'
+
+const router = createRouter({
+  history: createWebHistory(),
+  routes: [
+    {
+      path: '/',
+      name: 'home',
+      component: () => import('../views/HomeView.vue'),
+      meta: { title: '资料目录' },
+    },
+    {
+      path: '/auth',
+      name: 'auth',
+      component: () => import('../views/AuthView.vue'),
+      meta: { title: '登录与注册' },
+    },
+    {
+      path: '/profile',
+      name: 'profile',
+      component: () => import('../views/ProfileView.vue'),
+      meta: { title: '个人资料' },
+    },
+    ...(import.meta.env.DEV
+      ? [
+          {
+            path: '/m3',
+            name: 'm3-gallery',
+            component: () => import('../m3/GalleryView.vue'),
+            meta: { title: 'M3E 组件预览' },
+          },
+        ]
+      : []),
+    {
+      path: '/:pathMatch(.*)*',
+      name: 'not-found',
+      component: () => import('../views/NotFoundView.vue'),
+      meta: { title: '页面不存在' },
+    },
+  ],
+})
+
+router.beforeEach(async (to) => {
+  const auth = useAuthStore()
+  if (!auth.initialized) {
+    await auth.fetchMe()
+  }
+  if (to.meta.requiresAuth && !auth.isLoggedIn) {
+    return { name: 'auth', query: { redirect: to.fullPath } }
+  }
+  return true
+})
+
+router.afterEach((to) => {
+  const pageTitle = typeof to.meta.title === 'string' ? to.meta.title : ''
+  document.title = pageTitle ? `${pageTitle} · ${APP_TITLE}` : APP_TITLE
+})
+
+setUnauthorizedHandler(() => {
+  const auth = useAuthStore()
+  if (!auth.token) return
+  auth.logout()
+  router.push({ name: 'auth', query: { redirect: router.currentRoute.value.fullPath } })
+})
+
+export default router

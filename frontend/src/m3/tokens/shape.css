@@ -1,0 +1,16 @@
+/*!
+ * M3 / M3E 形状尺度（圆角）
+ * M3E 在 M3 的 4/8/12/16/28dp 之外新增 20/32/48dp 三档，用于大容器与 hero 区域。
+ */
+:root {
+  --md-sys-shape-corner-none: 0px;
+  --md-sys-shape-corner-xs: 4px;
+  --md-sys-shape-corner-sm: 8px;
+  --md-sys-shape-corner-md: 12px;
+  --md-sys-shape-corner-lg: 16px;
+  --md-sys-shape-corner-lg-increased: 20px;
+  --md-sys-shape-corner-xl: 28px;
+  --md-sys-shape-corner-xl-increased: 32px;
+  --md-sys-shape-corner-xxl: 48px;
+  --md-sys-shape-corner-full: 9999px;
+}

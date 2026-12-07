@@ -1,0 +1,74 @@
+/**
+ * 徽章与状态映射。
+ *
+ * 后端新增了 badge 枚举字段（verified / verified_banned / banned / none），
+ * 前端按枚举决定图标与色调，文案仍用后端返回的 badge_label。
+ * 为兼容旧响应，badge 缺失时按 badge_label 文案兜底推断。
+ */
+import type { Tone } from './tones'
+
+export type BadgeKind = 'verified' | 'verified_banned' | 'banned' | 'none'
+
+export interface BadgeMeta {
+  kind: BadgeKind
+  label: string
+  icon: string
+  tone: Tone
+}
+
+const BADGE_META: Record<BadgeKind, { icon: string; tone: Tone; fallbackLabel: string }> = {
+  verified: { icon: 'verified', tone: 'success', fallbackLabel: '已认证' },
+  verified_banned: { icon: 'warning', tone: 'warning', fallbackLabel: '已认证 · 禁言' },
+  banned: { icon: 'block', tone: 'error', fallbackLabel: '已禁言' },
+  none: { icon: 'person', tone: 'neutral', fallbackLabel: '未认证' },
+}
+
+const LABEL_TO_KIND: Record<string, BadgeKind> = {
+  已认证: 'verified',
+  '已认证 · 禁言': 'verified_banned',
+  已禁言: 'banned',
+  未认证: 'none',
+}
+
+export function resolveBadge(badge?: string | null, label?: string | null): BadgeMeta {
+  const kind: BadgeKind =
+    (badge && badge in BADGE_META ? (badge as BadgeKind) : undefined) ??
+    (label ? LABEL_TO_KIND[label.trim()] : undefined) ??
+    'none'
+  const meta = BADGE_META[kind]
+  return { kind, icon: meta.icon, tone: meta.tone, label: label?.trim() || meta.fallbackLabel }
+}
+
+/* ------------------------------------------------------------------ 举报状态 */
+
+export type ReportStatus = 'pending' | 'resolved_deleted' | 'dismissed'
+
+export interface StatusMeta {
+  label: string
+  icon: string
+  tone: Tone
+}
+
+export const REPORT_STATUS_META: Record<ReportStatus, StatusMeta> = {
+  pending: { label: '待处理', icon: 'schedule', tone: 'warning' },
+  resolved_deleted: { label: '已删资料', icon: 'delete', tone: 'error' },
+  dismissed: { label: '已驳回', icon: 'check', tone: 'neutral' },
+}
+
+export function resolveReportStatus(status?: string | null): StatusMeta {
+  return REPORT_STATUS_META[(status as ReportStatus) ?? 'pending'] ?? REPORT_STATUS_META.pending
+}
+
+/* ------------------------------------------------------------------ 资料状态 */
+
+export type MaterialStatus = 'pending' | 'active' | 'deleted'
+
+export const MATERIAL_STATUS_META: Record<MaterialStatus, StatusMeta> = {
+  pending: { label: '待确认', icon: 'schedule', tone: 'warning' },
+  active: { label: '已发布', icon: 'check_circle', tone: 'success' },
+  deleted: { label: '已删除', icon: 'delete', tone: 'error' },
+}
+
+export function resolveMaterialStatus(status?: string | null): StatusMeta {
+  return MATERIAL_STATUS_META[(status as MaterialStatus) ?? 'active'] ?? MATERIAL_STATUS_META.active
+}

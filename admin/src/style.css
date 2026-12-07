@@ -1,0 +1,8 @@
+@layer theme, base, m3, components, utilities;
+
+@import 'tailwindcss';
+@import 'material-symbols/outlined.css';
+@import './m3/theme.css';
+@import './m3/base.css';
+@import './m3/animations.css';
+@import './m3/controls.css';

@@ -1,0 +1,79 @@
+import { createRouter, createWebHistory } from 'vue-router'
+import { setUnauthorizedHandler } from '../api/client'
+import { useAdminAuthStore } from '../stores/auth'
+
+const router = createRouter({
+  history: createWebHistory(),
+  routes: [
+    { path: '/login', name: 'login', component: () => import('../views/LoginView.vue') },
+    {
+      path: '/',
+      component: () => import('../layouts/AdminLayout.vue'),
+      meta: { requiresAdmin: true },
+      children: [
+        { path: '', redirect: { name: 'reports' } },
+        {
+          path: 'reports',
+          name: 'reports',
+          component: () => import('../views/ReportsView.vue'),
+          meta: { title: '举报审核' },
+        },
+        {
+          path: 'materials',
+          name: 'materials',
+          component: () => import('../views/MaterialsView.vue'),
+          meta: { title: '资料管理' },
+        },
+        {
+          path: 'users',
+          name: 'users',
+          component: () => import('../views/UsersView.vue'),
+          meta: { title: '用户认证与禁言' },
+        },
+        {
+          path: 'buckets',
+          name: 'buckets',
+          component: () => import('../views/BucketsView.vue'),
+          meta: { title: 'R2 多号池' },
+        },
+        {
+          path: 'courses',
+          name: 'courses',
+          component: () => import('../views/CoursesImportView.vue'),
+          meta: { title: '课程导入' },
+        },
+      ],
+    },
+    ...(import.meta.env.DEV
+      ? [{ path: '/m3', name: 'm3-gallery', component: () => import('../m3/GalleryView.vue') }]
+      : []),
+    {
+      path: '/:pathMatch(.*)*',
+      name: 'not-found',
+      component: () => import('../views/NotFoundView.vue'),
+    },
+  ],
+})
+
+router.beforeEach(async (to) => {
+  const auth = useAdminAuthStore()
+  if (!auth.initialized) {
+    await auth.fetchMe()
+  }
+  if (to.meta.requiresAdmin && !auth.isAdmin) {
+    return { name: 'login' }
+  }
+  if (to.name === 'login' && auth.isAdmin) {
+    return { name: 'reports' }
+  }
+  return true
+})
+
+setUnauthorizedHandler(() => {
+  const auth = useAdminAuthStore()
+  if (!auth.token) return
+  auth.logout()
+  router.push({ name: 'login' })
+})
+
+export default router

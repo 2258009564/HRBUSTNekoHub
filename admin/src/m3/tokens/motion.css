@@ -1,0 +1,74 @@
+/*!
+ * 自动生成，请勿手改。
+ * 生成命令：node scripts/gen-palette.mjs
+ * 弹簧参数：M3 Expressive MotionScheme（spatial 阻尼 0.6/0.8/0.8 + 刚度 800/380/200，
+ * effects 临界阻尼 + 刚度 3800/1600/800），按 1ms 步长求解并采样为 CSS linear()。
+ * linear() 需要 Chrome 113+ / Firefox 112+ / Safari 17.2+，不支持时回退到标准缓动。
+ */
+:root {
+  --md-sys-motion-spring-spatial-fast: linear(0, 0.0206 2.08%, 0.0754 4.17%, 0.1544 6.25%, 0.2492 8.33%, 0.3524 10.42%, 0.458 12.50%, 0.5613 14.58%, 0.6588 16.67%, 0.7479 18.75%, 0.8269 20.83%, 0.895 22.92%, 0.952 25.00%, 0.9981 27.08%, 1.0338 29.17%, 1.0603 31.25%, 1.0783 33.33%, 1.0893 35.42%, 1.0942 37.50%, 1.0943 39.58%, 1.0906 41.67%, 1.0842 43.75%, 1.0759 45.83%, 1.0665 47.92%, 1.0565 50.00%, 1.0465 52.08%, 1.037 54.17%, 1.0281 56.25%, 1.0201 58.33%, 1.0131 60.42%, 1.0072 62.50%, 1.0023 64.58%, 0.9984 66.67%, 0.9955 68.75%, 0.9934 70.83%, 0.992 72.92%, 0.9912 75.00%, 0.991 77.08%, 0.9912 79.17%, 0.9917 81.25%, 0.9924 83.33%, 0.9932 85.42%, 0.9942 87.50%, 0.9951 89.58%, 0.996 91.67%, 0.9969 93.75%, 0.9977 95.83%, 0.9984 97.92%, 1);
+  --md-sys-motion-spring-spatial-fast-duration: 360ms;
+  --md-sys-motion-spring-spatial-default: linear(0, 0.0142 2.08%, 0.0516 4.17%, 0.1056 6.25%, 0.1705 8.33%, 0.2419 10.42%, 0.3163 12.50%, 0.3909 14.58%, 0.4636 16.67%, 0.533 18.75%, 0.598 20.83%, 0.6579 22.92%, 0.7123 25.00%, 0.7611 27.08%, 0.8044 29.17%, 0.8423 31.25%, 0.8751 33.33%, 0.9033 35.42%, 0.9271 37.50%, 0.9471 39.58%, 0.9636 41.67%, 0.977 43.75%, 0.9877 45.83%, 0.9961 47.92%, 1.0026 50.00%, 1.0074 52.08%, 1.0108 54.17%, 1.0131 56.25%, 1.0144 58.33%, 1.0151 60.42%, 1.0151 62.50%, 1.0148 64.58%, 1.0141 66.67%, 1.0132 68.75%, 1.0122 70.83%, 1.0111 72.92%, 1.01 75.00%, 1.0088 77.08%, 1.0077 79.17%, 1.0067 81.25%, 1.0058 83.33%, 1.0049 85.42%, 1.0041 87.50%, 1.0034 89.58%, 1.0027 91.67%, 1.0022 93.75%, 1.0017 95.83%, 1.0013 97.92%, 1);
+  --md-sys-motion-spring-spatial-default-duration: 435ms;
+  --md-sys-motion-spring-spatial-slow: linear(0, 0.0142 2.08%, 0.0517 4.17%, 0.1057 6.25%, 0.1706 8.33%, 0.2421 10.42%, 0.3166 12.50%, 0.3912 14.58%, 0.464 16.67%, 0.5334 18.75%, 0.5984 20.83%, 0.6583 22.92%, 0.7127 25.00%, 0.7615 27.08%, 0.8047 29.17%, 0.8426 31.25%, 0.8755 33.33%, 0.9036 35.42%, 0.9274 37.50%, 0.9473 39.58%, 0.9638 41.67%, 0.9771 43.75%, 0.9878 45.83%, 0.9962 47.92%, 1.0027 50.00%, 1.0074 52.08%, 1.0108 54.17%, 1.0131 56.25%, 1.0144 58.33%, 1.0151 60.42%, 1.0151 62.50%, 1.0148 64.58%, 1.0141 66.67%, 1.0132 68.75%, 1.0122 70.83%, 1.0111 72.92%, 1.0099 75.00%, 1.0088 77.08%, 1.0077 79.17%, 1.0067 81.25%, 1.0057 83.33%, 1.0049 85.42%, 1.0041 87.50%, 1.0034 89.58%, 1.0027 91.67%, 1.0022 93.75%, 1.0017 95.83%, 1.0013 97.92%, 1);
+  --md-sys-motion-spring-spatial-slow-duration: 600ms;
+  --md-sys-motion-spring-effects-fast: linear(0, 0.0163 2.08%, 0.0576 4.17%, 0.1147 6.25%, 0.1807 8.33%, 0.2507 10.42%, 0.3214 12.50%, 0.3902 14.58%, 0.4558 16.67%, 0.5172 18.75%, 0.5737 20.83%, 0.6253 22.92%, 0.6718 25.00%, 0.7136 27.08%, 0.7508 29.17%, 0.7837 31.25%, 0.8128 33.33%, 0.8383 35.42%, 0.8606 37.50%, 0.8801 39.58%, 0.897 41.67%, 0.9117 43.75%, 0.9244 45.83%, 0.9353 47.92%, 0.9448 50.00%, 0.9529 52.08%, 0.9599 54.17%, 0.9658 56.25%, 0.9709 58.33%, 0.9753 60.42%, 0.979 62.50%, 0.9822 64.58%, 0.9849 66.67%, 0.9872 68.75%, 0.9892 70.83%, 0.9909 72.92%, 0.9923 75.00%, 0.9935 77.08%, 0.9945 79.17%, 0.9954 81.25%, 0.9961 83.33%, 0.9967 85.42%, 0.9972 87.50%, 0.9977 89.58%, 0.998 91.67%, 0.9983 93.75%, 0.9986 95.83%, 0.9988 97.92%, 1);
+  --md-sys-motion-spring-effects-fast-duration: 150ms;
+  --md-sys-motion-spring-effects-default: linear(0, 0.0163 2.08%, 0.0576 4.17%, 0.1145 6.25%, 0.1805 8.33%, 0.2504 10.42%, 0.3211 12.50%, 0.3899 14.58%, 0.4555 16.67%, 0.5168 18.75%, 0.5733 20.83%, 0.6249 22.92%, 0.6714 25.00%, 0.7132 27.08%, 0.7504 29.17%, 0.7834 31.25%, 0.8125 33.33%, 0.838 35.42%, 0.8604 37.50%, 0.8799 39.58%, 0.8968 41.67%, 0.9115 43.75%, 0.9242 45.83%, 0.9352 47.92%, 0.9446 50.00%, 0.9528 52.08%, 0.9597 54.17%, 0.9657 56.25%, 0.9708 58.33%, 0.9752 60.42%, 0.979 62.50%, 0.9822 64.58%, 0.9849 66.67%, 0.9872 68.75%, 0.9892 70.83%, 0.9908 72.92%, 0.9922 75.00%, 0.9934 77.08%, 0.9945 79.17%, 0.9953 81.25%, 0.9961 83.33%, 0.9967 85.42%, 0.9972 87.50%, 0.9976 89.58%, 0.998 91.67%, 0.9983 93.75%, 0.9986 95.83%, 0.9988 97.92%, 1);
+  --md-sys-motion-spring-effects-default-duration: 231ms;
+  --md-sys-motion-spring-effects-slow: linear(0, 0.0163 2.08%, 0.0577 4.17%, 0.1147 6.25%, 0.1807 8.33%, 0.2508 10.42%, 0.3215 12.50%, 0.3904 14.58%, 0.456 16.67%, 0.5173 18.75%, 0.5738 20.83%, 0.6254 22.92%, 0.672 25.00%, 0.7137 27.08%, 0.7509 29.17%, 0.7839 31.25%, 0.8129 33.33%, 0.8384 35.42%, 0.8607 37.50%, 0.8802 39.58%, 0.8971 41.67%, 0.9118 43.75%, 0.9244 45.83%, 0.9354 47.92%, 0.9448 50.00%, 0.9529 52.08%, 0.9599 54.17%, 0.9659 56.25%, 0.971 58.33%, 0.9753 60.42%, 0.9791 62.50%, 0.9822 64.58%, 0.985 66.67%, 0.9873 68.75%, 0.9892 70.83%, 0.9909 72.92%, 0.9923 75.00%, 0.9935 77.08%, 0.9945 79.17%, 0.9954 81.25%, 0.9961 83.33%, 0.9967 85.42%, 0.9972 87.50%, 0.9977 89.58%, 0.998 91.67%, 0.9983 93.75%, 0.9986 95.83%, 0.9988 97.92%, 1);
+  --md-sys-motion-spring-effects-slow-duration: 327ms;
+  --md-sys-motion-easing-emphasized: cubic-bezier(0.2, 0, 0, 1);
+  --md-sys-motion-easing-emphasized-decelerate: cubic-bezier(0.05, 0.7, 0.1, 1);
+  --md-sys-motion-easing-emphasized-accelerate: cubic-bezier(0.3, 0, 0.8, 0.15);
+  --md-sys-motion-easing-standard: cubic-bezier(0.2, 0, 0, 1);
+  --md-sys-motion-easing-standard-decelerate: cubic-bezier(0, 0, 0, 1);
+  --md-sys-motion-easing-standard-accelerate: cubic-bezier(0.3, 0, 1, 1);
+  --md-sys-motion-easing-linear: linear;
+  --md-sys-motion-duration-short1: 50ms;
+  --md-sys-motion-duration-short2: 100ms;
+  --md-sys-motion-duration-short3: 150ms;
+  --md-sys-motion-duration-short4: 200ms;
+  --md-sys-motion-duration-medium1: 250ms;
+  --md-sys-motion-duration-medium2: 300ms;
+  --md-sys-motion-duration-medium3: 350ms;
+  --md-sys-motion-duration-medium4: 400ms;
+  --md-sys-motion-duration-long1: 450ms;
+  --md-sys-motion-duration-long2: 500ms;
+  --md-sys-motion-duration-long3: 550ms;
+  --md-sys-motion-duration-long4: 600ms;
+  --md-sys-motion-duration-extra-long1: 700ms;
+  --md-sys-motion-duration-extra-long2: 800ms;
+  --md-sys-motion-duration-extra-long3: 900ms;
+  --md-sys-motion-duration-extra-long4: 1000ms;
+}
+
+/* 不支持 linear() 的浏览器：退回标准缓动，时长沿用弹簧的稳定时长 */
+@supports not (transition-timing-function: linear(0, 1)) {
+  :root {
+    --md-sys-motion-spring-spatial-fast: var(--md-sys-motion-easing-standard);
+    --md-sys-motion-spring-spatial-default: var(--md-sys-motion-easing-standard);
+    --md-sys-motion-spring-spatial-slow: var(--md-sys-motion-easing-standard);
+    --md-sys-motion-spring-effects-fast: var(--md-sys-motion-easing-standard);
+    --md-sys-motion-spring-effects-default: var(--md-sys-motion-easing-standard);
+    --md-sys-motion-spring-effects-slow: var(--md-sys-motion-easing-standard);
+  }
+}
+
+/* 用户要求减少动效：所有弹簧与时长收敛为瞬时变化 */
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --md-sys-motion-spring-spatial-fast: linear;
+    --md-sys-motion-spring-spatial-fast-duration: 1ms;
+    --md-sys-motion-spring-spatial-default: linear;
+    --md-sys-motion-spring-spatial-default-duration: 1ms;
+    --md-sys-motion-spring-spatial-slow: linear;
+    --md-sys-motion-spring-spatial-slow-duration: 1ms;
+    --md-sys-motion-spring-effects-fast: linear;
+    --md-sys-motion-spring-effects-fast-duration: 1ms;
+    --md-sys-motion-spring-effects-default: linear;
+    --md-sys-motion-spring-effects-default-duration: 1ms;
+    --md-sys-motion-spring-effects-slow: linear;
+    --md-sys-motion-spring-effects-slow-duration: 1ms;
+  }
+}

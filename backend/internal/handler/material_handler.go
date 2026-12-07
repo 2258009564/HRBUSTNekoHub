@@ -1,0 +1,584 @@
+package handler
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"hrbust-nekohub/internal/config"
+	"hrbust-nekohub/internal/middleware"
+	"hrbust-nekohub/internal/model"
+	"hrbust-nekohub/internal/pkg/s3util"
+	"net/http"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
+	"gorm.io/gorm"
+)
+
+var allowedExtensions = map[string]bool{
+	".pdf": true, ".doc": true, ".docx": true,
+	".ppt": true, ".pptx": true, ".xls": true, ".xlsx": true,
+	".zip": true, ".rar": true, ".7z": true,
+	".md": true, ".txt": true, ".png": true, ".jpg": true, ".jpeg": true,
+}
+
+type MaterialHandler struct {
+	db      *gorm.DB
+	cfg     *config.Config
+	s3Pool  *s3util.Pool
+	limiter *downloadLimiter
+}
+
+func NewMaterialHandler(db *gorm.DB, cfg *config.Config, pool *s3util.Pool) *MaterialHandler {
+	return &MaterialHandler{
+		db:      db,
+		cfg:     cfg,
+		s3Pool:  pool,
+		limiter: newDownloadLimiter(time.Now),
+	}
+}
+
+type downloadPair struct {
+	userID     uint
+	materialID uint64
+}
+
+type downloadLimiter struct {
+	mu       sync.Mutex
+	userHits map[uint][]time.Time
+	pairLast map[downloadPair]time.Time
+	nowFn    func() time.Time
+}
+
+func newDownloadLimiter(nowFn func() time.Time) *downloadLimiter {
+	if nowFn == nil {
+		nowFn = time.Now
+	}
+	return &downloadLimiter{
+		userHits: make(map[uint][]time.Time),
+		pairLast: make(map[downloadPair]time.Time),
+		nowFn:    nowFn,
+	}
+}
+
+const (
+	downloadPairCooldown = 5 * time.Second
+	downloadUserWindow   = time.Minute
+	downloadUserLimit    = 15
+)
+
+func (l *downloadLimiter) allow(userID uint, materialID uint64) (bool, string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	now := l.nowFn()
+	windowStart := now.Add(-downloadUserWindow)
+	pair := downloadPair{userID: userID, materialID: materialID}
+
+	if len(l.pairLast) > 2048 {
+		for k, ts := range l.pairLast {
+			if now.Sub(ts) >= downloadPairCooldown {
+				delete(l.pairLast, k)
+			}
+		}
+	}
+	if len(l.userHits) > 512 {
+		for uid, list := range l.userHits {
+			kept := list[:0]
+			for _, ts := range list {
+				if ts.After(windowStart) {
+					kept = append(kept, ts)
+				}
+			}
+			if len(kept) == 0 {
+				delete(l.userHits, uid)
+			} else {
+				l.userHits[uid] = kept
+			}
+		}
+	}
+
+	if last, ok := l.pairLast[pair]; ok && now.Sub(last) < downloadPairCooldown {
+		return false, "请勿短时间内重复获取同一资料的下载链接，请稍后再试"
+	}
+
+	recent := l.userHits[userID][:0]
+	for _, ts := range l.userHits[userID] {
+		if ts.After(windowStart) {
+			recent = append(recent, ts)
+		}
+	}
+	if len(recent) >= downloadUserLimit {
+		l.userHits[userID] = recent
+		return false, "获取下载链接过于频繁，请 1 分钟后再试"
+	}
+
+	l.userHits[userID] = append(recent, now)
+	l.pairLast[pair] = now
+	return true, ""
+}
+
+type materialPublicDTO struct {
+	ID                uint      `json:"id"`
+	Title             string    `json:"title"`
+	Description       string    `json:"description"`
+	MajorID           uint      `json:"major_id"`
+	College           string    `json:"college"`
+	MajorName         string    `json:"major_name"`
+	CourseID          *uint     `json:"course_id,omitempty"`
+	CourseName        string    `json:"course_name"`
+	Grade             int       `json:"grade"`
+	FileName          string    `json:"file_name"`
+	FileSize          int64     `json:"file_size"`
+	FileExt           string    `json:"file_ext"`
+	UploaderID        uint      `json:"uploader_id"`
+	UploaderNickname  string    `json:"uploader_nickname"`
+	UploaderVerified  bool      `json:"uploader_verified"`
+	UploaderBanned    bool      `json:"uploader_banned"`
+	UploaderBadge     string    `json:"uploader_badge"`
+	UploaderBadgeKind string    `json:"uploader_badge_kind"`
+	DownloadCount     int64     `json:"download_count"`
+	Status            string    `json:"status"`
+	CreatedAt         time.Time `json:"created_at"`
+}
+
+func toMaterialPublicDTO(m *model.Material) materialPublicDTO {
+	return materialPublicDTO{
+		ID:                m.ID,
+		Title:             m.Title,
+		Description:       m.Description,
+		MajorID:           m.MajorID,
+		College:           m.Major.College,
+		MajorName:         m.Major.Name,
+		CourseID:          m.CourseID,
+		CourseName:        m.CourseName,
+		Grade:             m.Grade,
+		FileName:          m.FileName,
+		FileSize:          m.FileSize,
+		FileExt:           m.FileExt,
+		UploaderID:        m.UploaderID,
+		UploaderNickname:  m.Uploader.Nickname,
+		UploaderVerified:  m.Uploader.IsVerified,
+		UploaderBanned:    m.Uploader.IsBanned,
+		UploaderBadge:     m.Uploader.BadgeLabel(),
+		UploaderBadgeKind: m.Uploader.BadgeKind(),
+		DownloadCount:     m.DownloadCount,
+		Status:            m.Status,
+		CreatedAt:         m.CreatedAt,
+	}
+}
+
+func (h *MaterialHandler) List(c *gin.Context) {
+	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
+	if page < 1 {
+		page = 1
+	}
+	pageSize, _ := strconv.Atoi(c.DefaultQuery("page_size", "20"))
+	if pageSize < 1 || pageSize > 50 {
+		pageSize = 20
+	}
+
+	college := strings.TrimSpace(c.Query("college"))
+	majorIDStr := strings.TrimSpace(c.Query("major_id"))
+	gradeStr := strings.TrimSpace(c.Query("grade"))
+	q := strings.TrimSpace(c.Query("q"))
+
+	query := h.db.Model(&model.Material{}).
+		Joins("JOIN majors ON majors.id = materials.major_id").
+		Where("materials.status = ?", model.MaterialStatusActive)
+
+	if college != "" {
+		query = query.Where("majors.college = ?", college)
+	}
+	if majorIDStr != "" {
+		if mid, err := strconv.ParseUint(majorIDStr, 10, 64); err == nil && mid > 0 {
+			query = query.Where("materials.major_id = ?", mid)
+		}
+	}
+	if gradeStr != "" {
+		if g, err := strconv.Atoi(gradeStr); err == nil && g >= 0 && g <= 4 {
+			query = query.Where("materials.grade = ?", g)
+		}
+	}
+	if q != "" {
+		like := "%" + q + "%"
+		query = query.Where("(materials.title ILIKE ? OR materials.course_name ILIKE ? OR materials.description ILIKE ?)", like, like, like)
+	}
+
+	var total int64
+	if err := query.Count(&total).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "查询资料总数失败"})
+		return
+	}
+
+	var rows []model.Material
+	if err := query.Preload("Major").Preload("Uploader").
+		Order("materials.created_at DESC").
+		Offset((page - 1) * pageSize).
+		Limit(pageSize).
+		Find(&rows).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "查询资料列表失败"})
+		return
+	}
+
+	items := make([]materialPublicDTO, 0, len(rows))
+	for i := range rows {
+		items = append(items, toMaterialPublicDTO(&rows[i]))
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"items":     items,
+		"total":     total,
+		"page":      page,
+		"page_size": pageSize,
+	})
+}
+
+func (h *MaterialHandler) Get(c *gin.Context) {
+	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "无效的资料 ID"})
+		return
+	}
+
+	var m model.Material
+	if err := h.db.Preload("Major").Preload("Uploader").
+		Where("id = ? AND status = ?", id, model.MaterialStatusActive).
+		First(&m).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			c.JSON(http.StatusNotFound, gin.H{"error": "资料不存在或已被删除"})
+			return
+		}
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "查询资料失败"})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"item": toMaterialPublicDTO(&m)})
+}
+
+func (h *MaterialHandler) ListMine(c *gin.Context) {
+	user := middleware.CurrentUser(c)
+	var rows []model.Material
+	if err := h.db.Preload("Major").Preload("Uploader").
+		Where("uploader_id = ? AND status != ?", user.ID, model.MaterialStatusDeleted).
+		Order("created_at DESC").
+		Find(&rows).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "获取我的上传失败"})
+		return
+	}
+	items := make([]materialPublicDTO, 0, len(rows))
+	for i := range rows {
+		items = append(items, toMaterialPublicDTO(&rows[i]))
+	}
+	c.JSON(http.StatusOK, gin.H{"items": items})
+}
+
+type presignUploadReq struct {
+	MajorID     uint   `json:"major_id" binding:"required"`
+	CourseID    *uint  `json:"course_id"`
+	CourseName  string `json:"course_name" binding:"required"`
+	Grade       int    `json:"grade"`
+	Title       string `json:"title"`
+	Description string `json:"description"`
+	FileName    string `json:"file_name" binding:"required"`
+	FileSize    int64  `json:"file_size" binding:"required"`
+	ContentType string `json:"content_type"`
+}
+
+func (h *MaterialHandler) PresignUpload(c *gin.Context) {
+	var req presignUploadReq
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "请完整填写课程信息并选择要上传的文件"})
+		return
+	}
+	if req.Grade < 0 || req.Grade > 4 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "年级必须为 0（通用）或 1~4（大一~大四）"})
+		return
+	}
+	if req.FileSize <= 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "请选择有效的文件"})
+		return
+	}
+	if req.FileSize > h.cfg.MaxUploadSizeBytes {
+		c.JSON(http.StatusBadRequest, gin.H{"error": fmt.Sprintf("文件大小不能超过 %dMB", h.cfg.MaxUploadSizeBytes/(1024*1024))})
+		return
+	}
+
+	safeName := filepath.Base(strings.TrimSpace(req.FileName))
+	ext := strings.ToLower(filepath.Ext(safeName))
+	if !allowedExtensions[ext] {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "不支持的文件格式: " + ext})
+		return
+	}
+
+	var major model.Major
+	if err := h.db.First(&major, req.MajorID).Error; err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "所选专业不存在"})
+		return
+	}
+
+	bucket, err := h.s3Pool.SelectBucketForUpload(c.Request.Context(), req.FileSize)
+	if err != nil {
+		status := http.StatusInternalServerError
+		msg := "上传服务暂不可用，请稍后再试"
+		if errors.Is(err, s3util.ErrNoAvailableBucket) {
+			status = http.StatusInsufficientStorage
+			msg = "当前可用上传空间不足，请联系管理员处理"
+		}
+		c.JSON(status, gin.H{"error": msg})
+		return
+	}
+
+	user := middleware.CurrentUser(c)
+	storageKey := fmt.Sprintf("materials/%d/%d/%s%s", req.MajorID, req.Grade, uuid.NewString(), ext)
+
+	uploadURL, err := h.s3Pool.PresignUpload(c.Request.Context(), bucket.ID, storageKey, req.ContentType, 15*time.Minute)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "上传初始化失败，请稍后重试"})
+		return
+	}
+
+	title := strings.TrimSpace(req.Title)
+	if title == "" {
+		title = strings.TrimSpace(strings.TrimSuffix(safeName, filepath.Ext(safeName)))
+		if title == "" {
+			title = safeName
+		}
+	}
+
+	mat := model.Material{
+		Title:       title,
+		Description: strings.TrimSpace(req.Description),
+		MajorID:     req.MajorID,
+		CourseID:    req.CourseID,
+		CourseName:  strings.TrimSpace(req.CourseName),
+		Grade:       req.Grade,
+		FileName:    safeName,
+		FileSize:    req.FileSize,
+		FileExt:     strings.TrimPrefix(ext, "."),
+		BucketID:    bucket.ID,
+		StorageKey:  storageKey,
+		UploaderID:  user.ID,
+		Status:      model.MaterialStatusPending,
+	}
+	if err := h.db.Create(&mat).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "保存资料信息失败，请重试"})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"material_id": mat.ID,
+		"upload_url":  uploadURL,
+		"bucket_id":   bucket.ID,
+	})
+}
+
+func (h *MaterialHandler) ConfirmUpload(c *gin.Context) {
+	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "无效的资料 ID"})
+		return
+	}
+	user := middleware.CurrentUser(c)
+
+	var mat model.Material
+	if err := h.db.First(&mat, id).Error; err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "资料记录不存在"})
+		return
+	}
+	if mat.UploaderID != user.ID && user.Role != model.RoleAdmin {
+		c.JSON(http.StatusForbidden, gin.H{"error": "无权操作此资料"})
+		return
+	}
+	if mat.Status == model.MaterialStatusActive {
+		c.JSON(http.StatusOK, gin.H{"message": "资料已发布", "material_id": mat.ID})
+		return
+	}
+	if mat.Status != model.MaterialStatusPending {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "资料状态不可确认"})
+		return
+	}
+
+	actualSize, err := h.s3Pool.HeadObject(c.Request.Context(), mat.BucketID, mat.StorageKey)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "未检测到已上传的文件，请重试上传"})
+		return
+	}
+	if actualSize > 0 {
+		mat.FileSize = actualSize
+	}
+
+	if err := h.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Model(&mat).Updates(map[string]any{
+			"status":    model.MaterialStatusActive,
+			"file_size": mat.FileSize,
+		}).Error; err != nil {
+			return err
+		}
+		return tx.Model(&model.StorageBucket{}).
+			Where("id = ?", mat.BucketID).
+			Update("used_bytes", gorm.Expr("used_bytes + ?", mat.FileSize)).Error
+	}); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "确认发布失败"})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"message":     "资料已发布",
+		"material_id": mat.ID,
+	})
+}
+
+// Download generates a short-lived pre-signed download URL (allowed for any logged-in user, including banned users).
+func (h *MaterialHandler) Download(c *gin.Context) {
+	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "无效的资料 ID"})
+		return
+	}
+
+	var mat model.Material
+	if err := h.db.Where("id = ? AND status = ?", id, model.MaterialStatusActive).First(&mat).Error; err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "资料不存在或已被删除"})
+		return
+	}
+
+	user := middleware.CurrentUser(c)
+	if user != nil && h.limiter != nil {
+		if ok, reason := h.limiter.allow(user.ID, id); !ok {
+			c.JSON(http.StatusTooManyRequests, gin.H{"error": reason})
+			return
+		}
+	}
+
+	ttl := h.cfg.DownloadURLTTL
+	if ttl <= 0 {
+		ttl = 60 * time.Second
+	}
+
+	url, err := h.s3Pool.PresignDownload(c.Request.Context(), mat.BucketID, mat.StorageKey, mat.FileName, ttl)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "获取下载链接失败，请稍后重试"})
+		return
+	}
+
+	_ = h.db.Model(&model.Material{}).Where("id = ?", mat.ID).
+		Update("download_count", gorm.Expr("download_count + 1")).Error
+
+	c.Header("Cache-Control", "no-store")
+	c.JSON(http.StatusOK, gin.H{
+		"download_url": url,
+		"file_name":    mat.FileName,
+		"expires_in":   int(ttl.Seconds()),
+		"expires_at":   time.Now().Add(ttl).UTC(),
+	})
+}
+
+func softDeleteMaterial(ctx context.Context, db *gorm.DB, pool *s3util.Pool, mat *model.Material, handledBy uint, reportNote string) error {
+	if mat.Status == model.MaterialStatusDeleted {
+		return nil
+	}
+
+	// Best-effort object removal in S3/R2 bucket; still mark deleted in DB if object already missing.
+	if mat.BucketID != "" && mat.StorageKey != "" && pool != nil {
+		_ = pool.DeleteObject(ctx, mat.BucketID, mat.StorageKey)
+	}
+
+	now := time.Now()
+	return db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		wasActive := mat.Status == model.MaterialStatusActive
+		if err := tx.Model(mat).Update("status", model.MaterialStatusDeleted).Error; err != nil {
+			return err
+		}
+		if wasActive && mat.BucketID != "" && mat.FileSize > 0 {
+			if err := tx.Model(&model.StorageBucket{}).
+				Where("id = ?", mat.BucketID).
+				Update("used_bytes", gorm.Expr("GREATEST(0, used_bytes - ?)", mat.FileSize)).Error; err != nil {
+				return err
+			}
+		}
+		return tx.Model(&model.Report{}).
+			Where("material_id = ? AND status = ?", mat.ID, model.ReportStatusPending).
+			Updates(map[string]any{
+				"status":     model.ReportStatusResolvedDeleted,
+				"handled_by": handledBy,
+				"handled_at": &now,
+				"admin_note": reportNote,
+			}).Error
+	})
+}
+
+// DeleteMine allows an uploader to remove their own material and reclaim bucket quota.
+func (h *MaterialHandler) DeleteMine(c *gin.Context) {
+	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "无效的资料 ID"})
+		return
+	}
+	user := middleware.CurrentUser(c)
+
+	var mat model.Material
+	if err := h.db.First(&mat, id).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			c.JSON(http.StatusNotFound, gin.H{"error": "资料不存在"})
+			return
+		}
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "查询资料失败"})
+		return
+	}
+	if mat.UploaderID != user.ID && user.Role != model.RoleAdmin {
+		c.JSON(http.StatusForbidden, gin.H{"error": "只能删除自己上传的资料"})
+		return
+	}
+	if mat.Status == model.MaterialStatusDeleted {
+		c.JSON(http.StatusOK, gin.H{"message": "资料已删除"})
+		return
+	}
+
+	if err := softDeleteMaterial(c.Request.Context(), h.db, h.s3Pool, &mat, user.ID, "上传者自行删除资料"); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "删除资料失败"})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"message": "资料已删除"})
+}
+
+type reportReq struct {
+	ReasonType string `json:"reason_type" binding:"required"`
+	Detail     string `json:"detail"`
+}
+
+func (h *MaterialHandler) Report(c *gin.Context) {
+	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "无效的资料 ID"})
+		return
+	}
+	var req reportReq
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "请选择举报原因"})
+		return
+	}
+
+	var mat model.Material
+	if err := h.db.Where("id = ? AND status = ?", id, model.MaterialStatusActive).First(&mat).Error; err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "资料不存在或已被删除"})
+		return
+	}
+
+	user := middleware.CurrentUser(c)
+	report := model.Report{
+		MaterialID: mat.ID,
+		ReporterID: user.ID,
+		ReasonType: strings.TrimSpace(req.ReasonType),
+		Detail:     strings.TrimSpace(req.Detail),
+		Status:     model.ReportStatusPending,
+	}
+	if err := h.db.Create(&report).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "提交举报失败"})
+		return
+	}
+	c.JSON(http.StatusCreated, gin.H{"message": "举报已提交，感谢反馈", "report_id": report.ID})
+}

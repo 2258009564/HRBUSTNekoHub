@@ -1,0 +1,29 @@
+/*!
+ * M3 间距尺度（4dp 基准）
+ * Tailwind 默认间距（0.25rem 步进）保持不变，避免影响既有布局与根字号缩放；
+ * 组件内部需要严格对齐 M3 间距时使用 --md-sys-space-* 或 p-s200 / gap-s300 这类工具类。
+ */
+:root {
+  --md-sys-space-unit: 8px;
+
+  --md-sys-space-0: 0px;
+  --md-sys-space-25: 2px;
+  --md-sys-space-50: 4px;
+  --md-sys-space-75: 6px;
+  --md-sys-space-100: 8px;
+  --md-sys-space-125: 10px;
+  --md-sys-space-150: 12px;
+  --md-sys-space-175: 14px;
+  --md-sys-space-200: 16px;
+  --md-sys-space-225: 18px;
+  --md-sys-space-250: 20px;
+  --md-sys-space-300: 24px;
+  --md-sys-space-350: 28px;
+  --md-sys-space-400: 32px;
+  --md-sys-space-450: 36px;
+  --md-sys-space-500: 40px;
+  --md-sys-space-600: 48px;
+  --md-sys-space-700: 56px;
+  --md-sys-space-800: 64px;
+  --md-sys-space-900: 72px;
+}

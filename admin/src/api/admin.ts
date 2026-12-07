@@ -1,0 +1,149 @@
+/**
+ * 管理端 API 封装：把散落在视图里的接口路径集中到一处。
+ * 列表接口统一支持 page / page_size / sort / order / q / status（后端已支持）。
+ */
+import { apiRequest } from './client'
+import type {
+  BatchResult,
+  CourseImportItem,
+  Major,
+  Material,
+  Paged,
+  ReportItem,
+  StorageBucket,
+  User,
+} from '../types'
+
+export interface ListParams {
+  page?: number
+  pageSize?: number
+  sort?: string
+  order?: 'asc' | 'desc'
+  q?: string
+  status?: string
+  signal?: AbortSignal
+}
+
+function toQuery(params: ListParams): string {
+  const search = new URLSearchParams()
+  if (params.page) search.set('page', String(params.page))
+  if (params.pageSize) search.set('page_size', String(params.pageSize))
+  if (params.sort) search.set('sort', params.sort)
+  if (params.order) search.set('order', params.order)
+  if (params.q?.trim()) search.set('q', params.q.trim())
+  if (params.status) search.set('status', params.status)
+  const query = search.toString()
+  return query ? `?${query}` : ''
+}
+
+export type ResolveAction = 'delete_material' | 'dismiss'
+
+/* ------------------------------------------------------------------ 举报 */
+export function listReports(params: ListParams = {}) {
+  return apiRequest<Paged<ReportItem>>(`/api/admin/reports${toQuery(params)}`, {
+    signal: params.signal,
+  })
+}
+
+export function resolveReport(id: number, action: ResolveAction, adminNote = '') {
+  return apiRequest<{ message: string }>(`/api/admin/reports/${id}/resolve`, {
+    method: 'POST',
+    body: JSON.stringify({ action, admin_note: adminNote }),
+  })
+}
+
+export function batchResolveReports(ids: number[], action: ResolveAction, adminNote = '') {
+  return apiRequest<BatchResult>('/api/admin/reports/batch-resolve', {
+    method: 'POST',
+    body: JSON.stringify({ ids, action, admin_note: adminNote }),
+  })
+}
+
+/* ------------------------------------------------------------------ 资料 */
+export function listMaterials(params: ListParams = {}) {
+  return apiRequest<Paged<Material>>(`/api/admin/materials${toQuery(params)}`, {
+    signal: params.signal,
+  })
+}
+
+export function deleteMaterial(id: number) {
+  return apiRequest<{ message: string }>(`/api/admin/materials/${id}`, { method: 'DELETE' })
+}
+
+export function batchDeleteMaterials(ids: number[]) {
+  return apiRequest<BatchResult>('/api/admin/materials/batch-delete', {
+    method: 'POST',
+    body: JSON.stringify({ ids }),
+  })
+}
+
+/* ------------------------------------------------------------------ 用户 */
+export function listUsers(params: ListParams = {}) {
+  return apiRequest<Paged<User>>(`/api/admin/users${toQuery(params)}`, { signal: params.signal })
+}
+
+export function setUserVerified(id: number, isVerified: boolean) {
+  return apiRequest<{ message: string }>(`/api/admin/users/${id}/verify`, {
+    method: 'PATCH',
+    body: JSON.stringify({ is_verified: isVerified }),
+  })
+}
+
+export function setUserBanned(id: number, isBanned: boolean) {
+  return apiRequest<{ message: string }>(`/api/admin/users/${id}/ban`, {
+    method: 'PATCH',
+    body: JSON.stringify({ is_banned: isBanned }),
+  })
+}
+
+/* ------------------------------------------------------------------ 存储桶 */
+export function listBuckets() {
+  return apiRequest<{ items: StorageBucket[] }>('/api/admin/buckets')
+}
+
+export interface CreateBucketPayload {
+  id: string
+  name: string
+  endpoint: string
+  region?: string
+  bucket: string
+  access_key_id: string
+  secret_access_key: string
+  force_path_style?: boolean
+  quota_bytes: number
+}
+
+export function createBucket(payload: CreateBucketPayload) {
+  return apiRequest<{ item: StorageBucket }>('/api/admin/buckets', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  })
+}
+
+export function updateBucket(
+  id: string,
+  payload: { enabled?: boolean; quota_bytes?: number; name?: string },
+) {
+  return apiRequest<{ message: string }>(`/api/admin/buckets/${id}`, {
+    method: 'PATCH',
+    body: JSON.stringify(payload),
+  })
+}
+
+export function recalculateBucket(id: string) {
+  return apiRequest<{ used_bytes: number }>(`/api/admin/buckets/${id}/recalculate`, {
+    method: 'POST',
+  })
+}
+
+/* ------------------------------------------------------------------ 课程 */
+export function importCourses(items: CourseImportItem[]) {
+  return apiRequest<{ inserted: number }>('/api/admin/courses/import', {
+    method: 'POST',
+    body: JSON.stringify(items),
+  })
+}
+
+export function listMajors() {
+  return apiRequest<{ items: Major[] }>('/api/majors')
+}

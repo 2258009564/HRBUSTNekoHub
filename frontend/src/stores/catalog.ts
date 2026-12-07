@@ -1,0 +1,106 @@
+import { defineStore } from 'pinia'
+import { ref } from 'vue'
+import { apiRequest } from '../api/client'
+import type { Major } from '../types'
+
+/**
+ * 共享专业目录与侧栏/上传浮层状态：
+ * 让顶栏「上传资料」、全局侧栏目录、首页与个人中心协同刷新。
+ */
+export const useCatalogStore = defineStore('catalog', () => {
+  const majors = ref<Major[]>([])
+  const majorsLoaded = ref(false)
+  const majorsLoading = ref(false)
+  const expanded = ref<Record<string, boolean>>({})
+  const autoExpandedCollege = ref<string | null>(null)
+
+  const drawerOpen = ref(false)
+  const sidebarCollapsed = ref(false)
+
+  const uploadOpen = ref(false)
+  const uploadRequestSeq = ref(0)
+  const uploadSeq = ref(0)
+
+  let pendingLoad: Promise<void> | null = null
+
+  async function loadMajors(force = false) {
+    if (majorsLoaded.value && !force) return
+    if (pendingLoad) return pendingLoad
+
+    majorsLoading.value = true
+    pendingLoad = apiRequest<{ items: Major[] }>('/api/majors')
+      .then((res) => {
+        majors.value = res.items
+        majorsLoaded.value = true
+        const hasExpanded = Object.values(expanded.value).some(Boolean)
+        const first = res.items[0]
+        if (!hasExpanded && first) {
+          expanded.value[first.college] = true
+          autoExpandedCollege.value = first.college
+        }
+      })
+      .catch(() => {
+        if (!majorsLoaded.value) majors.value = []
+      })
+      .finally(() => {
+        majorsLoading.value = false
+        pendingLoad = null
+      })
+
+    return pendingLoad
+  }
+
+  function addMajor(major: Major) {
+    if (!majors.value.some((item) => item.id === major.id)) {
+      majors.value.push(major)
+    }
+    expanded.value[major.college] = true
+  }
+
+  function toggleCollege(college: string) {
+    expanded.value[college] = !expanded.value[college]
+  }
+
+  function expandCollege(college: string) {
+    if (college) expanded.value[college] = true
+  }
+
+  /**
+   * 同步用户所属学院的侧栏展开状态：替换之前自动展开的默认学院（保留用户手动点开的其他学院）。
+   */
+  function syncUserCollege(college?: string | null) {
+    if (!college) return
+    if (autoExpandedCollege.value && autoExpandedCollege.value !== college) {
+      expanded.value[autoExpandedCollege.value] = false
+    }
+    expanded.value[college] = true
+    autoExpandedCollege.value = college
+  }
+
+  function requestUpload() {
+    uploadRequestSeq.value += 1
+  }
+
+  function notifyUploaded() {
+    uploadSeq.value += 1
+  }
+
+  return {
+    majors,
+    majorsLoaded,
+    majorsLoading,
+    expanded,
+    drawerOpen,
+    sidebarCollapsed,
+    uploadOpen,
+    uploadRequestSeq,
+    uploadSeq,
+    loadMajors,
+    addMajor,
+    toggleCollege,
+    expandCollege,
+    syncUserCollege,
+    requestUpload,
+    notifyUploaded,
+  }
+})

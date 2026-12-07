@@ -1,0 +1,298 @@
+/*!
+ * M3E 主题层：把 Material token 映射成 Tailwind v4 工具类。
+ *
+ * 映射思路与 Material Web labs 的 tailwind.scss 一致：
+ *   - 关闭 Tailwind 默认调色板 / 字体 / 字号 / 字距 / 行高，只用 M3 角色；
+ *   - 圆角、阴影、断点改用 M3（含 M3E 新增的 20/32/48dp 圆角）；
+ *   - 字阶通过 typescale-* / typescale-emphasized-* 工具类应用；
+ *   - 明暗切换由 <html data-theme> 驱动，工具类通过 @theme inline 跟随变量。
+ */
+@import "./tokens/color.css";
+@import "./tokens/shape.css";
+@import "./tokens/typography.css";
+@import "./tokens/elevation.css";
+@import "./tokens/space.css";
+@import "./tokens/motion.css";
+
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+
+@theme inline {
+  /* ---------------------------------------------------------------- 颜色 */
+  --color-*: initial;
+  --color-transparent: transparent;
+  --color-current: currentColor;
+  --color-inherit: inherit;
+  --color-black: #000000;
+  --color-white: #ffffff;
+
+  --color-primary: var(--md-sys-color-primary);
+  --color-on-primary: var(--md-sys-color-on-primary);
+  --color-primary-container: var(--md-sys-color-primary-container);
+  --color-on-primary-container: var(--md-sys-color-on-primary-container);
+  --color-primary-fixed: var(--md-sys-color-primary-fixed);
+  --color-primary-fixed-dim: var(--md-sys-color-primary-fixed-dim);
+  --color-on-primary-fixed: var(--md-sys-color-on-primary-fixed);
+  --color-on-primary-fixed-variant: var(--md-sys-color-on-primary-fixed-variant);
+  --color-primary-dim: var(--md-sys-color-primary-dim);
+  --color-inverse-primary: var(--md-sys-color-inverse-primary);
+
+  --color-secondary: var(--md-sys-color-secondary);
+  --color-on-secondary: var(--md-sys-color-on-secondary);
+  --color-secondary-container: var(--md-sys-color-secondary-container);
+  --color-on-secondary-container: var(--md-sys-color-on-secondary-container);
+  --color-secondary-fixed: var(--md-sys-color-secondary-fixed);
+  --color-secondary-fixed-dim: var(--md-sys-color-secondary-fixed-dim);
+  --color-on-secondary-fixed: var(--md-sys-color-on-secondary-fixed);
+  --color-on-secondary-fixed-variant: var(--md-sys-color-on-secondary-fixed-variant);
+  --color-secondary-dim: var(--md-sys-color-secondary-dim);
+
+  --color-tertiary: var(--md-sys-color-tertiary);
+  --color-on-tertiary: var(--md-sys-color-on-tertiary);
+  --color-tertiary-container: var(--md-sys-color-tertiary-container);
+  --color-on-tertiary-container: var(--md-sys-color-on-tertiary-container);
+  --color-tertiary-fixed: var(--md-sys-color-tertiary-fixed);
+  --color-tertiary-fixed-dim: var(--md-sys-color-tertiary-fixed-dim);
+  --color-on-tertiary-fixed: var(--md-sys-color-on-tertiary-fixed);
+  --color-on-tertiary-fixed-variant: var(--md-sys-color-on-tertiary-fixed-variant);
+  --color-tertiary-dim: var(--md-sys-color-tertiary-dim);
+
+  --color-error: var(--md-sys-color-error);
+  --color-on-error: var(--md-sys-color-on-error);
+  --color-error-container: var(--md-sys-color-error-container);
+  --color-on-error-container: var(--md-sys-color-on-error-container);
+  --color-error-dim: var(--md-sys-color-error-dim);
+
+  --color-background: var(--md-sys-color-background);
+  --color-on-background: var(--md-sys-color-on-background);
+  --color-surface: var(--md-sys-color-surface);
+  --color-surface-dim: var(--md-sys-color-surface-dim);
+  --color-surface-bright: var(--md-sys-color-surface-bright);
+  --color-surface-container-lowest: var(--md-sys-color-surface-container-lowest);
+  --color-surface-container-low: var(--md-sys-color-surface-container-low);
+  --color-surface-container: var(--md-sys-color-surface-container);
+  --color-surface-container-high: var(--md-sys-color-surface-container-high);
+  --color-surface-container-highest: var(--md-sys-color-surface-container-highest);
+  --color-on-surface: var(--md-sys-color-on-surface);
+  --color-on-surface-variant: var(--md-sys-color-on-surface-variant);
+  --color-outline: var(--md-sys-color-outline);
+  --color-outline-variant: var(--md-sys-color-outline-variant);
+  --color-inverse-surface: var(--md-sys-color-inverse-surface);
+  --color-inverse-on-surface: var(--md-sys-color-inverse-on-surface);
+  --color-scrim: var(--md-sys-color-scrim);
+  --color-shadow: var(--md-sys-color-shadow);
+  --color-surface-tint: var(--md-sys-color-surface-tint);
+
+  /* 语义色：复刻 BetterHRBUST desktop 的 HarmonizedSuccess / HarmonizedWarning */
+  --color-success: var(--md-sys-color-success);
+  --color-on-success: var(--md-sys-color-on-success);
+  --color-success-container: var(--md-sys-color-success-container);
+  --color-on-success-container: var(--md-sys-color-on-success-container);
+  --color-warning: var(--md-sys-color-warning);
+  --color-on-warning: var(--md-sys-color-on-warning);
+  --color-warning-container: var(--md-sys-color-warning-container);
+  --color-on-warning-container: var(--md-sys-color-on-warning-container);
+
+  /* ---------------------------------------------------------------- 字体 */
+  --font-*: initial;
+  --font-brand: var(--md-ref-typeface-brand);
+  --font-plain: var(--md-ref-typeface-plain);
+  --font-weight-normal: var(--md-ref-typeface-weight-regular);
+  --font-weight-medium: var(--md-ref-typeface-weight-medium);
+  --font-weight-bold: var(--md-ref-typeface-weight-bold);
+
+  /* ---------------------------------------------------------------- 字阶 */
+  --text-*: initial;
+  --tracking-*: initial;
+  --leading-*: initial;
+
+  --typescale-display-lg: var(--md-sys-typescale-display-lg);
+  --typescale-display-lg-tracking: var(--md-sys-typescale-display-lg-tracking);
+  --typescale-display-lg-axes: var(--md-sys-typescale-display-lg-axes);
+  --typescale-display-md: var(--md-sys-typescale-display-md);
+  --typescale-display-md-tracking: var(--md-sys-typescale-display-md-tracking);
+  --typescale-display-md-axes: var(--md-sys-typescale-display-md-axes);
+  --typescale-display-sm: var(--md-sys-typescale-display-sm);
+  --typescale-display-sm-tracking: var(--md-sys-typescale-display-sm-tracking);
+  --typescale-display-sm-axes: var(--md-sys-typescale-display-sm-axes);
+
+  --typescale-headline-lg: var(--md-sys-typescale-headline-lg);
+  --typescale-headline-lg-tracking: var(--md-sys-typescale-headline-lg-tracking);
+  --typescale-headline-lg-axes: var(--md-sys-typescale-headline-lg-axes);
+  --typescale-headline-md: var(--md-sys-typescale-headline-md);
+  --typescale-headline-md-tracking: var(--md-sys-typescale-headline-md-tracking);
+  --typescale-headline-md-axes: var(--md-sys-typescale-headline-md-axes);
+  --typescale-headline-sm: var(--md-sys-typescale-headline-sm);
+  --typescale-headline-sm-tracking: var(--md-sys-typescale-headline-sm-tracking);
+  --typescale-headline-sm-axes: var(--md-sys-typescale-headline-sm-axes);
+
+  --typescale-title-lg: var(--md-sys-typescale-title-lg);
+  --typescale-title-lg-tracking: var(--md-sys-typescale-title-lg-tracking);
+  --typescale-title-lg-axes: var(--md-sys-typescale-title-lg-axes);
+  --typescale-title-md: var(--md-sys-typescale-title-md);
+  --typescale-title-md-tracking: var(--md-sys-typescale-title-md-tracking);
+  --typescale-title-md-axes: var(--md-sys-typescale-title-md-axes);
+  --typescale-title-sm: var(--md-sys-typescale-title-sm);
+  --typescale-title-sm-tracking: var(--md-sys-typescale-title-sm-tracking);
+  --typescale-title-sm-axes: var(--md-sys-typescale-title-sm-axes);
+
+  --typescale-body-lg: var(--md-sys-typescale-body-lg);
+  --typescale-body-lg-tracking: var(--md-sys-typescale-body-lg-tracking);
+  --typescale-body-lg-axes: var(--md-sys-typescale-body-lg-axes);
+  --typescale-body-md: var(--md-sys-typescale-body-md);
+  --typescale-body-md-tracking: var(--md-sys-typescale-body-md-tracking);
+  --typescale-body-md-axes: var(--md-sys-typescale-body-md-axes);
+  --typescale-body-sm: var(--md-sys-typescale-body-sm);
+  --typescale-body-sm-tracking: var(--md-sys-typescale-body-sm-tracking);
+  --typescale-body-sm-axes: var(--md-sys-typescale-body-sm-axes);
+
+  --typescale-label-lg: var(--md-sys-typescale-label-lg);
+  --typescale-label-lg-tracking: var(--md-sys-typescale-label-lg-tracking);
+  --typescale-label-lg-axes: var(--md-sys-typescale-label-lg-axes);
+  --typescale-label-md: var(--md-sys-typescale-label-md);
+  --typescale-label-md-tracking: var(--md-sys-typescale-label-md-tracking);
+  --typescale-label-md-axes: var(--md-sys-typescale-label-md-axes);
+  --typescale-label-sm: var(--md-sys-typescale-label-sm);
+  --typescale-label-sm-tracking: var(--md-sys-typescale-label-sm-tracking);
+  --typescale-label-sm-axes: var(--md-sys-typescale-label-sm-axes);
+
+  --typescale-emphasized-display-lg: var(--md-sys-typescale-emphasized-display-lg);
+  --typescale-emphasized-display-lg-axes: var(--md-sys-typescale-emphasized-display-lg-axes);
+  --typescale-emphasized-display-md: var(--md-sys-typescale-emphasized-display-md);
+  --typescale-emphasized-display-md-axes: var(--md-sys-typescale-emphasized-display-md-axes);
+  --typescale-emphasized-display-sm: var(--md-sys-typescale-emphasized-display-sm);
+  --typescale-emphasized-display-sm-axes: var(--md-sys-typescale-emphasized-display-sm-axes);
+
+  --typescale-emphasized-headline-lg: var(--md-sys-typescale-emphasized-headline-lg);
+  --typescale-emphasized-headline-lg-axes: var(--md-sys-typescale-emphasized-headline-lg-axes);
+  --typescale-emphasized-headline-md: var(--md-sys-typescale-emphasized-headline-md);
+  --typescale-emphasized-headline-md-axes: var(--md-sys-typescale-emphasized-headline-md-axes);
+  --typescale-emphasized-headline-sm: var(--md-sys-typescale-emphasized-headline-sm);
+  --typescale-emphasized-headline-sm-axes: var(--md-sys-typescale-emphasized-headline-sm-axes);
+
+  --typescale-emphasized-title-lg: var(--md-sys-typescale-emphasized-title-lg);
+  --typescale-emphasized-title-lg-axes: var(--md-sys-typescale-emphasized-title-lg-axes);
+  --typescale-emphasized-title-md: var(--md-sys-typescale-emphasized-title-md);
+  --typescale-emphasized-title-md-axes: var(--md-sys-typescale-emphasized-title-md-axes);
+  --typescale-emphasized-title-sm: var(--md-sys-typescale-emphasized-title-sm);
+  --typescale-emphasized-title-sm-axes: var(--md-sys-typescale-emphasized-title-sm-axes);
+
+  --typescale-emphasized-body-lg: var(--md-sys-typescale-emphasized-body-lg);
+  --typescale-emphasized-body-lg-axes: var(--md-sys-typescale-emphasized-body-lg-axes);
+  --typescale-emphasized-body-md: var(--md-sys-typescale-emphasized-body-md);
+  --typescale-emphasized-body-md-axes: var(--md-sys-typescale-emphasized-body-md-axes);
+  --typescale-emphasized-body-sm: var(--md-sys-typescale-emphasized-body-sm);
+  --typescale-emphasized-body-sm-axes: var(--md-sys-typescale-emphasized-body-sm-axes);
+
+  --typescale-emphasized-label-lg: var(--md-sys-typescale-emphasized-label-lg);
+  --typescale-emphasized-label-lg-axes: var(--md-sys-typescale-emphasized-label-lg-axes);
+  --typescale-emphasized-label-md: var(--md-sys-typescale-emphasized-label-md);
+  --typescale-emphasized-label-md-axes: var(--md-sys-typescale-emphasized-label-md-axes);
+  --typescale-emphasized-label-sm: var(--md-sys-typescale-emphasized-label-sm);
+  --typescale-emphasized-label-sm-axes: var(--md-sys-typescale-emphasized-label-sm-axes);
+
+  /* ---------------------------------------------------------------- 圆角 */
+  --radius-*: initial;
+  --radius-none: var(--md-sys-shape-corner-none);
+  --radius-xs: var(--md-sys-shape-corner-xs);
+  --radius-sm: var(--md-sys-shape-corner-sm);
+  --radius-md: var(--md-sys-shape-corner-md);
+  --radius-lg: var(--md-sys-shape-corner-lg);
+  --radius-xl: var(--md-sys-shape-corner-lg-increased);
+  --radius-2xl: var(--md-sys-shape-corner-xl);
+  --radius-3xl: var(--md-sys-shape-corner-xl-increased);
+  --radius-4xl: var(--md-sys-shape-corner-xxl);
+  --radius-full: var(--md-sys-shape-corner-full);
+
+  /* ---------------------------------------------------------------- 阴影 */
+  --shadow-2xs: initial;
+  --shadow-xs: var(--md-sys-elevation-shadow-1);
+  --shadow-sm: var(--md-sys-elevation-shadow-2);
+  --shadow-md: var(--md-sys-elevation-shadow-3);
+  --shadow-lg: var(--md-sys-elevation-shadow-4);
+  --shadow-xl: var(--md-sys-elevation-shadow-5);
+  --shadow-2xl: initial;
+
+  /* ---------------------------------------------------------------- 间距 */
+  /* Tailwind 默认 4px 步进保持不变；这里额外暴露 M3 间距命名键（p-s200 / gap-s300 等） */
+  --spacing-s0: var(--md-sys-space-0);
+  --spacing-s25: var(--md-sys-space-25);
+  --spacing-s50: var(--md-sys-space-50);
+  --spacing-s75: var(--md-sys-space-75);
+  --spacing-s100: var(--md-sys-space-100);
+  --spacing-s125: var(--md-sys-space-125);
+  --spacing-s150: var(--md-sys-space-150);
+  --spacing-s175: var(--md-sys-space-175);
+  --spacing-s200: var(--md-sys-space-200);
+  --spacing-s225: var(--md-sys-space-225);
+  --spacing-s250: var(--md-sys-space-250);
+  --spacing-s300: var(--md-sys-space-300);
+  --spacing-s350: var(--md-sys-space-350);
+  --spacing-s400: var(--md-sys-space-400);
+  --spacing-s450: var(--md-sys-space-450);
+  --spacing-s500: var(--md-sys-space-500);
+  --spacing-s600: var(--md-sys-space-600);
+  --spacing-s700: var(--md-sys-space-700);
+  --spacing-s800: var(--md-sys-space-800);
+  --spacing-s900: var(--md-sys-space-900);
+
+  /* ---------------------------------------------------------------- 缓动 */
+  --ease-emphasized: var(--md-sys-motion-easing-emphasized);
+  --ease-emphasized-decelerate: var(--md-sys-motion-easing-emphasized-decelerate);
+  --ease-emphasized-accelerate: var(--md-sys-motion-easing-emphasized-accelerate);
+  --ease-standard: var(--md-sys-motion-easing-standard);
+  --ease-standard-decelerate: var(--md-sys-motion-easing-standard-decelerate);
+  --ease-standard-accelerate: var(--md-sys-motion-easing-standard-accelerate);
+
+  /* ------------------------------------------------------ M3 窗口尺寸断点 */
+  --breakpoint-sm: 600px; /* medium */
+  --breakpoint-md: 840px; /* expanded */
+  --breakpoint-lg: 1200px; /* large */
+  --breakpoint-xl: 1600px; /* extra-large */
+  --breakpoint-2xl: initial;
+}
+
+/* 字阶工具类：font 简写 + 字距 + 变体轴 */
+@utility typescale-* {
+  font: --value(--typescale-*);
+  letter-spacing: --value(--typescale-*-tracking);
+  font-variation-settings: --value(--typescale-*-axes);
+  -webkit-font-smoothing: antialiased;
+}
+
+@utility typescale-emphasized-* {
+  font: --value(--typescale-emphasized-*);
+  letter-spacing: --value(--typescale-*-tracking);
+  font-variation-settings: --value(--typescale-emphasized-*-axes);
+  -webkit-font-smoothing: antialiased;
+}
+
+/* M3E 弹簧：同时给出 timing-function 与稳定时长 */
+@utility spring-spatial-fast {
+  transition-timing-function: var(--md-sys-motion-spring-spatial-fast);
+  transition-duration: var(--md-sys-motion-spring-spatial-fast-duration);
+}
+
+@utility spring-spatial-default {
+  transition-timing-function: var(--md-sys-motion-spring-spatial-default);
+  transition-duration: var(--md-sys-motion-spring-spatial-default-duration);
+}
+
+@utility spring-spatial-slow {
+  transition-timing-function: var(--md-sys-motion-spring-spatial-slow);
+  transition-duration: var(--md-sys-motion-spring-spatial-slow-duration);
+}
+
+@utility spring-effects-fast {
+  transition-timing-function: var(--md-sys-motion-spring-effects-fast);
+  transition-duration: var(--md-sys-motion-spring-effects-fast-duration);
+}
+
+@utility spring-effects-default {
+  transition-timing-function: var(--md-sys-motion-spring-effects-default);
+  transition-duration: var(--md-sys-motion-spring-effects-default-duration);
+}
+
+@utility spring-effects-slow {
+  transition-timing-function: var(--md-sys-motion-spring-effects-slow);
+  transition-duration: var(--md-sys-motion-spring-effects-slow-duration);
+}

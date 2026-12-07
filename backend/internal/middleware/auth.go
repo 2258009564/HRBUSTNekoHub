@@ -1,0 +1,79 @@
+package middleware
+
+import (
+	"hrbust-nekohub/internal/model"
+	"hrbust-nekohub/internal/pkg/jwtutil"
+	"net/http"
+	"strings"
+
+	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
+)
+
+const ContextUserKey = "currentUser"
+
+// AuthRequired validates the Bearer JWT and loads the fresh User from DB.
+func AuthRequired(db *gorm.DB, jwtSecret string) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		header := c.GetHeader("Authorization")
+		if !strings.HasPrefix(header, "Bearer ") {
+			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "请先登录"})
+			return
+		}
+		tokenStr := strings.TrimSpace(strings.TrimPrefix(header, "Bearer "))
+		claims, err := jwtutil.Parse(jwtSecret, tokenStr)
+		if err != nil {
+			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "登录已失效，请重新登录"})
+			return
+		}
+
+		var user model.User
+		if err := db.Preload("Major").First(&user, claims.UserID).Error; err != nil {
+			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "账号不存在"})
+			return
+		}
+		c.Set(ContextUserKey, &user)
+		c.Next()
+	}
+}
+
+// VerifiedAndNotBanned ensures the authenticated user is verified and not banned (required for uploads).
+func VerifiedAndNotBanned() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		user := CurrentUser(c)
+		if user == nil {
+			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "请先登录"})
+			return
+		}
+		if user.IsBanned {
+			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "你的账号已被禁言，无法上传资料或新增分类，但仍可正常下载"})
+			return
+		}
+		if !user.IsVerified {
+			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "上传资料需要先完成账号认证，请联系管理员认证后再试"})
+			return
+		}
+		c.Next()
+	}
+}
+
+// AdminRequired ensures the authenticated user has admin role.
+func AdminRequired() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		user := CurrentUser(c)
+		if user == nil || user.Role != model.RoleAdmin {
+			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "需要管理员权限"})
+			return
+		}
+		c.Next()
+	}
+}
+
+func CurrentUser(c *gin.Context) *model.User {
+	val, ok := c.Get(ContextUserKey)
+	if !ok {
+		return nil
+	}
+	user, _ := val.(*model.User)
+	return user
+}

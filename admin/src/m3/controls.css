@@ -1,0 +1,56 @@
+/*!
+ * 原生控件的 M3 外观：滑块（range）。其余控件都用自绘结构。
+ */
+@layer m3 {
+  .m3-range {
+    height: 20px;
+    appearance: none;
+    background: transparent;
+    cursor: pointer;
+  }
+
+  .m3-range::-webkit-slider-runnable-track {
+    height: 4px;
+    border-radius: 9999px;
+    background: var(--md-sys-color-secondary-container);
+  }
+
+  .m3-range::-moz-range-track {
+    height: 4px;
+    border-radius: 9999px;
+    background: var(--md-sys-color-secondary-container);
+  }
+
+  .m3-range::-webkit-slider-thumb {
+    appearance: none;
+    width: 20px;
+    height: 20px;
+    margin-top: -8px;
+    border-radius: 9999px;
+    background: var(--md-sys-color-primary);
+    box-shadow: var(--md-sys-elevation-shadow-1);
+    transition: box-shadow var(--md-sys-motion-spring-effects-fast-duration)
+      var(--md-sys-motion-spring-effects-fast);
+  }
+
+  .m3-range::-moz-range-thumb {
+    width: 20px;
+    height: 20px;
+    border: none;
+    border-radius: 9999px;
+    background: var(--md-sys-color-primary);
+    box-shadow: var(--md-sys-elevation-shadow-1);
+  }
+
+  .m3-range:hover::-webkit-slider-thumb,
+  .m3-range:focus-visible::-webkit-slider-thumb {
+    box-shadow:
+      0 0 0 8px color-mix(in oklab, var(--md-sys-color-primary) 16%, transparent),
+      var(--md-sys-elevation-shadow-1);
+  }
+
+  .m3-range:disabled {
+    cursor: not-allowed;
+    opacity: 0.38;
+  }
+}

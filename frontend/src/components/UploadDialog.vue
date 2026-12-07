@@ -1,0 +1,466 @@
+<script setup lang="ts">
+import { computed, nextTick, ref, watch } from 'vue'
+import { apiRequest } from '../api/client'
+import {
+  MBanner,
+  MButton,
+  MDialog,
+  MFileDropzone,
+  MIcon,
+  MProgressLinear,
+  MSegmentedButton,
+  MSelect,
+  MTextField,
+  useSnackbar,
+} from '../m3'
+import type { Course, Major } from '../types'
+import { ACADEMIC_GRADES, filterMajorsByCollege, listColleges } from '../utils/catalog'
+import { formatBytes, gradeLabel } from '../utils/format'
+
+/** 与后端 material_handler.go 的 allowedExtensions 保持一致 */
+const ACCEPT = [
+  '.pdf', '.doc', '.docx', '.ppt', '.pptx', '.xls', '.xlsx',
+  '.zip', '.rar', '.7z', '.md', '.txt', '.png', '.jpg', '.jpeg',
+]
+/** 与后端 MAX_UPLOAD_SIZE_MB（.env）保持一致，默认 100MB */
+const MAX_SIZE = 100 * 1024 * 1024
+
+const props = defineProps<{
+  open: boolean
+  majors: Major[]
+  defaultCollege?: string
+  defaultMajorId?: number | null
+  defaultGrade?: number | null
+}>()
+
+const emit = defineEmits<{
+  'update:open': [value: boolean]
+  uploaded: []
+  majorAdded: [major: Major]
+}>()
+
+const snackbar = useSnackbar()
+
+const steps = ['选择归属目录', '选择文件', '上传完成']
+const step = ref(1)
+
+const file = ref<File | null>(null)
+const selectedCollege = ref('')
+const majorId = ref<number>(0)
+const grade = ref<number>(1)
+const courses = ref<Course[]>([])
+const selectedCourseId = ref<number | undefined>(undefined)
+const courseName = ref('')
+
+const showAddMajor = ref(false)
+const newMajorCollege = ref('')
+const newMajorName = ref('')
+const showAddCourse = ref(false)
+const newCourseName = ref('')
+
+const uploading = ref(false)
+const progress = ref(0)
+const error = ref('')
+const done = ref(false)
+
+const gradeOptions = [...ACADEMIC_GRADES, { value: 0, label: '通用' }]
+
+const colleges = computed(() => listColleges(props.majors))
+const filteredMajors = computed(() => filterMajorsByCollege(props.majors, selectedCollege.value))
+const collegeOptions = computed(() => colleges.value.map((college) => ({ value: college, label: college })))
+const majorOptions = computed(() => filteredMajors.value.map((major) => ({ value: major.id, label: major.name })))
+const courseOptions = computed(() => courses.value.map((course) => ({ value: course.id, label: course.name })))
+
+const selectedMajorName = computed(
+  () => props.majors.find((major) => major.id === majorId.value)?.name ?? '',
+)
+
+const step1Valid = computed(() => !!majorId.value && !!courseName.value.trim())
+const titleText = computed(() => `上传学习资料 · ${steps[step.value - 1]}`)
+
+function deriveTitle(fileName: string): string {
+  const stripped = fileName.replace(/\.[^.]+$/, '').trim()
+  return stripped || fileName
+}
+
+function close() {
+  emit('update:open', false)
+}
+
+async function loadCourses() {
+  try {
+    const params = new URLSearchParams()
+    if (majorId.value) params.set('major_id', String(majorId.value))
+    params.set('grade', String(grade.value))
+    const res = await apiRequest<{ items: Course[] }>(`/api/courses?${params.toString()}`)
+    courses.value = res.items
+  } catch {
+    courses.value = []
+  }
+}
+
+let syncingDefaults = false
+
+watch(
+  () => props.open,
+  async (open) => {
+    if (!open) return
+    syncingDefaults = true
+    step.value = 1
+    file.value = null
+    courseName.value = ''
+    selectedCourseId.value = undefined
+    error.value = ''
+    progress.value = 0
+    done.value = false
+    uploading.value = false
+    showAddMajor.value = false
+    showAddCourse.value = false
+    grade.value =
+      props.defaultGrade !== undefined &&
+      props.defaultGrade !== null &&
+      props.defaultGrade >= 0 &&
+      props.defaultGrade <= 4
+        ? props.defaultGrade
+        : 1
+
+    const presetMajor = props.defaultMajorId
+      ? props.majors.find((major) => major.id === props.defaultMajorId)
+      : undefined
+    if (presetMajor) {
+      selectedCollege.value = presetMajor.college
+      majorId.value = presetMajor.id
+    } else if (props.defaultCollege && colleges.value.includes(props.defaultCollege)) {
+      selectedCollege.value = props.defaultCollege
+      majorId.value = filteredMajors.value[0]?.id ?? 0
+    } else {
+      if (colleges.value.length > 0 && !colleges.value.includes(selectedCollege.value)) {
+        selectedCollege.value = colleges.value[0]!
+      }
+      if (filteredMajors.value.length > 0 && !filteredMajors.value.some((m) => m.id === majorId.value)) {
+        majorId.value = filteredMajors.value[0]!.id
+      }
+    }
+    await nextTick()
+    syncingDefaults = false
+    await loadCourses()
+  },
+)
+
+watch([majorId, grade], () => {
+  if (props.open && !syncingDefaults) loadCourses()
+})
+
+watch(selectedCollege, () => {
+  const first = filteredMajors.value[0]
+  if (first && !filteredMajors.value.some((major) => major.id === majorId.value)) {
+    majorId.value = first.id
+  }
+})
+
+function onSelectCourse(value: string | number) {
+  const found = courses.value.find((course) => course.id === Number(value))
+  selectedCourseId.value = found?.id
+  if (found) courseName.value = found.name
+}
+
+function onClearCourse() {
+  selectedCourseId.value = undefined
+  courseName.value = ''
+}
+
+function onCourseNameInput(value: string) {
+  courseName.value = value
+  if (selectedCourseId.value) {
+    const matched = courses.value.find((course) => course.id === selectedCourseId.value)
+    if (!matched || matched.name !== value.trim()) {
+      selectedCourseId.value = undefined
+    }
+  }
+}
+
+async function addMajor() {
+  if (!newMajorCollege.value.trim() || !newMajorName.value.trim()) return
+  error.value = ''
+  try {
+    const res = await apiRequest<{ item: Major; existed?: boolean }>('/api/majors', {
+      method: 'POST',
+      body: JSON.stringify({
+        college: newMajorCollege.value.trim(),
+        name: newMajorName.value.trim(),
+      }),
+    })
+    emit('majorAdded', res.item)
+    selectedCollege.value = res.item.college
+    majorId.value = res.item.id
+    showAddMajor.value = false
+    newMajorCollege.value = ''
+    newMajorName.value = ''
+    if (res.existed) snackbar.show('该专业已存在，已为你选中')
+    else snackbar.show('已新增专业')
+  } catch (e) {
+    error.value = (e as Error).message || '新增专业失败'
+  }
+}
+
+async function addCourse() {
+  if (!newCourseName.value.trim()) return
+  error.value = ''
+  try {
+    const res = await apiRequest<{ item: Course; existed?: boolean }>('/api/courses', {
+      method: 'POST',
+      body: JSON.stringify({
+        major_id: majorId.value || null,
+        grade: grade.value,
+        name: newCourseName.value.trim(),
+      }),
+    })
+    await loadCourses()
+    selectedCourseId.value = res.item.id
+    courseName.value = res.item.name
+    showAddCourse.value = false
+    newCourseName.value = ''
+    if (res.existed) snackbar.show('该课程已存在，已为你选中')
+    else snackbar.show('已新增课程')
+  } catch (e) {
+    error.value = (e as Error).message || '新增课程失败'
+  }
+}
+
+function uploadFileViaXHR(url: string, target: File, contentType: string): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest()
+    xhr.open('PUT', url, true)
+    xhr.setRequestHeader('Content-Type', contentType)
+    xhr.upload.onprogress = (event) => {
+      if (event.lengthComputable) {
+        progress.value = Math.round((event.loaded / event.total) * 100)
+      }
+    }
+    xhr.onload = () => {
+      if (xhr.status >= 200 && xhr.status < 300) resolve()
+      else reject(new Error(`文件上传失败 (${xhr.status})，请重试`))
+    }
+    xhr.onerror = () =>
+      reject(new Error('网络连接异常，文件未能上传，请检查网络后重试'))
+    xhr.send(target)
+  })
+}
+
+async function submitUpload() {
+  if (!file.value || !step1Valid.value) return
+  step.value = 3
+  uploading.value = true
+  progress.value = 0
+  error.value = ''
+  done.value = false
+  try {
+    const contentType = file.value.type || 'application/octet-stream'
+    const presign = await apiRequest<{ material_id: number; upload_url: string }>(
+      '/api/materials/presign-upload',
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          major_id: majorId.value,
+          course_id: selectedCourseId.value,
+          course_name: courseName.value.trim(),
+          grade: grade.value,
+          title: deriveTitle(file.value.name),
+          description: '',
+          file_name: file.value.name,
+          file_size: file.value.size,
+          content_type: contentType,
+        }),
+      },
+    )
+
+    await uploadFileViaXHR(presign.upload_url, file.value, contentType)
+    await apiRequest(`/api/materials/${presign.material_id}/confirm`, { method: 'POST' })
+
+    done.value = true
+    emit('uploaded')
+  } catch (e) {
+    error.value = (e as Error).message || '上传失败'
+  } finally {
+    uploading.value = false
+  }
+}
+</script>
+
+<template>
+  <MDialog :open="open" size="lg" :title="titleText" @update:open="emit('update:open', $event)">
+    <div class="mb-5 space-y-3">
+      <div class="flex flex-wrap items-center gap-2">
+        <template v-for="(label, index) in steps" :key="label">
+          <span
+            :class="[
+              'flex h-6 w-6 items-center justify-center rounded-full typescale-label-md',
+              step > index + 1
+                ? 'bg-primary text-on-primary'
+                : step === index + 1
+                  ? 'bg-primary-container text-on-primary-container'
+                  : 'bg-surface-container-highest text-on-surface-variant',
+            ]"
+          >
+            {{ index + 1 }}
+          </span>
+          <span
+            :class="[
+              'typescale-label-lg',
+              step === index + 1 ? 'text-on-surface' : 'text-on-surface-variant',
+            ]"
+          >
+            {{ label }}
+          </span>
+          <MIcon
+            v-if="index < steps.length - 1"
+            name="chevron_right"
+            :size="16"
+            class="text-on-surface-variant"
+          />
+        </template>
+      </div>
+
+      <MProgressLinear :value="(step / steps.length) * 100" aria-label="上传步骤" />
+    </div>
+
+    <!-- 步骤 1：选择归属目录 -->
+    <div v-if="step === 1" class="space-y-4">
+      <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+        <MSelect v-model="selectedCollege" label="学院" required :options="collegeOptions" />
+
+        <div class="space-y-1.5">
+          <MSelect v-model="majorId" label="专业" required :options="majorOptions" />
+          <MButton variant="text" size="xs" icon="add" @click="showAddMajor = !showAddMajor; error = ''">
+            找不到专业？新增一个
+          </MButton>
+        </div>
+      </div>
+
+      <div v-if="showAddMajor" class="space-y-3 rounded-xl border border-outline-variant/60 bg-surface-container-low p-4">
+        <p class="typescale-title-sm text-on-surface">新增缺失专业</p>
+        <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <MTextField v-model="newMajorCollege" label="学院名称" placeholder="如：计算机科学与技术学院" />
+          <MTextField v-model="newMajorName" label="专业名称" placeholder="如：软件工程" />
+        </div>
+        <div class="flex justify-end gap-2">
+          <MButton variant="text" size="s" @click="showAddMajor = false">取消</MButton>
+          <MButton variant="tonal" size="s" @click="addMajor">确认添加</MButton>
+        </div>
+      </div>
+
+      <div class="space-y-2">
+        <span class="typescale-label-lg text-on-surface">适用年级</span>
+        <MSegmentedButton v-model="grade" :items="gradeOptions" />
+      </div>
+
+      <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+        <div class="space-y-1.5">
+          <MSelect
+            :model-value="selectedCourseId ?? ''"
+            label="已有课程（可选）"
+            :options="courseOptions"
+            placeholder="选择已有课程，或在右侧输入"
+            empty-text="暂无预设课程，请在右侧直接输入"
+            clearable
+            @update:model-value="onSelectCourse"
+            @clear="onClearCourse"
+          />
+          <MButton variant="text" size="xs" icon="add" @click="showAddCourse = !showAddCourse; error = ''">
+            找不到课程？新增一个
+          </MButton>
+        </div>
+
+        <MTextField
+          :model-value="courseName"
+          label="课程名称"
+          required
+          placeholder="输入课程名称，如：高等数学 A（上）"
+          @update:model-value="onCourseNameInput"
+        />
+      </div>
+
+      <div v-if="showAddCourse" class="space-y-3 rounded-xl border border-outline-variant/60 bg-surface-container-low p-4">
+        <p class="typescale-title-sm text-on-surface">新增课程到当前专业 / 年级</p>
+        <div class="flex flex-col gap-3 sm:flex-row sm:items-end">
+          <MTextField v-model="newCourseName" label="课程名称" placeholder="如：编译原理" class="flex-1" />
+          <MButton variant="tonal" size="s" class="shrink-0 sm:mb-1" @click="addCourse">添加</MButton>
+        </div>
+      </div>
+
+      <MBanner v-if="error" tone="error">{{ error }}</MBanner>
+    </div>
+
+    <!-- 步骤 2：选择文件 -->
+    <div v-else-if="step === 2" class="space-y-4">
+      <div class="flex flex-wrap items-center gap-2 rounded-xl bg-surface-container-low px-4 py-3 typescale-body-sm text-on-surface-variant">
+        <MIcon name="folder_open" :size="18" class="text-primary" />
+        <span>上传目录：</span>
+        <span class="font-medium text-on-surface">
+          {{ selectedCollege }} · {{ selectedMajorName }} · {{ gradeLabel(grade) }} · {{ courseName.trim() }}
+        </span>
+      </div>
+
+      <MFileDropzone
+        v-model="file"
+        :accept="ACCEPT"
+        :max-size="MAX_SIZE"
+        hint="支持 PDF / Office / 压缩包 / 图片，最大 100MB"
+      />
+    </div>
+
+    <!-- 步骤 3：上传进度 -->
+    <div v-else class="space-y-4">
+      <div v-if="file" class="rounded-xl bg-surface-container-low p-4">
+        <p class="typescale-title-sm text-on-surface">{{ file.name }}</p>
+        <p class="mt-1 typescale-body-sm text-on-surface-variant">
+          {{ formatBytes(file.size) }} · {{ selectedMajorName }} · {{ gradeLabel(grade) }} · {{ courseName.trim() }}
+        </p>
+      </div>
+
+      <MProgressLinear
+        variant="wavy"
+        :value="progress"
+        :indeterminate="uploading && progress === 0"
+        aria-label="上传进度"
+      />
+      <p class="typescale-body-md text-on-surface-variant">
+        {{ done ? '上传完成，资料已发布' : uploading ? `正在上传文件… ${progress}%` : '准备上传' }}
+      </p>
+
+      <MBanner v-if="error" tone="error" title="上传失败">{{ error }}</MBanner>
+    </div>
+
+    <template #actions>
+      <MButton v-if="!done" variant="text" :disabled="uploading" @click="close">取消</MButton>
+
+      <MButton
+        v-if="step > 1 && !done"
+        variant="tonal"
+        :disabled="uploading"
+        @click="step -= 1"
+      >
+        上一步
+      </MButton>
+
+      <MButton v-if="step === 1" variant="filled" :disabled="!step1Valid" @click="step = 2">
+        下一步
+      </MButton>
+
+      <MButton
+        v-else-if="step === 2"
+        variant="filled"
+        :disabled="!file"
+        @click="submitUpload"
+      >
+        开始上传
+      </MButton>
+
+      <MButton v-else-if="error" variant="filled" :loading="uploading" @click="submitUpload">
+        重试
+      </MButton>
+
+      <MButton v-else-if="done" variant="filled" @click="close">完成</MButton>
+    </template>
+  </MDialog>
+</template>

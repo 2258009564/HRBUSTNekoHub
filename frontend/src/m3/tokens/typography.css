@@ -1,0 +1,106 @@
+/*!
+ * M3 / M3E 字阶
+ * 15 个标准字阶 + 15 个 M3E emphasized 变体（尺寸与行高不变，字重加粗一档）。
+ * 字体族暂用系统中文栈（不额外引入 Roboto 字体文件），需要时可把 Roboto 放到最前面。
+ */
+:root {
+  --md-ref-typeface-brand: "Roboto", "Noto Sans SC", "PingFang SC", "HarmonyOS Sans SC",
+    "Microsoft YaHei UI", "Microsoft YaHei", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --md-ref-typeface-plain: "Roboto", "Noto Sans SC", "PingFang SC", "HarmonyOS Sans SC",
+    "Microsoft YaHei UI", "Microsoft YaHei", system-ui, -apple-system, "Segoe UI", sans-serif;
+
+  --md-ref-typeface-weight-regular: 400;
+  --md-ref-typeface-weight-medium: 500;
+  --md-ref-typeface-weight-bold: 700;
+
+  /* display */
+  --md-sys-typescale-display-lg: 400 57px/64px var(--md-ref-typeface-brand);
+  --md-sys-typescale-display-lg-tracking: -0.25px;
+  --md-sys-typescale-display-lg-axes: normal;
+  --md-sys-typescale-display-md: 400 45px/52px var(--md-ref-typeface-brand);
+  --md-sys-typescale-display-md-tracking: 0px;
+  --md-sys-typescale-display-md-axes: normal;
+  --md-sys-typescale-display-sm: 400 36px/44px var(--md-ref-typeface-brand);
+  --md-sys-typescale-display-sm-tracking: 0px;
+  --md-sys-typescale-display-sm-axes: normal;
+
+  /* headline */
+  --md-sys-typescale-headline-lg: 400 32px/40px var(--md-ref-typeface-brand);
+  --md-sys-typescale-headline-lg-tracking: 0px;
+  --md-sys-typescale-headline-lg-axes: normal;
+  --md-sys-typescale-headline-md: 400 28px/36px var(--md-ref-typeface-brand);
+  --md-sys-typescale-headline-md-tracking: 0px;
+  --md-sys-typescale-headline-md-axes: normal;
+  --md-sys-typescale-headline-sm: 400 24px/32px var(--md-ref-typeface-brand);
+  --md-sys-typescale-headline-sm-tracking: 0px;
+  --md-sys-typescale-headline-sm-axes: normal;
+
+  /* title */
+  --md-sys-typescale-title-lg: 400 22px/28px var(--md-ref-typeface-brand);
+  --md-sys-typescale-title-lg-tracking: 0px;
+  --md-sys-typescale-title-lg-axes: normal;
+  --md-sys-typescale-title-md: 500 16px/24px var(--md-ref-typeface-brand);
+  --md-sys-typescale-title-md-tracking: 0.15px;
+  --md-sys-typescale-title-md-axes: normal;
+  --md-sys-typescale-title-sm: 500 14px/20px var(--md-ref-typeface-brand);
+  --md-sys-typescale-title-sm-tracking: 0.1px;
+  --md-sys-typescale-title-sm-axes: normal;
+
+  /* body */
+  --md-sys-typescale-body-lg: 400 16px/24px var(--md-ref-typeface-plain);
+  --md-sys-typescale-body-lg-tracking: 0.5px;
+  --md-sys-typescale-body-lg-axes: normal;
+  --md-sys-typescale-body-md: 400 14px/20px var(--md-ref-typeface-plain);
+  --md-sys-typescale-body-md-tracking: 0.25px;
+  --md-sys-typescale-body-md-axes: normal;
+  --md-sys-typescale-body-sm: 400 12px/16px var(--md-ref-typeface-plain);
+  --md-sys-typescale-body-sm-tracking: 0.4px;
+  --md-sys-typescale-body-sm-axes: normal;
+
+  /* label */
+  --md-sys-typescale-label-lg: 500 14px/20px var(--md-ref-typeface-plain);
+  --md-sys-typescale-label-lg-tracking: 0.1px;
+  --md-sys-typescale-label-lg-axes: normal;
+  --md-sys-typescale-label-md: 500 12px/16px var(--md-ref-typeface-plain);
+  --md-sys-typescale-label-md-tracking: 0.5px;
+  --md-sys-typescale-label-md-axes: normal;
+  --md-sys-typescale-label-sm: 500 11px/16px var(--md-ref-typeface-plain);
+  --md-sys-typescale-label-sm-tracking: 0.5px;
+  --md-sys-typescale-label-sm-axes: normal;
+
+  /* M3E emphasized：尺寸/行高/字距与标准字阶一致，字重加粗一档 */
+  --md-sys-typescale-emphasized-display-lg: 500 57px/64px var(--md-ref-typeface-brand);
+  --md-sys-typescale-emphasized-display-lg-axes: normal;
+  --md-sys-typescale-emphasized-display-md: 500 45px/52px var(--md-ref-typeface-brand);
+  --md-sys-typescale-emphasized-display-md-axes: normal;
+  --md-sys-typescale-emphasized-display-sm: 500 36px/44px var(--md-ref-typeface-brand);
+  --md-sys-typescale-emphasized-display-sm-axes: normal;
+
+  --md-sys-typescale-emphasized-headline-lg: 500 32px/40px var(--md-ref-typeface-brand);
+  --md-sys-typescale-emphasized-headline-lg-axes: normal;
+  --md-sys-typescale-emphasized-headline-md: 500 28px/36px var(--md-ref-typeface-brand);
+  --md-sys-typescale-emphasized-headline-md-axes: normal;
+  --md-sys-typescale-emphasized-headline-sm: 500 24px/32px var(--md-ref-typeface-brand);
+  --md-sys-typescale-emphasized-headline-sm-axes: normal;
+
+  --md-sys-typescale-emphasized-title-lg: 500 22px/28px var(--md-ref-typeface-brand);
+  --md-sys-typescale-emphasized-title-lg-axes: normal;
+  --md-sys-typescale-emphasized-title-md: 700 16px/24px var(--md-ref-typeface-brand);
+  --md-sys-typescale-emphasized-title-md-axes: normal;
+  --md-sys-typescale-emphasized-title-sm: 700 14px/20px var(--md-ref-typeface-brand);
+  --md-sys-typescale-emphasized-title-sm-axes: normal;
+
+  --md-sys-typescale-emphasized-body-lg: 500 16px/24px var(--md-ref-typeface-plain);
+  --md-sys-typescale-emphasized-body-lg-axes: normal;
+  --md-sys-typescale-emphasized-body-md: 500 14px/20px var(--md-ref-typeface-plain);
+  --md-sys-typescale-emphasized-body-md-axes: normal;
+  --md-sys-typescale-emphasized-body-sm: 500 12px/16px var(--md-ref-typeface-plain);
+  --md-sys-typescale-emphasized-body-sm-axes: normal;
+
+  --md-sys-typescale-emphasized-label-lg: 700 14px/20px var(--md-ref-typeface-plain);
+  --md-sys-typescale-emphasized-label-lg-axes: normal;
+  --md-sys-typescale-emphasized-label-md: 700 12px/16px var(--md-ref-typeface-plain);
+  --md-sys-typescale-emphasized-label-md-axes: normal;
+  --md-sys-typescale-emphasized-label-sm: 700 11px/16px var(--md-ref-typeface-plain);
+  --md-sys-typescale-emphasized-label-sm-axes: normal;
+}

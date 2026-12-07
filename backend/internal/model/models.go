@@ -1,0 +1,157 @@
+package model
+
+import "time"
+
+const (
+	RoleUser  = "user"
+	RoleAdmin = "admin"
+
+	MaterialStatusPending = "pending"
+	MaterialStatusActive  = "active"
+	MaterialStatusDeleted = "deleted"
+
+	ReportStatusPending         = "pending"
+	ReportStatusResolvedDeleted = "resolved_deleted"
+	ReportStatusDismissed       = "dismissed"
+
+	BadgeVerified       = "verified"
+	BadgeVerifiedBanned = "verified_banned"
+	BadgeBanned         = "banned"
+	BadgeNone           = "none"
+)
+
+// User represents a registered platform account.
+type User struct {
+	ID           uint       `gorm:"primaryKey" json:"id"`
+	Email        string     `gorm:"uniqueIndex;size:255;not null" json:"email"`
+	PasswordHash string     `gorm:"size:255;not null" json:"-"`
+	Nickname     string     `gorm:"size:64;not null" json:"nickname"`
+	MajorID      *uint      `gorm:"index" json:"major_id,omitempty"`
+	Major        *Major     `gorm:"foreignKey:MajorID" json:"major,omitempty"`
+	Grade        int        `gorm:"not null;default:0" json:"grade"` // 0=未设置, 1=大一..4=大四
+	Role         string     `gorm:"size:16;not null;default:user" json:"role"`
+	IsVerified   bool       `gorm:"not null;default:false" json:"is_verified"`
+	VerifiedAt   *time.Time `json:"verified_at,omitempty"`
+	IsBanned     bool       `gorm:"not null;default:false" json:"is_banned"`
+	BannedAt     *time.Time `json:"banned_at,omitempty"`
+	CreatedAt    time.Time  `json:"created_at"`
+	UpdatedAt    time.Time  `json:"updated_at"`
+}
+
+// BadgeLabel returns the public status badge for this user.
+func (u User) BadgeLabel() string {
+	switch {
+	case u.IsVerified && u.IsBanned:
+		return "已认证 · 禁言"
+	case u.IsVerified:
+		return "已认证"
+	case u.IsBanned:
+		return "已禁言"
+	default:
+		return "未认证"
+	}
+}
+
+// BadgeKind returns a stable enum for the status badge so clients do not have
+// to branch on the localized BadgeLabel text.
+func (u User) BadgeKind() string {
+	switch {
+	case u.IsVerified && u.IsBanned:
+		return BadgeVerifiedBanned
+	case u.IsVerified:
+		return BadgeVerified
+	case u.IsBanned:
+		return BadgeBanned
+	default:
+		return BadgeNone
+	}
+}
+
+// EmailCode stores short-lived email verification codes (hashed).
+type EmailCode struct {
+	ID        uint      `gorm:"primaryKey"`
+	Email     string    `gorm:"index;size:255;not null"`
+	CodeHash  string    `gorm:"size:255;not null"`
+	Purpose   string    `gorm:"size:32;not null;default:register"`
+	ExpiresAt time.Time `gorm:"index;not null"`
+	Used      bool      `gorm:"not null;default:false"`
+	CreatedAt time.Time
+}
+
+// Major represents an academic major (or general education category).
+type Major struct {
+	ID        uint      `gorm:"primaryKey" json:"id"`
+	College   string    `gorm:"index;size:128;not null" json:"college"`
+	Code      string    `gorm:"size:32;not null" json:"code"`
+	Name      string    `gorm:"size:128;not null" json:"name"`
+	IsCustom  bool      `gorm:"not null;default:false" json:"is_custom"`
+	SortOrder int       `gorm:"not null;default:0" json:"sort_order"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+// Course represents a course under a major/grade or general education.
+type Course struct {
+	ID        uint      `gorm:"primaryKey" json:"id"`
+	MajorID   *uint     `gorm:"index" json:"major_id"`
+	Grade     int       `gorm:"index;not null;default:0" json:"grade"` // 0=通用, 1=大一..4=大四
+	Name      string    `gorm:"index;size:128;not null" json:"name"`
+	IsCustom  bool      `gorm:"not null;default:false" json:"is_custom"`
+	CreatedBy *uint     `json:"created_by,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+// StorageBucket represents an S3-compatible bucket in the multi-account R2 pool.
+type StorageBucket struct {
+	ID              string    `gorm:"primaryKey;size:64" json:"id"`
+	Name            string    `gorm:"size:128;not null" json:"name"`
+	Endpoint        string    `gorm:"size:255;not null" json:"endpoint"`
+	Region          string    `gorm:"size:64;not null;default:auto" json:"region"`
+	Bucket          string    `gorm:"size:128;not null" json:"bucket"`
+	AccessKeyID     string    `gorm:"size:255;not null" json:"access_key_id"`
+	SecretAccessKey string    `gorm:"size:255;not null" json:"-"`
+	ForcePathStyle  bool      `gorm:"not null;default:false" json:"force_path_style"`
+	QuotaBytes      int64     `gorm:"not null;default:10200547328" json:"quota_bytes"`
+	UsedBytes       int64     `gorm:"not null;default:0" json:"used_bytes"`
+	Enabled         bool      `gorm:"not null;default:true" json:"enabled"`
+	CreatedAt       time.Time `json:"created_at"`
+	UpdatedAt       time.Time `json:"updated_at"`
+}
+
+// Material represents a shared study resource.
+type Material struct {
+	ID            uint      `gorm:"primaryKey" json:"id"`
+	Title         string    `gorm:"index;size:200;not null" json:"title"`
+	Description   string    `gorm:"type:text" json:"description"`
+	MajorID       uint      `gorm:"index;not null" json:"major_id"`
+	Major         Major     `gorm:"foreignKey:MajorID" json:"major,omitempty"`
+	CourseID      *uint     `gorm:"index" json:"course_id,omitempty"`
+	CourseName    string    `gorm:"index;size:128;not null" json:"course_name"`
+	Grade         int       `gorm:"index;not null;default:1" json:"grade"` // 1~4, 0=通用
+	FileName      string    `gorm:"size:255;not null" json:"file_name"`
+	FileSize      int64     `gorm:"not null" json:"file_size"`
+	FileExt       string    `gorm:"size:32;not null" json:"file_ext"`
+	BucketID      string    `gorm:"index;size:64;not null" json:"-"`
+	StorageKey    string    `gorm:"size:512;not null" json:"-"`
+	UploaderID    uint      `gorm:"index;not null" json:"uploader_id"`
+	Uploader      User      `gorm:"foreignKey:UploaderID" json:"uploader,omitempty"`
+	DownloadCount int64     `gorm:"not null;default:0" json:"download_count"`
+	Status        string    `gorm:"index;size:16;not null;default:pending" json:"status"`
+	CreatedAt     time.Time `gorm:"index" json:"created_at"`
+	UpdatedAt     time.Time `json:"updated_at"`
+}
+
+// Report represents a user report against a material.
+type Report struct {
+	ID         uint       `gorm:"primaryKey" json:"id"`
+	MaterialID uint       `gorm:"index;not null" json:"material_id"`
+	Material   Material   `gorm:"foreignKey:MaterialID" json:"material,omitempty"`
+	ReporterID uint       `gorm:"index;not null" json:"reporter_id"`
+	Reporter   User       `gorm:"foreignKey:ReporterID" json:"reporter,omitempty"`
+	ReasonType string     `gorm:"size:32;not null" json:"reason_type"`
+	Detail     string     `gorm:"type:text" json:"detail"`
+	Status     string     `gorm:"index;size:32;not null;default:pending" json:"status"`
+	HandledBy  *uint      `json:"handled_by,omitempty"`
+	HandledAt  *time.Time `json:"handled_at,omitempty"`
+	AdminNote  string     `gorm:"type:text" json:"admin_note"`
+	CreatedAt  time.Time  `gorm:"index" json:"created_at"`
+}
