@@ -75,9 +75,13 @@ HRBUSTNekoHub/
 │   └── src/                # 目录侧边栏、资料列表、直传弹窗、认证与个人资料页
 ├── scripts/
 │   └── sync-m3.mjs         # 将 frontend/src/m3 增量同步至 admin/src/m3
+├── .github/
+│   └── workflows/
+│       └── deploy.yml      # GitHub Actions 自动构建与部署工作流
 ├── .env.example            # 环境变量模板
 ├── .gitignore              # Git 忽略规则
-├── docker-compose.yml      # PostgreSQL + Backend 容器编排
+├── docker-compose.yml      # 本地开发编排（PostgreSQL + Backend 构建）
+├── docker-compose.prod.yml # 生产环境编排（使用预构建镜像，不触发本地编译）
 ├── LICENSE                 # MIT 开源许可证
 └── README.md
 ```
@@ -226,6 +230,28 @@ go test ./...
 | **登录用户** | 已登录（含禁言） | `GET /api/auth/me`、`PATCH /api/auth/profile`、`GET /api/my/materials`、`DELETE /api/materials/:id`、`POST /api/materials/:id/download`、`POST /api/materials/:id/report` |
 | **资料贡献** | 已认证且未禁言 | `POST /api/majors`、`POST /api/courses`、`POST /api/materials/presign-upload`、`POST /api/materials/:id/confirm` |
 | **管理后台** | 管理员（`admin`） | `GET /api/admin/materials`、`DELETE /api/admin/materials/:id`、`POST /api/admin/materials/batch-delete`、`GET /api/admin/reports`、`POST /api/admin/reports/:id/resolve`、`POST /api/admin/reports/batch-resolve`、`GET /api/admin/users`、`PATCH /api/admin/users/:id/verify`、`PATCH /api/admin/users/:id/ban`、`GET/POST /api/admin/buckets`、`PATCH /api/admin/buckets/:id`、`POST /api/admin/buckets/:id/recalculate`、`POST /api/admin/courses/import` |
+
+---
+
+## 自动化部署（GitHub Actions + 1Panel）
+
+仓库内置 [`.github/workflows/deploy.yml`](.github/workflows/deploy.yml)，在推送到 `main` 分支或手动触发 `workflow_dispatch` 时按变更范围自动执行构建、测试与部署：
+- **`deploy-web`**：在 GitHub Runner 构建 `frontend/`（含 `vue-tsc --noEmit` 类型检查），通过 SSH 同步至 `/opt/1panel/www/sites/hrbustnekohub.vodyanitsa.top/index/dist`。
+- **`deploy-admin`**：在 GitHub Runner 构建 `admin/`，通过 SSH 同步至 `/opt/1panel/www/sites/hrbustnekohubadmin.fiacloud.top/index/dist`。
+- **`deploy-backend`**：在 GitHub Runner 运行 `go test ./...`，使用 Docker Buildx 交叉/原生构建目标服务器架构的后端镜像并压缩传输至服务器，在服务器上通过 `docker load` 与 [`docker-compose.prod.yml`](docker-compose.prod.yml) 启动容器，避免在低配服务器上直接编译导致卡死。
+
+### GitHub Repository Secrets 配置
+
+在 GitHub 仓库 **Settings → Secrets and variables → Actions** 中配置以下 Secrets：
+
+| Secret 名称 | 必填 | 默认值 | 说明 |
+| --- | --- | --- | --- |
+| `SERVER_HOST` | 是 | — | 服务器公网 IP 或域名 |
+| `SERVER_USER` | 是 | — | SSH 登录用户名（如 `ubuntu`） |
+| `SERVER_SSH_KEY` | 是 | — | SSH 私钥全文（对应公钥需在服务器 `~/.ssh/authorized_keys` 中） |
+| `SERVER_PORT` | 否 | `22` | 服务器 SSH 端口 |
+| `BACKEND_DEPLOY_DIR` | 否 | `/opt/hrbust-nekohub` | 服务器上存放生产 Compose 与 `.env` 的目录 |
+| `VITE_API_BASE_URL` | 否 | `""` | 若 1Panel 站点已配置 `/api/` 反代则留空；如使用独立 API 域名可填写基础地址 |
 
 ---
 
