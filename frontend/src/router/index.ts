@@ -1,11 +1,11 @@
-import { createRouter, createWebHistory } from 'vue-router'
+import { createRouter, createWebHashHistory } from 'vue-router'
 import { setUnauthorizedHandler } from '../api/client'
 import { useAuthStore } from '../stores/auth'
 
 const APP_TITLE = '理工猫娘聚集地'
 
 const router = createRouter({
-  history: createWebHistory(),
+  history: createWebHashHistory(),
   routes: [
     {
       path: '/',
