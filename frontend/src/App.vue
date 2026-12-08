@@ -4,7 +4,10 @@ import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router'
 import { resolveApiUrl } from './api/client'
 import AppSidebar from './components/AppSidebar.vue'
 import CommentSheet from './components/CommentSheet.vue'
+import FilePreviewPane from './components/FilePreviewPane.vue'
+import ShareDialog from './components/ShareDialog.vue'
 import UploadDialog from './components/UploadDialog.vue'
+import { downloadMaterialDirect } from './utils/download'
 import { loadUploadSession } from './utils/uploadSession'
 import {
   MAvatar,
@@ -26,7 +29,7 @@ import {
 import { STATE_LAYER } from './m3/tones'
 import { useAuthStore } from './stores/auth'
 import { useCatalogStore } from './stores/catalog'
-import { MATERIAL_TAGS, SEMESTER_OPTIONS } from './utils/format'
+import { MATERIAL_TAGS, SEMESTER_OPTIONS, formatBytes } from './utils/format'
 
 const auth = useAuthStore()
 const catalog = useCatalogStore()
@@ -37,6 +40,30 @@ const route = useRoute()
 const showSidebar = computed(() => route.name === 'home')
 const isProfile = computed(() => route.name === 'profile')
 const isSpace = computed(() => route.name === 'space')
+const isPreview = computed(() => Boolean(catalog.previewMaterial))
+const previewTitle = computed(() => catalog.previewMaterial?.file_name || '文件预览')
+const previewExtLabel = computed(() =>
+  (catalog.previewMaterial?.file_ext || '').toUpperCase().replace(/^\./, ''),
+)
+const previewDownloading = ref(false)
+const previewShareOpen = ref(false)
+const previewShareUrl = computed(() =>
+  catalog.previewMaterial
+    ? `${window.location.origin}${window.location.pathname}#/?material=${catalog.previewMaterial.id}`
+    : '',
+)
+
+async function handlePreviewDownload() {
+  if (!catalog.previewMaterial || previewDownloading.value) return
+  previewDownloading.value = true
+  try {
+    await downloadMaterialDirect(catalog.previewMaterial.id)
+  } catch (e) {
+    snackbar.error((e as Error).message || '下载失败，请稍后重试')
+  } finally {
+    previewDownloading.value = false
+  }
+}
 
 /* ------------------------------------------------------ 首页顶栏筛选与搜索 */
 const searchInput = ref('')
@@ -231,7 +258,7 @@ async function handleOpenUpload() {
     snackbar.show(
       auth.user?.is_banned
         ? '你的账号已被禁言，无法上传资料，但仍可正常下载'
-        : '上传资料需要先完成校园身份认证，请前往个人资料页完成认证',
+        : '上传资料需要先完成校园身份认证，请前往设置页完成认证',
     )
     return
   }
@@ -245,6 +272,20 @@ function handleLogout() {
   router.push('/')
 }
 
+function handleBackFromHeader() {
+  if (isPreview.value) {
+    catalog.closePreview(true)
+    return
+  }
+  router.push('/')
+}
+
+function handlePreviewKeydown(event: KeyboardEvent) {
+  if (event.key === 'Escape' && isPreview.value && !previewShareOpen.value) {
+    catalog.closePreview(true)
+  }
+}
+
 watch(
   () => catalog.uploadRequestSeq,
   () => {
@@ -255,6 +296,10 @@ watch(
 watch(
   () => route.name,
   (name) => {
+    if (catalog.previewMaterial) {
+      previewShareOpen.value = false
+      catalog.closePreview(false)
+    }
     if (name !== 'home') catalog.closeComments()
   },
 )
@@ -317,6 +362,7 @@ const commentSheetStyle = computed(() => {
 })
 
 onMounted(async () => {
+  window.addEventListener('keydown', handlePreviewKeydown)
   if (topbarWrapRef.value) {
     topbarHeight.value = topbarWrapRef.value.offsetHeight || 64
     topbarObserver = new ResizeObserver((entries) => {
@@ -334,6 +380,7 @@ onMounted(async () => {
 })
 
 onUnmounted(() => {
+  window.removeEventListener('keydown', handlePreviewKeydown)
   topbarObserver?.disconnect()
   topbarObserver = null
   if (leftCloseTimer) clearTimeout(leftCloseTimer)
@@ -382,147 +429,161 @@ onUnmounted(() => {
       <div ref="topbarWrapRef" class="pointer-events-none absolute inset-x-0 top-0 z-30">
         <MTopAppBar full-width translucent :sticky="false">
         <template #leading>
-          <button
-            v-if="showSidebar"
-            type="button"
-            :class="[
-              'inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full text-on-surface-variant select-none sm:h-10 sm:w-10 md:hidden',
-              'transition-colors spring-effects-fast',
-              STATE_LAYER,
-              'after:rounded-full',
-            ]"
-            aria-label="打开专业目录"
-            :aria-expanded="catalog.drawerOpen"
-            @click="catalog.drawerOpen = true"
-          >
-            <svg
-              width="20"
-              height="20"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-              stroke-linecap="round"
-              aria-hidden="true"
-            >
-              <line x1="4" y1="8.5" x2="20" y2="8.5" />
-              <line x1="4" y1="15.5" x2="14" y2="15.5" />
-            </svg>
-          </button>
-
-          <span v-if="showSidebar" class="hidden md:inline-flex">
-            <button
-              type="button"
-              :class="[
-                'group inline-flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-full text-on-surface-variant select-none',
-                'transition-colors spring-effects-fast',
-                STATE_LAYER,
-                'after:rounded-full',
-              ]"
-              :aria-label="catalog.sidebarCollapsed ? '展开侧栏' : '收起侧栏'"
-              :aria-expanded="!catalog.sidebarCollapsed"
-              @click="catalog.sidebarCollapsed = !catalog.sidebarCollapsed"
-            >
-              <svg
-                width="20"
-                height="20"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2"
-                stroke-linecap="round"
-                aria-hidden="true"
+          <Transition name="topbar-swap" mode="out-in">
+            <!-- 设置 / 个人空间 / 文件预览顶栏左侧：返回按钮 + 页面标题 -->
+            <div v-if="isProfile || isSpace || isPreview" key="subpage-or-preview" class="flex min-w-0 items-center gap-2">
+              <MButton
+                variant="tonal"
+                size="s"
+                icon="arrow_back"
+                @click="handleBackFromHeader"
               >
-                <line x1="4" y1="8.5" x2="20" y2="8.5" />
-                <line
-                  x1="4"
-                  y1="15.5"
-                  x2="16"
-                  y2="15.5"
-                  style="transform-origin: 4px 15.5px"
-                  :class="[
-                    'transition-transform spring-spatial-fast',
-                    catalog.sidebarCollapsed ? 'scale-x-100' : 'scale-x-[0.75]',
-                  ]"
-                />
-              </svg>
-            </button>
-          </span>
-
-          <!-- 个人中心 / 个人空间页顶栏左侧：返回按钮 + 页面标题 -->
-          <div v-if="isProfile || isSpace" class="flex min-w-0 items-center gap-2">
-            <MButton
-              variant="tonal"
-              size="s"
-              icon="arrow_back"
-              @click="router.push('/')"
-            >
-              <span class="hidden sm:inline">返回资料目录</span>
-              <span class="sm:hidden">返回</span>
-            </MButton>
-            <h1 class="truncate typescale-title-md font-medium text-on-surface sm:typescale-title-lg">
-              {{ isSpace ? '个人空间' : '个人中心' }}
-            </h1>
-          </div>
-
-          <!-- 其他非首页页面顶栏左侧：品牌 -->
-          <RouterLink
-            v-else-if="!showSidebar"
-            to="/"
-            class="flex min-w-0 items-end gap-2 rounded-xl sm:gap-2.5 sm:pr-2"
-          >
-            <picture class="shrink-0">
-              <source srcset="/hrbustnekohub.webp" type="image/webp" />
-              <img
-                src="/hrbustnekohub.png"
-                alt="HRBUSTNekoHub"
-                width="192"
-                height="192"
-                class="h-8 w-8 shrink-0 rounded-xl object-contain sm:h-9 sm:w-9"
-              />
-            </picture>
-            <span class="truncate font-neko text-[26px] leading-none text-primary sm:text-[32px]">
-              喵喵枢纽
-            </span>
-          </RouterLink>
-
-          <!-- 首页顶栏左侧：移动端品牌 + 桌面端范围标题与统计 -->
-          <template v-else>
-            <span class="block min-w-0 md:hidden">
-              <RouterLink
-                to="/"
-                class="flex min-w-0 items-end gap-1.5 rounded-xl sm:gap-2"
-              >
-                <picture class="shrink-0">
-                  <source srcset="/hrbustnekohub.webp" type="image/webp" />
-                  <img
-                    src="/hrbustnekohub.png"
-                    alt="HRBUSTNekoHub"
-                    width="192"
-                    height="192"
-                    class="h-8 w-8 shrink-0 rounded-xl object-contain"
-                  />
-                </picture>
-                <span class="truncate font-neko text-[24px] leading-none text-primary sm:text-[28px]">
-                  喵喵枢纽
-                </span>
-              </RouterLink>
-            </span>
-
-            <div class="hidden min-w-0 items-center gap-2 sm:flex">
-              <h1 class="max-w-44 truncate typescale-title-md font-semibold text-on-surface lg:max-w-60">
-                {{ scopeTitle }}
+                <span class="hidden sm:inline">{{ isPreview ? '返回' : '返回资料目录' }}</span>
+                <span class="sm:hidden">返回</span>
+              </MButton>
+              <h1 class="truncate typescale-title-md font-medium text-on-surface sm:typescale-title-lg">
+                {{ isPreview ? previewTitle : isSpace ? '个人空间' : '设置' }}
               </h1>
-              <span class="shrink-0 rounded-full bg-secondary-container/80 px-2.5 py-0.5 typescale-label-sm tabular-nums text-on-secondary-container">
-                共 {{ catalog.materialsTotal }} 份
-              </span>
+              <MTooltip
+                v-if="isPreview && catalog.previewMaterial"
+                :text="`${catalog.previewMaterial.title} · ${formatBytes(catalog.previewMaterial.file_size)}`"
+                placement="bottom"
+              >
+                <span class="hidden shrink-0 items-center gap-1.5 rounded-full bg-surface-container-high/80 px-2.5 py-1 typescale-label-sm text-on-surface-variant sm:inline-flex">
+                  <span class="font-medium text-primary">{{ previewExtLabel }}</span>
+                  <span>·</span>
+                  <span class="tabular-nums">{{ formatBytes(catalog.previewMaterial.file_size) }}</span>
+                </span>
+              </MTooltip>
             </div>
-          </template>
+
+            <!-- 其他非首页页面顶栏左侧：品牌 -->
+            <RouterLink
+              v-else-if="!showSidebar"
+              key="brand"
+              to="/"
+              class="flex min-w-0 items-end gap-2 rounded-xl sm:gap-2.5 sm:pr-2"
+            >
+              <picture class="shrink-0">
+                <source srcset="/hrbustnekohub.webp" type="image/webp" />
+                <img
+                  src="/hrbustnekohub.png"
+                  alt="HRBUSTNekoHub"
+                  width="192"
+                  height="192"
+                  class="h-8 w-8 shrink-0 rounded-xl object-contain sm:h-9 sm:w-9"
+                />
+              </picture>
+              <span class="truncate font-neko text-[26px] leading-none text-primary sm:text-[32px]">
+                喵喵枢纽
+              </span>
+            </RouterLink>
+
+            <!-- 首页顶栏左侧：侧栏开关 + 移动端品牌 + 桌面端范围标题与统计 -->
+            <div v-else key="home" class="flex min-w-0 items-center gap-1.5 sm:gap-2">
+              <button
+                type="button"
+                :class="[
+                  'inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full text-on-surface-variant select-none sm:h-10 sm:w-10 md:hidden',
+                  'transition-colors spring-effects-fast',
+                  STATE_LAYER,
+                  'after:rounded-full',
+                ]"
+                aria-label="打开专业目录"
+                :aria-expanded="catalog.drawerOpen"
+                @click="catalog.drawerOpen = true"
+              >
+                <svg
+                  width="20"
+                  height="20"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2"
+                  stroke-linecap="round"
+                  aria-hidden="true"
+                >
+                  <line x1="4" y1="8.5" x2="20" y2="8.5" />
+                  <line x1="4" y1="15.5" x2="14" y2="15.5" />
+                </svg>
+              </button>
+
+              <span class="hidden md:inline-flex">
+                <button
+                  type="button"
+                  :class="[
+                    'group inline-flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-full text-on-surface-variant select-none',
+                    'transition-colors spring-effects-fast',
+                    STATE_LAYER,
+                    'after:rounded-full',
+                  ]"
+                  :aria-label="catalog.sidebarCollapsed ? '展开侧栏' : '收起侧栏'"
+                  :aria-expanded="!catalog.sidebarCollapsed"
+                  @click="catalog.sidebarCollapsed = !catalog.sidebarCollapsed"
+                >
+                  <svg
+                    width="20"
+                    height="20"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="2"
+                    stroke-linecap="round"
+                    aria-hidden="true"
+                  >
+                    <line x1="4" y1="8.5" x2="20" y2="8.5" />
+                    <line
+                      x1="4"
+                      y1="15.5"
+                      x2="16"
+                      y2="15.5"
+                      style="transform-origin: 4px 15.5px"
+                      :class="[
+                        'transition-transform spring-spatial-fast',
+                        catalog.sidebarCollapsed ? 'scale-x-100' : 'scale-x-[0.75]',
+                      ]"
+                    />
+                  </svg>
+                </button>
+              </span>
+
+              <span class="block min-w-0 md:hidden">
+                <RouterLink
+                  to="/"
+                  class="flex min-w-0 items-end gap-1.5 rounded-xl sm:gap-2"
+                >
+                  <picture class="shrink-0">
+                    <source srcset="/hrbustnekohub.webp" type="image/webp" />
+                    <img
+                      src="/hrbustnekohub.png"
+                      alt="HRBUSTNekoHub"
+                      width="192"
+                      height="192"
+                      class="h-8 w-8 shrink-0 rounded-xl object-contain"
+                    />
+                  </picture>
+                  <span class="truncate font-neko text-[24px] leading-none text-primary sm:text-[28px]">
+                    喵喵枢纽
+                  </span>
+                </RouterLink>
+              </span>
+
+              <div class="hidden min-w-0 items-center gap-2 sm:flex">
+                <h1 class="max-w-44 truncate typescale-title-md font-semibold text-on-surface lg:max-w-60">
+                  {{ scopeTitle }}
+                </h1>
+                <span class="shrink-0 rounded-full bg-secondary-container/80 px-2.5 py-0.5 typescale-label-sm tabular-nums text-on-secondary-container">
+                  共 {{ catalog.materialsTotal }} 份
+                </span>
+              </div>
+            </div>
+          </Transition>
         </template>
 
         <!-- 首页顶栏中间区：原生集成搜索框 + 筛选按钮（sm+） -->
         <template v-if="showSidebar" #title>
-          <div class="mx-auto hidden w-full max-w-xl items-center gap-2 sm:flex">
+          <Transition name="topbar-center">
+            <div v-if="!isPreview" class="mx-auto hidden w-full max-w-xl items-center gap-2 sm:flex">
             <MSearchBar
               compact
               class="min-w-0 flex-1"
@@ -555,12 +616,14 @@ onUnmounted(() => {
                 {{ activeFilterCount }}
               </span>
             </button>
-          </div>
+            </div>
+          </Transition>
         </template>
 
         <!-- 移动端首页顶栏第二行：标题计数 + 搜索框 + 筛选按钮 -->
         <template v-if="showSidebar" #subbar>
-          <div class="flex flex-col gap-2 sm:hidden">
+          <Transition name="topbar-subbar">
+            <div v-if="!isPreview" class="flex flex-col gap-2 pb-2.5 sm:hidden">
             <div class="flex items-center justify-between gap-2">
               <div class="flex min-w-0 items-center gap-2">
                 <h1 class="truncate typescale-title-sm font-semibold text-on-surface">
@@ -612,32 +675,80 @@ onUnmounted(() => {
                 </span>
               </button>
             </div>
-          </div>
+            </div>
+          </Transition>
         </template>
 
         <template #trailing>
-          <!-- 个人中心页隐藏上传按钮，改为退出登录 -->
-          <template v-if="!isProfile">
-            <span class="hidden sm:inline-flex">
-              <MButton
-                variant="filled"
-                size="s"
-                icon="upload"
-                @click="handleOpenUpload"
-              >
-                上传资料
-              </MButton>
-            </span>
-            <MTooltip text="上传资料" placement="bottom" class="sm:hidden">
-              <MIconButton
-                variant="filled"
-                size="xs"
-                icon="upload"
-                aria-label="上传资料"
-                @click="handleOpenUpload"
-              />
-            </MTooltip>
-          </template>
+          <Transition name="topbar-action" mode="out-in">
+            <!-- 预览页：独立分享与下载小按钮 -->
+            <div v-if="isPreview && catalog.previewMaterial" key="preview-actions" class="flex items-center gap-1 sm:gap-2">
+              <span class="hidden sm:inline-flex">
+                <MButton
+                  variant="tonal"
+                  size="s"
+                  icon="share"
+                  @click="previewShareOpen = true"
+                >
+                  分享
+                </MButton>
+              </span>
+              <MTooltip text="分享" placement="bottom" class="sm:hidden">
+                <MIconButton
+                  variant="tonal"
+                  size="xs"
+                  icon="share"
+                  aria-label="分享"
+                  @click="previewShareOpen = true"
+                />
+              </MTooltip>
+
+              <span class="hidden sm:inline-flex">
+                <MButton
+                  variant="tonal"
+                  size="s"
+                  icon="download"
+                  :loading="previewDownloading"
+                  @click="handlePreviewDownload"
+                >
+                  下载
+                </MButton>
+              </span>
+              <MTooltip text="下载原文件" placement="bottom" class="sm:hidden">
+                <MIconButton
+                  variant="tonal"
+                  size="xs"
+                  icon="download"
+                  aria-label="下载原文件"
+                  :loading="previewDownloading"
+                  @click="handlePreviewDownload"
+                />
+              </MTooltip>
+            </div>
+
+            <!-- 设置页隐藏上传按钮 -->
+            <div v-else-if="!isProfile" key="upload-action" class="flex items-center">
+              <span class="hidden sm:inline-flex">
+                <MButton
+                  variant="filled"
+                  size="s"
+                  icon="upload"
+                  @click="handleOpenUpload"
+                >
+                  上传资料
+                </MButton>
+              </span>
+              <MTooltip text="上传资料" placement="bottom" class="sm:hidden">
+                <MIconButton
+                  variant="filled"
+                  size="xs"
+                  icon="upload"
+                  aria-label="上传资料"
+                  @click="handleOpenUpload"
+                />
+              </MTooltip>
+            </div>
+          </Transition>
 
           <!-- 个人空间入口（点赞 / 收藏 / 合集 / 上传管理） -->
           <template v-if="!isSpace">
@@ -677,7 +788,7 @@ onUnmounted(() => {
           <RouterLink
             v-if="!isProfile && auth.isLoggedIn && auth.user"
             to="/profile"
-            aria-label="个人中心"
+            aria-label="设置"
             :class="[
               'inline-flex h-8 w-8 shrink-0 items-center justify-center gap-2 rounded-full text-on-surface transition-colors spring-effects-fast hover:bg-on-surface/8 sm:h-10 sm:w-auto sm:justify-start sm:pr-3.5 sm:pl-1',
               auth.user.avatar_url
@@ -686,7 +797,7 @@ onUnmounted(() => {
             ]"
           >
             <MAvatar :src="resolveApiUrl(auth.user.avatar_url)" :name="auth.user.nickname" size="s" />
-            <span class="hidden typescale-label-lg sm:inline">个人中心</span>
+            <span class="hidden typescale-label-lg sm:inline">设置</span>
           </RouterLink>
 
           <template v-else-if="!isProfile">
@@ -697,15 +808,15 @@ onUnmounted(() => {
                 icon="person"
                 @click="router.push('/profile')"
               >
-                个人中心
+                设置
               </MButton>
             </span>
-            <MTooltip text="个人中心" placement="bottom" class="sm:hidden">
+            <MTooltip text="设置" placement="bottom" class="sm:hidden">
               <MIconButton
                 variant="outlined"
                 size="xs"
                 icon="person"
-                aria-label="个人中心"
+                aria-label="设置"
                 @click="router.push('/profile')"
               />
             </MTooltip>
@@ -848,10 +959,25 @@ onUnmounted(() => {
         :style="{ '--scrollbar-inset-top': `${topbarHeight + 12}px` }"
       >
         <div
-          class="flex-1 pb-[env(safe-area-inset-bottom)]"
+          class="flex flex-1 flex-col pb-[env(safe-area-inset-bottom)]"
           :style="{ paddingTop: `${topbarHeight}px` }"
         >
-          <RouterView />
+          <div
+            v-show="!isPreview"
+            :class="[
+              'flex flex-1 flex-col transition-[opacity,transform] duration-200 ease-emphasized',
+              isPreview ? 'pointer-events-none scale-[0.985] opacity-0' : 'scale-100 opacity-100',
+            ]"
+          >
+            <RouterView />
+          </div>
+
+          <Transition name="preview-stage">
+            <FilePreviewPane
+              v-if="isPreview && catalog.previewMaterial"
+              :material="catalog.previewMaterial"
+            />
+          </Transition>
         </div>
       </main>
     </div>
@@ -941,6 +1067,17 @@ onUnmounted(() => {
       @uploaded="catalog.notifyUploaded()"
       @collection-created="catalog.notifyCollectionsChanged()"
       @major-added="catalog.addMajor($event)"
+    />
+
+    <ShareDialog
+      v-if="catalog.previewMaterial"
+      :open="previewShareOpen"
+      :title="catalog.previewMaterial.title"
+      :subtitle="`${catalog.previewMaterial.major_name} · ${catalog.previewMaterial.course_name}`"
+      :url="previewShareUrl"
+      :share-api-path="`/api/materials/${catalog.previewMaterial.id}/share`"
+      @update:open="previewShareOpen = $event"
+      @shared="catalog.previewMaterial.share_count = $event"
     />
 
     <MSnackbarHost />
@@ -1040,6 +1177,89 @@ onUnmounted(() => {
 @media (prefers-reduced-motion: reduce) {
   .home-filter-popover {
     transition-duration: 0.1s;
+  }
+}
+
+/* 顶栏与主区域原地预览 M3E 动效 */
+.topbar-swap-enter-active,
+.topbar-swap-leave-active {
+  transition:
+    opacity var(--md-sys-motion-spring-effects-default-duration, 231ms)
+      var(--md-sys-motion-spring-effects-default, cubic-bezier(0.2, 0, 0, 1)),
+    transform var(--md-sys-motion-spring-spatial-fast-duration, 360ms)
+      var(--md-sys-motion-spring-spatial-fast, cubic-bezier(0.2, 0, 0, 1));
+}
+.topbar-swap-enter-from {
+  opacity: 0;
+  transform: translateX(8px);
+}
+.topbar-swap-leave-to {
+  opacity: 0;
+  transform: translateX(-8px);
+}
+
+.topbar-center-enter-active,
+.topbar-center-leave-active,
+.topbar-action-enter-active,
+.topbar-action-leave-active {
+  transition:
+    opacity var(--md-sys-motion-spring-effects-default-duration, 231ms)
+      var(--md-sys-motion-spring-effects-default, cubic-bezier(0.2, 0, 0, 1)),
+    transform var(--md-sys-motion-spring-spatial-fast-duration, 360ms)
+      var(--md-sys-motion-spring-spatial-fast, cubic-bezier(0.2, 0, 0, 1));
+}
+.topbar-center-enter-from,
+.topbar-center-leave-to {
+  opacity: 0;
+  transform: translateY(-6px) scale(0.97);
+}
+.topbar-action-enter-from,
+.topbar-action-leave-to {
+  opacity: 0;
+  transform: scale(0.9);
+}
+
+.topbar-subbar-enter-active,
+.topbar-subbar-leave-active {
+  transition:
+    opacity var(--md-sys-motion-spring-effects-default-duration, 231ms)
+      var(--md-sys-motion-spring-effects-default, cubic-bezier(0.2, 0, 0, 1)),
+    transform var(--md-sys-motion-spring-spatial-fast-duration, 360ms)
+      var(--md-sys-motion-spring-spatial-fast, cubic-bezier(0.2, 0, 0, 1));
+}
+.topbar-subbar-enter-from,
+.topbar-subbar-leave-to {
+  opacity: 0;
+  transform: translateY(-8px);
+}
+
+.preview-stage-enter-active,
+.preview-stage-leave-active {
+  transition:
+    opacity var(--md-sys-motion-spring-effects-default-duration, 231ms)
+      var(--md-sys-motion-spring-effects-default, cubic-bezier(0.2, 0, 0, 1)),
+    transform var(--md-sys-motion-spring-spatial-default-duration, 435ms)
+      var(--md-sys-motion-spring-spatial-default, cubic-bezier(0.2, 0, 0, 1));
+}
+.preview-stage-enter-from,
+.preview-stage-leave-to {
+  opacity: 0;
+  transform: translateY(12px) scale(0.985);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .topbar-swap-enter-active,
+  .topbar-swap-leave-active,
+  .topbar-center-enter-active,
+  .topbar-center-leave-active,
+  .topbar-action-enter-active,
+  .topbar-action-leave-active,
+  .topbar-subbar-enter-active,
+  .topbar-subbar-leave-active,
+  .preview-stage-enter-active,
+  .preview-stage-leave-active {
+    transition-duration: 0.1s;
+    transform: none;
   }
 }
 </style>

@@ -4,7 +4,6 @@ import { useRoute, useRouter } from 'vue-router'
 import { apiRequest, resolveApiUrl } from '../api/client'
 import DeleteMaterialDialog from '../components/DeleteMaterialDialog.vue'
 import LinkCourseDialog from '../components/LinkCourseDialog.vue'
-import PreviewDialog from '../components/PreviewDialog.vue'
 import ReportDialog from '../components/ReportDialog.vue'
 import ShareDialog from '../components/ShareDialog.vue'
 import {
@@ -53,7 +52,6 @@ const cardGridRef = ref<HTMLElement | null>(null)
 const reporting = ref<Material | null>(null)
 const deleting = ref<Material | null>(null)
 const downloadingId = ref<number | null>(null)
-const previewTarget = ref<Material | null>(null)
 const linkCourseOpen = ref(false)
 const viewedCourseMeta = ref<Course | null>(null)
 const syncingCourseToMyMajor = ref(false)
@@ -337,7 +335,7 @@ function handlePreview(item: Material) {
     router.push({ path: '/auth', query: { redirect: route.fullPath } })
     return
   }
-  previewTarget.value = item
+  catalog.openPreview(item)
 }
 
 async function handleToggleLike(item: Material) {
@@ -1002,13 +1000,6 @@ onUnmounted(() => {
     <DeleteMaterialDialog
       :material="deleting"
       @close="deleting = null"
-    />
-
-    <PreviewDialog
-      :open="!!previewTarget"
-      :material="previewTarget"
-      @update:open="!$event && (previewTarget = null)"
-      @download="handleDownload($event)"
     />
 
     <ShareDialog

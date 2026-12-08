@@ -16,6 +16,12 @@ export const useCatalogStore = defineStore('catalog', () => {
 
   const drawerOpen = ref(false)
   const sidebarCollapsed = ref(false)
+  const previewMaterial = ref<Material | null>(null)
+  const previewRestoreState = ref<{
+    sidebarCollapsed: boolean
+    commentTarget: Material | null
+    highlightCommentId: number | null
+  } | null>(null)
 
   const materialsTotal = ref(0)
   const materialsLoading = ref(false)
@@ -113,6 +119,31 @@ export const useCatalogStore = defineStore('catalog', () => {
     highlightCommentId.value = null
   }
 
+  function openPreview(material: Material) {
+    if (!previewMaterial.value) {
+      previewRestoreState.value = {
+        sidebarCollapsed: sidebarCollapsed.value,
+        commentTarget: commentTarget.value,
+        highlightCommentId: highlightCommentId.value,
+      }
+    }
+    previewMaterial.value = material
+    closeComments()
+    sidebarCollapsed.value = true
+    drawerOpen.value = false
+  }
+
+  function closePreview(restore = true) {
+    previewMaterial.value = null
+    if (restore && previewRestoreState.value) {
+      const saved = previewRestoreState.value
+      sidebarCollapsed.value = saved.sidebarCollapsed
+      highlightCommentId.value = saved.highlightCommentId
+      commentTarget.value = saved.commentTarget
+    }
+    previewRestoreState.value = null
+  }
+
   function applyCommentCountDelta(materialId: number, delta: number) {
     if (commentTarget.value && commentTarget.value.id === materialId) {
       commentTarget.value.comment_count = Math.max(0, commentTarget.value.comment_count + delta)
@@ -136,6 +167,7 @@ export const useCatalogStore = defineStore('catalog', () => {
     expanded,
     drawerOpen,
     sidebarCollapsed,
+    previewMaterial,
     materialsTotal,
     materialsLoading,
     uploadOpen,
@@ -157,6 +189,8 @@ export const useCatalogStore = defineStore('catalog', () => {
     notifyCollectionsChanged,
     openComments,
     closeComments,
+    openPreview,
+    closePreview,
     applyCommentCountDelta,
     requestShareComment,
   }

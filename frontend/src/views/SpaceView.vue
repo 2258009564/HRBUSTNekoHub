@@ -4,7 +4,6 @@ import { useRoute, useRouter } from 'vue-router'
 import { apiRequest, resolveApiUrl } from '../api/client'
 import CourseSharingDialog from '../components/CourseSharingDialog.vue'
 import DeleteMaterialDialog from '../components/DeleteMaterialDialog.vue'
-import PreviewDialog from '../components/PreviewDialog.vue'
 import {
   MAvatar,
   MBanner,
@@ -59,8 +58,11 @@ const loading = ref(false)
 const loadError = ref('')
 const downloadingId = ref<number | null>(null)
 const deleteTarget = ref<Material | null>(null)
-const previewTarget = ref<Material | null>(null)
 const sharingTarget = ref<{ courseName: string; courseId?: number; majorId: number } | null>(null)
+
+function openPreview(item: Material) {
+  catalog.openPreview(item)
+}
 
 function openCourseSharing(item: Material) {
   catalog.loadMajors()
@@ -835,7 +837,7 @@ onMounted(() => {
                   variant="text"
                   size="xs"
                   icon="visibility"
-                  @click="previewTarget = item"
+                  @click="openPreview(item)"
                 >
                   预览
                 </MButton>
@@ -1010,7 +1012,7 @@ onMounted(() => {
                       variant="text"
                       size="xs"
                       icon="visibility"
-                      @click="previewTarget = item"
+                      @click="openPreview(item)"
                     >
                       预览
                     </MButton>
@@ -1124,7 +1126,7 @@ onMounted(() => {
                     variant="text"
                     size="xs"
                     icon="visibility"
-                    @click="previewTarget = item"
+                    @click="openPreview(item)"
                   >
                     预览
                   </MButton>
@@ -1412,13 +1414,6 @@ onMounted(() => {
       :material="deleteTarget"
       @close="deleteTarget = null"
       @deleted="onMaterialDeleted"
-    />
-
-    <PreviewDialog
-      :open="!!previewTarget"
-      :material="previewTarget"
-      @update:open="!$event && (previewTarget = null)"
-      @download="handleDownload($event)"
     />
 
     <CourseSharingDialog

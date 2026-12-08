@@ -59,7 +59,7 @@ const classes = computed(() => [
 
     <div
       v-if="$slots.subbar"
-      :class="['pointer-events-auto w-full px-3 pb-2.5 sm:px-6', fullWidth ? '' : 'mx-auto max-w-7xl']"
+      :class="['pointer-events-auto w-full px-3 sm:px-6', fullWidth ? '' : 'mx-auto max-w-7xl']"
     >
       <slot name="subbar" />
     </div>

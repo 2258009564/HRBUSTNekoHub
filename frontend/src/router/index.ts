@@ -29,7 +29,7 @@ const router = createRouter({
       path: '/profile',
       name: 'profile',
       component: () => import('../views/ProfileView.vue'),
-      meta: { title: '个人中心' },
+      meta: { title: '设置' },
     },
     ...(import.meta.env.DEV
       ? [

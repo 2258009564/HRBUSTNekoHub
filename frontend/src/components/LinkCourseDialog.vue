@@ -96,7 +96,7 @@ async function linkCourse(course: Course) {
     snackbar.show(
       auth.user?.is_banned
         ? '你的账号已被禁言，暂无法关联课程'
-        : '关联跨专业课程需要先完成校园身份认证，请前往个人中心完成认证',
+        : '关联跨专业课程需要先完成校园身份认证，请前往设置页完成认证',
     )
     return
   }

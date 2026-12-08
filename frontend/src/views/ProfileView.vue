@@ -546,7 +546,7 @@ onMounted(async () => {
     <MCard v-if="!auth.isLoggedIn" variant="outlined" padding="lg">
       <MEmptyState
         icon="person"
-        title="登录后查看个人中心"
+        title="登录后查看设置"
         description="登录或注册账号后，即可查看你的账号认证状态、个人资料设置与安全配置"
       >
         <template #actions>
