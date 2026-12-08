@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router'
 import { resolveApiUrl } from './api/client'
 import AppSidebar from './components/AppSidebar.vue'
 import UploadDialog from './components/UploadDialog.vue'
+import { loadUploadSession } from './utils/uploadSession'
 import {
   MAvatar,
   MButton,
@@ -231,6 +232,15 @@ watch(
     handleOpenUpload()
   },
 )
+
+onMounted(async () => {
+  if (!auth.canUpload) return
+  const pending = await loadUploadSession()
+  if (pending) {
+    await catalog.loadMajors()
+    catalog.uploadOpen = true
+  }
+})
 </script>
 
 <template>

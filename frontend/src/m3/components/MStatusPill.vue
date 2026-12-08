@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { resolveBadge, type BadgeMeta } from '../badges'
-import { TONE_CONTAINER } from '../tones'
+import { TONE_ACCENT, TONE_CONTAINER } from '../tones'
 import MIcon from './MIcon.vue'
 
 /**
@@ -27,29 +27,32 @@ const resolved = computed(() => props.meta ?? resolveBadge(props.badge, props.la
 
 <template>
   <span
-    v-if="isGoldAdmin"
-    :title="iconOnly ? '金标管理员' : undefined"
-    :aria-label="iconOnly ? '金标管理员' : undefined"
+    v-if="iconOnly"
+    :title="isGoldAdmin ? '金标管理员' : resolved.label"
+    :aria-label="isGoldAdmin ? '金标管理员' : resolved.label"
     :class="[
-      'gold-admin-badge inline-flex items-center justify-center rounded-full border typescale-emphasized-label-md whitespace-nowrap',
-      iconOnly ? 'h-6 w-6 p-0' : 'gap-1 px-2.5 py-0.5',
+      'inline-flex shrink-0 items-center justify-center',
+      isGoldAdmin ? 'text-[#D99B1E] dark:text-[#FFD24C]' : TONE_ACCENT[resolved.tone],
     ]"
   >
-    <MIcon name="workspace_premium" :size="15" :filled="true" />
-    <span v-if="!iconOnly">金标管理员</span>
+    <MIcon :name="isGoldAdmin ? 'verified' : resolved.icon" :size="18" :filled="true" />
+  </span>
+  <span
+    v-else-if="isGoldAdmin"
+    class="gold-admin-badge inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 typescale-emphasized-label-md whitespace-nowrap"
+  >
+    <MIcon name="verified" :size="16" :filled="true" />
+    <span>金标管理员</span>
   </span>
   <span
     v-else
-    :title="iconOnly ? resolved.label : undefined"
-    :aria-label="iconOnly ? resolved.label : undefined"
     :class="[
-      'inline-flex items-center justify-center rounded-full typescale-label-md whitespace-nowrap',
-      iconOnly ? 'h-6 w-6 p-0' : 'gap-1 px-2.5 py-1',
+      'inline-flex items-center gap-1 rounded-full px-2.5 py-1 typescale-label-md whitespace-nowrap',
       TONE_CONTAINER[resolved.tone],
     ]"
   >
-    <MIcon :name="resolved.icon" :size="iconOnly ? 14 : 16" :filled="true" />
-    <span v-if="!iconOnly">{{ resolved.label }}</span>
+    <MIcon :name="resolved.icon" :size="16" :filled="true" />
+    <span>{{ resolved.label }}</span>
   </span>
 </template>
 

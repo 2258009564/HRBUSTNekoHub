@@ -1,6 +1,12 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { apiRequest } from '../api/client'
+import {
+  clearUploadSession,
+  loadUploadSession,
+  saveUploadSession,
+  type PersistedUploadSession,
+} from '../utils/uploadSession'
 import {
   MBanner,
   MButton,
@@ -86,6 +92,21 @@ function toggleTag(tag: string) {
 const uploading = ref(false)
 const error = ref('')
 const done = ref(false)
+const pendingResumeSession = ref<PersistedUploadSession | null>(null)
+
+function onBeforeUnload(event: BeforeUnloadEvent) {
+  if (!uploading.value) return
+  event.preventDefault()
+  event.returnValue = ''
+}
+
+onMounted(() => {
+  window.addEventListener('beforeunload', onBeforeUnload)
+})
+
+onUnmounted(() => {
+  window.removeEventListener('beforeunload', onBeforeUnload)
+})
 
 const progress = computed(() => {
   if (uploadTasks.value.length === 0) return 0
@@ -181,8 +202,63 @@ watch(
     await nextTick()
     syncingDefaults = false
     await loadCourses()
+
+    pendingResumeSession.value = await loadUploadSession()
   },
 )
+
+async function persistSession() {
+  if (uploadTasks.value.length === 0) return
+  await saveUploadSession({
+    college: selectedCollege.value,
+    majorId: majorId.value,
+    grade: grade.value,
+    courseId: selectedCourseId.value,
+    courseName: courseName.value.trim(),
+    semester: semester.value,
+    tags: [...selectedTags.value],
+    tasks: uploadTasks.value.map((t) => ({
+      key: fileKey(t.file),
+      file: t.file,
+      hash: t.hash,
+      status: t.status === 'uploading' ? 'pending' : t.status,
+    })),
+  })
+}
+
+async function resumeFromSession() {
+  const saved = pendingResumeSession.value
+  if (!saved) return
+  pendingResumeSession.value = null
+  syncingDefaults = true
+  selectedCollege.value = saved.college
+  majorId.value = saved.majorId
+  grade.value = saved.grade
+  selectedCourseId.value = saved.courseId
+  courseName.value = saved.courseName
+  semester.value = saved.semester || '通用'
+  selectedTags.value = [...(saved.tags || [])]
+  files.value = saved.tasks.map((t) => t.file)
+  const hashMap = new Map<string, string>()
+  for (const t of saved.tasks) {
+    if (t.hash) hashMap.set(t.key, t.hash)
+  }
+  fileHashes.value = hashMap
+  uploadTasks.value = saved.tasks.map((t) => ({
+    file: t.file,
+    hash: t.hash,
+    status: t.status === 'done' ? 'done' : 'pending',
+    progress: t.status === 'done' ? 100 : 0,
+  }))
+  await nextTick()
+  syncingDefaults = false
+  await runTasks(true)
+}
+
+async function discardResumeSession() {
+  pendingResumeSession.value = null
+  await clearUploadSession()
+}
 
 function fileKey(target: File) {
   return `${target.name}::${target.size}::${target.lastModified}`
@@ -340,8 +416,11 @@ async function runTasks(retryOnlyFailed = false) {
   uploading.value = true
   error.value = ''
   done.value = false
+  pendingResumeSession.value = null
+  await persistSession()
 
-  let anyUploaded = false
+  const pendingConfirms: Promise<void>[] = []
+
   for (const task of uploadTasks.value) {
     if (retryOnlyFailed && task.status === 'done') continue
     task.status = 'uploading'
@@ -373,24 +452,38 @@ async function runTasks(retryOnlyFailed = false) {
       await uploadFileViaXHR(presign.upload_url, task.file, contentType, (pct) => {
         task.progress = pct
       })
-      await apiRequest(`/api/materials/${presign.material_id}/confirm`, { method: 'POST' })
-
       task.progress = 100
-      task.status = 'done'
-      anyUploaded = true
+
+      // 传完一个文件立即异步确认写入数据库，与下一文件上传并行执行
+      const confirmPromise = apiRequest(`/api/materials/${presign.material_id}/confirm`, {
+        method: 'POST',
+      })
+        .then(async () => {
+          task.status = 'done'
+          emit('uploaded')
+          await persistSession()
+        })
+        .catch(async (e) => {
+          task.status = 'error'
+          task.error = (e as Error).message || '确认入库失败'
+          await persistSession()
+        })
+      pendingConfirms.push(confirmPromise)
     } catch (e) {
       task.status = 'error'
       task.error = (e as Error).message || '上传失败'
+      await persistSession()
     }
   }
 
+  await Promise.all(pendingConfirms)
   uploading.value = false
-  if (anyUploaded) emit('uploaded')
 
   if (hasFailedTasks.value) {
     error.value = `${uploadTasks.value.filter((t) => t.status === 'error').length} 个文件上传失败，可点击重试`
   } else {
     done.value = true
+    await clearUploadSession()
   }
 }
 
@@ -444,6 +537,24 @@ async function submitUpload() {
 
       <MBanner v-if="step < 3" tone="info">
         仅用于学习交流 · 请勿上传涉密或侵权内容
+      </MBanner>
+
+      <MBanner
+        v-if="pendingResumeSession && step < 3"
+        tone="warning"
+        title="检测到未完成的批量上传"
+      >
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <span>
+            上次已上传
+            {{ pendingResumeSession.tasks.filter((t) => t.status === 'done').length }} /
+            {{ pendingResumeSession.tasks.length }} 个文件，可从断点位置继续上传。
+          </span>
+          <div class="flex items-center gap-1.5">
+            <MButton variant="text" size="xs" @click="discardResumeSession">放弃</MButton>
+            <MButton variant="tonal" size="xs" @click="resumeFromSession">继续续传</MButton>
+          </div>
+        </div>
       </MBanner>
     </div>
 
