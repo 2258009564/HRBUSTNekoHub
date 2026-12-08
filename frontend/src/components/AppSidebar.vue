@@ -76,11 +76,16 @@ onMounted(() => {
         to="/"
         class="flex min-w-0 items-end gap-2.5 rounded-xl pr-2"
       >
-        <img
-          src="/hrbustnekohub.png"
-          alt="HRBUSTNekoHub"
-          class="h-9 w-9 shrink-0 rounded-xl object-cover"
-        />
+        <picture class="shrink-0">
+          <source srcset="/hrbustnekohub.webp" type="image/webp" />
+          <img
+            src="/hrbustnekohub.png"
+            alt="HRBUSTNekoHub"
+            width="192"
+            height="192"
+            class="h-9 w-9 shrink-0 rounded-xl object-contain"
+          />
+        </picture>
         <span class="truncate font-neko text-[32px] leading-none text-primary">
           喵喵枢纽
         </span>

@@ -42,11 +42,16 @@ async function submitLogin() {
   <div class="flex min-h-dvh items-center justify-center bg-surface px-4 py-12">
     <MCard variant="elevated" padding="lg" class="w-full max-w-md">
       <div class="mb-6 flex items-center gap-3">
-        <img
-          src="/hrbustnekohub.png"
-          alt="HRBUSTNekoHub Admin"
-          class="h-12 w-12 shrink-0 rounded-xl object-cover"
-        />
+        <picture class="shrink-0">
+          <source srcset="/hrbustnekohub.webp" type="image/webp" />
+          <img
+            src="/hrbustnekohub.png"
+            alt="HRBUSTNekoHub Admin"
+            width="192"
+            height="192"
+            class="h-12 w-12 shrink-0 rounded-xl object-contain"
+          />
+        </picture>
         <div>
           <h1 class="typescale-headline-sm text-on-surface">管理员登录</h1>
           <p class="typescale-body-sm text-on-surface-variant">仅限 HRBUSTNekoHub 管理员账号访问</p>

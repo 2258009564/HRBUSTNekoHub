@@ -471,11 +471,16 @@ onUnmounted(() => {
             to="/"
             class="flex min-w-0 items-end gap-2 rounded-xl sm:gap-2.5 sm:pr-2"
           >
-            <img
-              src="/hrbustnekohub.png"
-              alt="HRBUSTNekoHub"
-              class="h-8 w-8 shrink-0 rounded-xl object-cover sm:h-9 sm:w-9"
-            />
+            <picture class="shrink-0">
+              <source srcset="/hrbustnekohub.webp" type="image/webp" />
+              <img
+                src="/hrbustnekohub.png"
+                alt="HRBUSTNekoHub"
+                width="192"
+                height="192"
+                class="h-8 w-8 shrink-0 rounded-xl object-contain sm:h-9 sm:w-9"
+              />
+            </picture>
             <span class="truncate font-neko text-[26px] leading-none text-primary sm:text-[32px]">
               喵喵枢纽
             </span>
@@ -488,11 +493,16 @@ onUnmounted(() => {
                 to="/"
                 class="flex min-w-0 items-end gap-1.5 rounded-xl sm:gap-2"
               >
-                <img
-                  src="/hrbustnekohub.png"
-                  alt="HRBUSTNekoHub"
-                  class="h-8 w-8 shrink-0 rounded-xl object-cover"
-                />
+                <picture class="shrink-0">
+                  <source srcset="/hrbustnekohub.webp" type="image/webp" />
+                  <img
+                    src="/hrbustnekohub.png"
+                    alt="HRBUSTNekoHub"
+                    width="192"
+                    height="192"
+                    class="h-8 w-8 shrink-0 rounded-xl object-contain"
+                  />
+                </picture>
                 <span class="truncate font-neko text-[24px] leading-none text-primary sm:text-[28px]">
                   喵喵枢纽
                 </span>
@@ -898,11 +908,16 @@ onUnmounted(() => {
           class="flex min-w-0 items-end gap-2.5 rounded-xl pr-2"
           @click="catalog.drawerOpen = false"
         >
-          <img
-            src="/hrbustnekohub.png"
-            alt="HRBUSTNekoHub"
-            class="h-9 w-9 shrink-0 rounded-xl object-cover"
-          />
+          <picture class="shrink-0">
+            <source srcset="/hrbustnekohub.webp" type="image/webp" />
+            <img
+              src="/hrbustnekohub.png"
+              alt="HRBUSTNekoHub"
+              width="192"
+              height="192"
+              class="h-9 w-9 shrink-0 rounded-xl object-contain"
+            />
+          </picture>
           <span class="truncate font-neko text-[32px] leading-none text-primary">
             喵喵枢纽
           </span>
