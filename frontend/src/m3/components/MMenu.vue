@@ -85,14 +85,14 @@ watch(open, async (isOpen) => {
         v-if="open"
         ref="panel"
         :class="[
-          'absolute z-50 mt-2 overflow-hidden rounded-sm bg-surface-container py-2 shadow-md',
+          'absolute z-50 mt-2 max-w-[calc(100dvw-1.5rem)] overflow-hidden rounded-sm bg-surface-container py-2 shadow-md',
           align === 'end' ? 'right-0' : 'left-0',
           width,
         ]"
         @click="onPanelClick"
         @keydown="onKeyDown"
       >
-        <ul role="menu" :aria-label="ariaLabel" class="max-h-[60vh] overflow-y-auto">
+        <ul role="menu" :aria-label="ariaLabel" class="max-h-[60dvh] overflow-y-auto overscroll-contain">
           <slot :close="close" />
         </ul>
       </div>

@@ -23,10 +23,11 @@ const panel = ref<HTMLElement | null>(null)
 let previousFocus: HTMLElement | null = null
 
 const SIZE: Record<MDialogSize, string> = {
-  sm: 'max-w-md rounded-xl',
-  md: 'max-w-lg rounded-xl',
-  lg: 'max-w-2xl rounded-2xl',
-  fullscreen: 'h-full max-w-none rounded-none',
+  sm: 'max-w-md max-h-[calc(100dvh-2rem)] rounded-xl',
+  md: 'max-w-lg max-h-[calc(100dvh-2rem)] rounded-xl',
+  lg: 'max-w-2xl max-h-[calc(100dvh-2rem)] rounded-2xl',
+  fullscreen:
+    'h-dvh max-w-none rounded-none pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]',
 }
 
 const panelClass = computed(() => [
@@ -104,7 +105,10 @@ onUnmounted(() => {
     >
       <div
         v-if="open"
-        class="fixed inset-0 z-50 flex items-center justify-center p-4"
+        :class="[
+          'fixed inset-0 z-50 flex items-center justify-center',
+          size === 'fullscreen' ? 'p-0' : 'p-3 sm:p-4',
+        ]"
         @keydown="onKeyDown"
       >
         <div class="absolute inset-0 bg-scrim/40" @click="dismissible && close()" />
@@ -129,8 +133,8 @@ onUnmounted(() => {
               <MIcon :name="icon" :size="24" class="text-primary" />
             </div>
 
-            <div v-if="title || showClose" class="flex items-start justify-between gap-4 px-6 pt-6">
-              <h2 class="typescale-headline-sm text-on-surface">{{ title }}</h2>
+            <div v-if="title || showClose" class="flex items-start justify-between gap-4 px-4 pt-4 sm:px-6 sm:pt-6">
+              <h2 class="min-w-0 typescale-headline-sm text-on-surface">{{ title }}</h2>
               <MIconButton
                 v-if="showClose"
                 icon="close"
@@ -141,11 +145,11 @@ onUnmounted(() => {
               />
             </div>
 
-            <div class="min-h-0 flex-1 overflow-y-auto px-6 py-4 typescale-body-md text-on-surface-variant">
+            <div class="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-3 typescale-body-md text-on-surface-variant sm:px-6 sm:py-4">
               <slot />
             </div>
 
-            <div v-if="$slots.actions" class="flex items-center justify-end gap-2 px-6 pb-6">
+            <div v-if="$slots.actions" class="flex flex-wrap items-center justify-end gap-2 px-4 pb-4 sm:px-6 sm:pb-6">
               <slot name="actions" :close="close" />
             </div>
           </div>

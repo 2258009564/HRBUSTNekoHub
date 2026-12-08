@@ -252,12 +252,12 @@ watch(
         'transition-[width,opacity,border-color] spring-spatial-default',
         catalog.sidebarCollapsed
           ? 'pointer-events-none w-0 border-r-0 opacity-0'
-          : 'w-72 border-r border-outline-variant/30 opacity-100 xl:w-80',
+          : 'w-64 border-r border-outline-variant/30 opacity-100 lg:w-72 xl:w-80',
       ]"
     >
       <div
         :class="[
-          'flex h-full w-72 flex-col transition-transform spring-spatial-default xl:w-80',
+          'flex h-full w-64 flex-col transition-transform spring-spatial-default lg:w-72 xl:w-80',
           catalog.sidebarCollapsed ? '-translate-x-4' : 'translate-x-0',
         ]"
       >
@@ -369,46 +369,20 @@ watch(
 
           <!-- 首页顶栏左侧：移动端品牌 + 桌面端范围标题与统计 -->
           <template v-else>
-            <span class="min-w-0 md:hidden">
+            <span class="block min-w-0 md:hidden">
               <RouterLink
                 to="/"
-                class="flex min-w-0 items-end gap-2 rounded-xl"
+                class="flex min-w-0 items-end gap-1.5 rounded-xl sm:gap-2"
               >
                 <img
                   src="/hrbustnekohub.png"
                   alt="HRBUSTNekoHub"
                   class="h-8 w-8 shrink-0 rounded-xl object-cover"
                 />
-                <span class="truncate font-neko text-[18px] leading-none pb-0.5 text-primary">
+                <span class="truncate font-neko text-[15px] leading-none pb-0.5 text-primary sm:text-[18px]">
                   理工猫娘聚集地
                 </span>
               </RouterLink>
-            </span>
-
-            <span class="hidden min-w-0 md:inline-flex">
-              <Transition
-                enter-active-class="transition-[opacity,transform] spring-effects-default"
-                enter-from-class="-translate-x-2 opacity-0"
-                enter-to-class="translate-x-0 opacity-100"
-                leave-active-class="transition-[opacity,transform] spring-effects-fast"
-                leave-from-class="translate-x-0 opacity-100"
-                leave-to-class="-translate-x-2 opacity-0"
-              >
-                <RouterLink
-                  v-if="catalog.sidebarCollapsed"
-                  to="/"
-                  class="flex min-w-0 items-end gap-2.5 rounded-xl pr-2"
-                >
-                  <img
-                    src="/hrbustnekohub.png"
-                    alt="HRBUSTNekoHub"
-                    class="h-9 w-9 shrink-0 rounded-xl object-cover"
-                  />
-                  <span class="truncate font-neko text-[20px] leading-none pb-0.5 text-primary">
-                    理工猫娘聚集地
-                  </span>
-                </RouterLink>
-              </Transition>
             </span>
 
             <div class="hidden min-w-0 items-center gap-2 sm:flex">
@@ -621,7 +595,7 @@ watch(
         v-if="showSidebar"
         id="home-filter-popover"
         popover="auto"
-        class="home-filter-popover w-[min(92vw,420px)] rounded-3xl border border-outline-variant/60 bg-surface-container p-4 text-on-surface shadow-lg"
+        class="home-filter-popover max-h-[82dvh] w-[min(92dvw,420px)] overflow-y-auto overscroll-contain rounded-3xl border border-outline-variant/60 bg-surface-container p-4 text-on-surface shadow-lg"
       >
         <div class="flex items-center justify-between gap-2 pb-3 border-b border-outline-variant/40">
           <div class="flex items-center gap-2">
@@ -708,7 +682,7 @@ watch(
       <footer
         v-if="!isProfile"
         :class="[
-          'border-t border-outline-variant/30 bg-surface-container-low px-4 py-5 text-center typescale-body-sm text-on-surface-variant',
+          'border-t border-outline-variant/30 bg-surface-container-low px-4 py-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] text-center typescale-body-sm text-on-surface-variant',
           showSidebar && !catalog.sidebarCollapsed ? 'md:hidden' : '',
         ]"
       >
@@ -810,6 +784,16 @@ watch(
     top: 4.5rem;
     right: 1rem;
     margin: 0;
+  }
+}
+
+@media (max-width: 639px) {
+  .home-filter-popover {
+    position: fixed;
+    position-anchor: none;
+    position-area: none;
+    inset: 0;
+    margin: auto;
   }
 }
 

@@ -43,10 +43,10 @@ function go(page: number) {
 </script>
 
 <template>
-  <nav :aria-label="ariaLabel" class="flex items-center justify-center gap-1">
+  <nav :aria-label="ariaLabel" class="flex flex-wrap items-center justify-center gap-0.5 sm:gap-1">
     <button
       type="button"
-      class="flex h-10 w-10 items-center justify-center rounded-full text-on-surface-variant transition-colors spring-effects-fast hover:bg-on-surface/8 disabled:cursor-not-allowed disabled:opacity-38"
+      class="flex h-9 w-9 items-center justify-center rounded-full text-on-surface-variant transition-colors spring-effects-fast hover:bg-on-surface/8 disabled:cursor-not-allowed disabled:opacity-38 sm:h-10 sm:w-10"
       :disabled="page <= 1"
       aria-label="上一页"
       @click="go(page - 1)"
@@ -57,7 +57,7 @@ function go(page: number) {
     <template v-for="entry in entries" :key="String(entry)">
       <span
         v-if="typeof entry === 'string'"
-        class="flex h-10 w-10 items-center justify-center typescale-label-lg text-on-surface-variant"
+        class="flex h-9 w-7 items-center justify-center typescale-label-lg text-on-surface-variant sm:h-10 sm:w-10"
         aria-hidden="true"
       >
         …
@@ -67,7 +67,7 @@ function go(page: number) {
         type="button"
         :aria-current="entry === page ? 'page' : undefined"
         :class="[
-          'flex h-10 min-w-10 items-center justify-center rounded-full px-2 typescale-label-lg transition-colors spring-effects-fast',
+          'flex h-9 min-w-9 items-center justify-center rounded-full px-1.5 typescale-label-md transition-colors spring-effects-fast sm:h-10 sm:min-w-10 sm:px-2 sm:typescale-label-lg',
           entry === page
             ? 'bg-secondary-container text-on-secondary-container'
             : 'text-on-surface-variant hover:bg-on-surface/8',
@@ -80,7 +80,7 @@ function go(page: number) {
 
     <button
       type="button"
-      class="flex h-10 w-10 items-center justify-center rounded-full text-on-surface-variant transition-colors spring-effects-fast hover:bg-on-surface/8 disabled:cursor-not-allowed disabled:opacity-38"
+      class="flex h-9 w-9 items-center justify-center rounded-full text-on-surface-variant transition-colors spring-effects-fast hover:bg-on-surface/8 disabled:cursor-not-allowed disabled:opacity-38 sm:h-10 sm:w-10"
       :disabled="page >= pageCount"
       aria-label="下一页"
       @click="go(page + 1)"

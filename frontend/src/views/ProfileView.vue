@@ -453,7 +453,7 @@ onMounted(async () => {
 
     <div
       v-else-if="auth.user"
-      class="grid grid-cols-1 gap-5 md:grid-cols-[270px_minmax(0,1fr)] lg:grid-cols-[290px_minmax(0,1fr)] md:items-start"
+      class="grid grid-cols-1 gap-5 md:grid-cols-[240px_minmax(0,1fr)] lg:grid-cols-[280px_minmax(0,1fr)] md:items-start"
     >
       <!-- 左侧：用户摘要 + 分栏导航列表 -->
       <aside aria-label="个人资料导航" class="space-y-4 md:sticky md:top-20">

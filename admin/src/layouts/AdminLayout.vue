@@ -129,17 +129,17 @@ function handleLogout() {
             </button>
           </span>
 
-          <span class="min-w-0 md:hidden">
+          <span class="block min-w-0 md:hidden">
             <RouterLink
               to="/reports"
-              class="flex min-w-0 items-end gap-2 rounded-xl"
+              class="flex min-w-0 items-end gap-1.5 rounded-xl sm:gap-2"
             >
               <img
                 src="/hrbustnekohub.png"
                 alt="HRBUSTNekoHub Admin"
                 class="h-8 w-8 shrink-0 rounded-xl object-cover"
               />
-              <span class="truncate font-neko text-[18px] leading-none pb-0.5 text-primary">
+              <span class="truncate font-neko text-[15px] leading-none pb-0.5 text-primary sm:text-[18px]">
                 管理员
               </span>
             </RouterLink>
@@ -216,7 +216,7 @@ function handleLogout() {
         <MBreadcrumb :items="crumbs" />
       </div>
 
-      <main class="min-w-0 flex-1 px-4 py-4 sm:px-6 sm:pb-8">
+      <main class="min-w-0 flex-1 px-4 py-4 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:px-6 sm:pb-8">
         <RouterView />
       </main>
     </div>

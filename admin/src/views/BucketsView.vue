@@ -142,7 +142,7 @@ onMounted(load)
       <MButton variant="filled" icon="add" @click="addOpen = true">添加存储桶</MButton>
     </div>
 
-    <div v-if="loading" class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+    <div v-if="loading" class="grid gap-4 [grid-template-columns:repeat(auto-fill,minmax(min(100%,320px),1fr))]">
       <MCard v-for="index in 2" :key="index" variant="outlined">
         <MSkeleton variant="text" :lines="4" />
       </MCard>
@@ -159,7 +159,7 @@ onMounted(load)
       </template>
     </MEmptyState>
 
-    <div v-else class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+    <div v-else class="grid gap-4 [grid-template-columns:repeat(auto-fill,minmax(min(100%,320px),1fr))]">
       <MCard v-for="bucket in buckets" :key="bucket.id" variant="outlined" class="space-y-3">
         <div class="flex items-start justify-between gap-3">
           <div class="min-w-0">

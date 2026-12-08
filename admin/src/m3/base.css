@@ -13,16 +13,28 @@
   html {
     -webkit-text-size-adjust: 100%;
     text-size-adjust: 100%;
+    scroll-padding-bottom: calc(5rem + env(safe-area-inset-bottom, 0px));
   }
 
   body {
     min-height: 100dvh;
+    overflow-wrap: break-word;
     background-color: var(--md-sys-color-surface);
     color: var(--md-sys-color-on-surface);
     font: var(--md-sys-typescale-body-md);
     letter-spacing: var(--md-sys-typescale-body-md-tracking);
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
+  }
+
+  img,
+  video {
+    max-inline-size: 100%;
+    block-size: auto;
+  }
+
+  :where(a, code) {
+    overflow-wrap: anywhere;
   }
 
   /* M3 焦点指示：3px 主色外环 + 2px 间隙 */

@@ -41,7 +41,7 @@ const keys = computed(() => props.rows.map((row) => row[props.rowKey] as string 
 const allSelected = computed(() => keys.value.length > 0 && keys.value.every((key) => props.selected.includes(key)))
 const someSelected = computed(() => !allSelected.value && keys.value.some((key) => props.selected.includes(key)))
 
-const cellPadding = computed(() => (props.density === 'compact' ? 'px-3 py-2' : 'px-4 py-3'))
+const cellPadding = computed(() => (props.density === 'compact' ? 'px-2.5 py-2 sm:px-3' : 'px-3 py-2.5 sm:px-4 sm:py-3'))
 
 function toggleAll() {
   emit('update:selected', allSelected.value ? [] : [...keys.value])
@@ -75,7 +75,12 @@ function ariaSort(column: MDataTableColumn) {
 
 <template>
   <div class="w-full overflow-hidden rounded-xl bg-surface-container-low">
-    <div class="w-full overflow-x-auto">
+    <div
+      tabindex="0"
+      role="region"
+      :aria-label="ariaLabel || '数据表格'"
+      class="w-full overflow-x-auto overscroll-x-contain"
+    >
       <table :aria-label="ariaLabel" class="w-full border-collapse">
         <thead>
           <tr class="border-b border-outline-variant/60">
@@ -93,7 +98,7 @@ function ariaSort(column: MDataTableColumn) {
               scope="col"
               :aria-sort="ariaSort(column)"
               :style="column.width ? { width: column.width } : undefined"
-              :class="[cellPadding, alignClass(column.align), 'typescale-title-sm text-on-surface-variant']"
+              :class="[cellPadding, alignClass(column.align), 'whitespace-nowrap typescale-title-sm text-on-surface-variant']"
             >
               <button
                 v-if="column.sortable"

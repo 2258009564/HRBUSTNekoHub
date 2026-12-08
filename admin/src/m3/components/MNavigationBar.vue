@@ -18,7 +18,7 @@ const emit = defineEmits<{ 'update:modelValue': [value: string] }>()
 <template>
   <nav
     :aria-label="ariaLabel"
-    class="fixed inset-x-0 bottom-0 z-30 flex h-20 items-start justify-around border-t border-outline-variant/40 bg-surface-container px-2 pt-3"
+    class="fixed inset-x-0 bottom-0 z-30 flex min-h-20 items-start justify-around border-t border-outline-variant/40 bg-surface-container px-2 pt-3 pb-[max(0.5rem,env(safe-area-inset-bottom))]"
   >
     <button
       v-for="item in items"
@@ -27,7 +27,7 @@ const emit = defineEmits<{ 'update:modelValue': [value: string] }>()
       :disabled="item.disabled"
       :aria-current="item.value === modelValue ? 'page' : undefined"
       :class="[
-        'flex flex-1 flex-col items-center gap-1',
+        'flex min-w-0 flex-1 flex-col items-center gap-1',
         item.disabled ? 'cursor-not-allowed opacity-38' : 'cursor-pointer',
         item.value === modelValue ? 'text-on-surface' : 'text-on-surface-variant',
       ]"
@@ -51,7 +51,7 @@ const emit = defineEmits<{ 'update:modelValue': [value: string] }>()
           {{ item.badge }}
         </span>
       </span>
-      <span class="typescale-label-md">{{ item.label }}</span>
+      <span class="max-w-full truncate typescale-label-md">{{ item.label }}</span>
     </button>
   </nav>
 </template>

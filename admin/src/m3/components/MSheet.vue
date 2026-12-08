@@ -22,15 +22,15 @@ const panel = ref<HTMLElement | null>(null)
 const SIDE: Record<MSheetSide, { wrapper: string; panel: string }> = {
   bottom: {
     wrapper: 'items-end justify-center',
-    panel: 'w-full max-w-2xl rounded-t-xl max-h-[85vh]',
+    panel: 'w-full max-w-2xl rounded-t-xl max-h-[85dvh] pb-[env(safe-area-inset-bottom)]',
   },
   start: {
     wrapper: 'items-stretch justify-start',
-    panel: 'h-full w-96 max-w-[85vw] rounded-r-xl',
+    panel: 'h-full w-96 max-w-[85dvw] rounded-r-xl pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]',
   },
   end: {
     wrapper: 'items-stretch justify-end',
-    panel: 'h-full w-96 max-w-[85vw] rounded-l-xl',
+    panel: 'h-full w-96 max-w-[85dvw] rounded-l-xl pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]',
   },
 }
 
@@ -93,16 +93,16 @@ onUnmounted(() => {
             aria-hidden="true"
           />
 
-          <div v-if="title || showClose" class="flex items-center justify-between gap-4 px-6 pt-4">
-            <h2 class="typescale-title-lg text-on-surface">{{ title }}</h2>
+          <div v-if="title || showClose" class="flex items-center justify-between gap-4 px-4 pt-4 sm:px-6">
+            <h2 class="min-w-0 truncate typescale-title-lg text-on-surface">{{ title }}</h2>
             <MIconButton v-if="showClose" icon="close" size="s" aria-label="关闭" @click="close" />
           </div>
 
-          <div class="min-h-0 flex-1 overflow-y-auto px-6 py-4">
+          <div class="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-3 sm:px-6 sm:py-4">
             <slot />
           </div>
 
-          <div v-if="$slots.actions" class="flex items-center justify-end gap-2 px-6 pb-6">
+          <div v-if="$slots.actions" class="flex flex-wrap items-center justify-end gap-2 px-4 pb-4 sm:px-6 sm:pb-6">
             <slot name="actions" :close="close" />
           </div>
         </div>

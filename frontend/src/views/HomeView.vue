@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { apiRequest, resolveApiUrl } from '../api/client'
 import CommentSheet from '../components/CommentSheet.vue'
@@ -18,6 +18,7 @@ import {
   MSkeleton,
   MStatusPill,
   MTag,
+  MTooltip,
   useLatestRequest,
   useSnackbar,
 } from '../m3'
@@ -39,6 +40,7 @@ const materials = ref<Material[]>([])
 const total = ref(0)
 const loading = ref(true)
 const loadError = ref('')
+const cardGridRef = ref<HTMLElement | null>(null)
 const reporting = ref<Material | null>(null)
 const deleting = ref<Material | null>(null)
 const downloadingId = ref<number | null>(null)
@@ -285,9 +287,85 @@ watch(
   },
 )
 
+/* -------------------------------------------------- 卡片换位平滑 FLIP 动画 */
+const prevCardOffsets = new Map<HTMLElement, { left: number; top: number }>()
+const activeFlipAnimations = new WeakMap<HTMLElement, Animation>()
+let gridResizeObserver: ResizeObserver | null = null
+
+function snapshotCardOffsets() {
+  prevCardOffsets.clear()
+  const grid = cardGridRef.value
+  if (!grid) return
+  for (const child of Array.from(grid.children)) {
+    if (child instanceof HTMLElement) {
+      prevCardOffsets.set(child, {
+        left: child.offsetLeft,
+        top: child.offsetTop,
+      })
+    }
+  }
+}
+
+function animateCardReposition() {
+  const grid = cardGridRef.value
+  if (!grid) return
+  const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+
+  for (const child of Array.from(grid.children)) {
+    if (!(child instanceof HTMLElement)) continue
+    const currLeft = child.offsetLeft
+    const currTop = child.offsetTop
+    const prev = prevCardOffsets.get(child)
+    prevCardOffsets.set(child, { left: currLeft, top: currTop })
+
+    if (!prev || reduceMotion) continue
+    const dx = prev.left - currLeft
+    const dy = prev.top - currTop
+    // 仅在换行或跨列换位时触发纯 GPU transform 动画，不触碰 width 以避免与 ResizeObserver 产生抖动反馈
+    if (Math.abs(dy) <= 4 && Math.abs(dx) <= 40) continue
+
+    activeFlipAnimations.get(child)?.cancel()
+    const anim = child.animate(
+      [
+        { transform: `translate(${dx}px, ${dy}px)` },
+        { transform: 'translate(0, 0)' },
+      ],
+      {
+        duration: 320,
+        easing: 'cubic-bezier(0.2, 0, 0, 1)',
+      },
+    )
+    activeFlipAnimations.set(child, anim)
+  }
+}
+
+watch(
+  () => [materials.value, loading.value] as const,
+  async ([, isLoading]) => {
+    if (isLoading) {
+      prevCardOffsets.clear()
+      return
+    }
+    await nextTick()
+    snapshotCardOffsets()
+    if (cardGridRef.value && gridResizeObserver) {
+      gridResizeObserver.disconnect()
+      gridResizeObserver.observe(cardGridRef.value)
+    }
+  },
+)
+
 onMounted(async () => {
+  gridResizeObserver = new ResizeObserver(() => {
+    animateCardReposition()
+  })
   await Promise.all([catalog.loadMajors(), loadMaterials()])
   await syncDeepLinkComment()
+})
+
+onUnmounted(() => {
+  gridResizeObserver?.disconnect()
+  gridResizeObserver = null
 })
 </script>
 
@@ -302,7 +380,7 @@ onMounted(async () => {
 
     <div
       v-if="loading"
-      class="grid gap-4 [grid-template-columns:repeat(auto-fill,minmax(min(100%,380px),1fr))]"
+      class="grid gap-4 [grid-template-columns:repeat(auto-fill,minmax(min(100%,340px),1fr))]"
     >
       <MCard v-for="index in 6" :key="index" variant="outlined">
         <MSkeleton variant="text" :lines="4" />
@@ -327,13 +405,14 @@ onMounted(async () => {
 
     <div
       v-else-if="materials.length > 0"
-      class="grid gap-4 [grid-template-columns:repeat(auto-fill,minmax(min(100%,380px),1fr))]"
+      ref="cardGridRef"
+      class="grid gap-4 [grid-template-columns:repeat(auto-fill,minmax(min(100%,340px),1fr))]"
     >
       <MCard
         v-for="item in materials"
         :key="item.id"
         variant="outlined"
-        class="flex h-full flex-col transition-[box-shadow,border-color] spring-effects-fast hover:border-outline hover:shadow-xs"
+        class="flex h-full min-w-0 flex-col transition-[box-shadow,border-color] spring-effects-fast hover:border-outline hover:shadow-xs"
       >
         <div class="flex items-start gap-2.5">
           <MTag
@@ -373,53 +452,9 @@ onMounted(async () => {
           <MTag v-for="tag in item.tags" :key="tag" :label="tag" tone="neutral" />
         </div>
 
-        <div class="mt-auto pt-4 space-y-3">
-          <div class="flex flex-wrap items-center justify-between gap-1 rounded-xl bg-surface-container-low px-2 py-1">
-            <MButton
-              variant="text"
-              size="xs"
-              :icon="item.liked_by_me ? 'favorite' : 'favorite_border'"
-              :class="item.liked_by_me ? 'text-error' : ''"
-              @click="handleToggleLike(item)"
-            >
-              {{ item.like_count }}
-            </MButton>
-            <MButton
-              variant="text"
-              size="xs"
-              icon="chat_bubble_outline"
-              @click="openComments(item)"
-            >
-              {{ item.comment_count }}
-            </MButton>
-            <MButton
-              variant="text"
-              size="xs"
-              :icon="item.favorited_by_me ? 'bookmark' : 'bookmark_border'"
-              :class="item.favorited_by_me ? 'text-primary' : ''"
-              @click="handleToggleFavorite(item)"
-            >
-              {{ item.favorite_count }}
-            </MButton>
-            <MButton
-              variant="text"
-              size="xs"
-              icon="share"
-              @click="openMaterialShare(item)"
-            >
-              {{ item.share_count }}
-            </MButton>
-            <MIconButton
-              v-if="canPreviewExt(item.file_ext)"
-              icon="visibility"
-              size="s"
-              aria-label="在线预览"
-              @click="handlePreview(item)"
-            />
-          </div>
-
-          <div class="flex flex-wrap items-center justify-between gap-2 border-t border-outline-variant/40 pt-3">
-            <div class="flex min-w-0 items-center gap-2 typescale-body-sm text-on-surface-variant">
+        <div class="mt-auto pt-4 space-y-2.5">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="flex min-w-0 items-center gap-1.5 typescale-body-sm text-on-surface-variant">
               <MAvatar
                 :src="resolveApiUrl(item.uploader_avatar_url)"
                 :name="item.uploader_nickname"
@@ -428,13 +463,55 @@ onMounted(async () => {
               />
               <span class="truncate">{{ item.uploader_nickname }}</span>
               <MStatusPill
+                icon-only
                 :badge="item.uploader_badge_kind"
                 :label="item.uploader_badge"
                 :role="item.uploader_role"
               />
             </div>
 
-            <div class="flex shrink-0 items-center gap-1.5">
+            <div class="flex shrink-0 items-center gap-0.5">
+              <MTooltip :text="`点赞 (${item.like_count})`" placement="top">
+                <MIconButton
+                  :icon="item.liked_by_me ? 'favorite' : 'favorite_border'"
+                  size="xs"
+                  :aria-label="`点赞 (${item.like_count})`"
+                  :class="item.liked_by_me ? 'text-error' : 'text-on-surface-variant'"
+                  @click="handleToggleLike(item)"
+                />
+              </MTooltip>
+              <MTooltip :text="`评论 (${item.comment_count})`" placement="top">
+                <MIconButton
+                  icon="chat_bubble_outline"
+                  size="xs"
+                  :aria-label="`评论 (${item.comment_count})`"
+                  class="text-on-surface-variant"
+                  @click="openComments(item)"
+                />
+              </MTooltip>
+              <MTooltip :text="`收藏 (${item.favorite_count})`" placement="top">
+                <MIconButton
+                  :icon="item.favorited_by_me ? 'bookmark' : 'bookmark_border'"
+                  size="xs"
+                  :aria-label="`收藏 (${item.favorite_count})`"
+                  :class="item.favorited_by_me ? 'text-primary' : 'text-on-surface-variant'"
+                  @click="handleToggleFavorite(item)"
+                />
+              </MTooltip>
+              <MTooltip :text="`分享 (${item.share_count})`" placement="top">
+                <MIconButton
+                  icon="share"
+                  size="xs"
+                  :aria-label="`分享 (${item.share_count})`"
+                  class="text-on-surface-variant"
+                  @click="openMaterialShare(item)"
+                />
+              </MTooltip>
+            </div>
+          </div>
+
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
               <MButton
                 v-if="isOwner(item)"
                 variant="text"
@@ -454,6 +531,18 @@ onMounted(async () => {
                 @click="handleReport(item)"
               >
                 举报
+              </MButton>
+            </div>
+
+            <div class="flex shrink-0 items-center gap-1.5">
+              <MButton
+                v-if="canPreviewExt(item.file_ext)"
+                variant="tonal"
+                size="s"
+                icon="visibility"
+                @click="handlePreview(item)"
+              >
+                预览
               </MButton>
               <MButton
                 variant="filled"

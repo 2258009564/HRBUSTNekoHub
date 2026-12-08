@@ -30,7 +30,7 @@ const MIN_HEIGHT: Record<1 | 2 | 3, string> = {
 const tag = computed(() => (props.to ? RouterLink : props.href ? 'a' : 'div'))
 
 const classes = computed(() => [
-  'flex w-full items-center gap-4 px-4 py-3 text-left transition-colors spring-effects-fast',
+  'flex w-full flex-wrap items-center gap-x-3 gap-y-2 px-3 py-3 text-left transition-colors spring-effects-fast sm:flex-nowrap sm:gap-4 sm:px-4',
   MIN_HEIGHT[props.lines],
   props.disabled
     ? 'cursor-not-allowed text-on-surface/38'
@@ -56,7 +56,7 @@ const classes = computed(() => [
         <MIcon v-if="leadingIcon" :name="leadingIcon" :size="24" :filled="selected" />
       </slot>
 
-      <span class="min-w-0 flex-1">
+      <span class="min-w-[140px] flex-1">
         <span class="block truncate typescale-body-lg"><slot /></span>
         <span v-if="$slots.supporting" class="mt-0.5 block truncate typescale-body-sm text-on-surface-variant">
           <slot name="supporting" />

@@ -72,10 +72,10 @@ watch(
   >
     <div v-if="material" class="space-y-4">
       <div class="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-surface-container-low px-3 py-2">
-        <div class="flex flex-wrap items-center gap-2 typescale-body-sm text-on-surface-variant">
-          <MTag :label="ext.toUpperCase()" tone="primary" />
-          <span class="font-medium text-on-surface">{{ material.file_name }}</span>
-          <span>· {{ formatBytes(material.file_size) }}</span>
+        <div class="flex min-w-0 flex-wrap items-center gap-2 typescale-body-sm text-on-surface-variant">
+          <MTag :label="ext.toUpperCase()" tone="primary" class="shrink-0" />
+          <span class="min-w-0 break-all font-medium text-on-surface">{{ material.file_name }}</span>
+          <span class="shrink-0">· {{ formatBytes(material.file_size) }}</span>
         </div>
         <MButton
           variant="tonal"
@@ -96,21 +96,21 @@ watch(
         {{ error }}
       </MBanner>
 
-      <div v-else-if="isImage && previewUrl" class="flex max-h-[65vh] justify-center overflow-auto rounded-xl bg-surface-container p-2">
-        <img :src="previewUrl" :alt="material.title" class="max-h-[62vh] max-w-full rounded-lg object-contain" />
+      <div v-else-if="isImage && previewUrl" class="flex max-h-[65dvh] justify-center overflow-auto rounded-xl bg-surface-container p-2">
+        <img :src="previewUrl" :alt="material.title" class="max-h-[62dvh] max-w-full rounded-lg object-contain" />
       </div>
 
       <div v-else-if="isPdf && previewUrl" class="overflow-hidden rounded-xl border border-outline-variant">
         <iframe
           :src="previewUrl"
           title="PDF 在线预览"
-          class="h-[65vh] w-full bg-surface"
+          class="h-[65dvh] w-full bg-surface"
         />
       </div>
 
       <pre
         v-else-if="isText"
-        class="max-h-[65vh] overflow-auto whitespace-pre-wrap break-words rounded-xl border border-outline-variant bg-surface-container-low p-4 font-mono typescale-body-sm text-on-surface"
+        class="max-h-[65dvh] overflow-auto whitespace-pre-wrap break-words rounded-xl border border-outline-variant bg-surface-container-low p-4 font-mono typescale-body-sm text-on-surface"
       >{{ textContent || '（文件内容为空）' }}</pre>
     </div>
 

@@ -15,9 +15,10 @@ const props = withDefaults(
     label?: string | null
     role?: string | null
     isAdmin?: boolean
+    iconOnly?: boolean
     meta?: BadgeMeta | { label: string; icon: string; tone: BadgeMeta['tone'] } | null
   }>(),
-  { isAdmin: false },
+  { isAdmin: false, iconOnly: false },
 )
 
 const isGoldAdmin = computed(() => props.isAdmin || props.role === 'admin')
@@ -27,20 +28,28 @@ const resolved = computed(() => props.meta ?? resolveBadge(props.badge, props.la
 <template>
   <span
     v-if="isGoldAdmin"
-    class="gold-admin-badge inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 typescale-emphasized-label-md whitespace-nowrap"
+    :title="iconOnly ? '金标管理员' : undefined"
+    :aria-label="iconOnly ? '金标管理员' : undefined"
+    :class="[
+      'gold-admin-badge inline-flex items-center justify-center rounded-full border typescale-emphasized-label-md whitespace-nowrap',
+      iconOnly ? 'h-6 w-6 p-0' : 'gap-1 px-2.5 py-0.5',
+    ]"
   >
     <MIcon name="workspace_premium" :size="15" :filled="true" />
-    <span>金标管理员</span>
+    <span v-if="!iconOnly">金标管理员</span>
   </span>
   <span
     v-else
+    :title="iconOnly ? resolved.label : undefined"
+    :aria-label="iconOnly ? resolved.label : undefined"
     :class="[
-      'inline-flex items-center gap-1 rounded-full px-2.5 py-1 typescale-label-md whitespace-nowrap',
+      'inline-flex items-center justify-center rounded-full typescale-label-md whitespace-nowrap',
+      iconOnly ? 'h-6 w-6 p-0' : 'gap-1 px-2.5 py-1',
       TONE_CONTAINER[resolved.tone],
     ]"
   >
-    <MIcon :name="resolved.icon" :size="16" :filled="true" />
-    <span>{{ resolved.label }}</span>
+    <MIcon :name="resolved.icon" :size="iconOnly ? 14 : 16" :filled="true" />
+    <span v-if="!iconOnly">{{ resolved.label }}</span>
   </span>
 </template>
 

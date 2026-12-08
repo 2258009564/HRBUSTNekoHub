@@ -236,6 +236,7 @@ function visibleReplies(root: CommentItem): CommentItem[] {
           {{ material.title }}
         </p>
         <MSegmentedButton
+          class="w-full sm:w-auto shrink-0"
           :model-value="sort"
           :items="sortOptions"
           density="compact"
@@ -243,7 +244,7 @@ function visibleReplies(root: CommentItem): CommentItem[] {
         />
       </div>
 
-      <div class="flex-1 space-y-4 overflow-y-auto pr-1">
+      <div class="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain pr-1">
         <div v-if="loading" class="flex justify-center py-10">
           <MProgressCircular indeterminate />
         </div>
@@ -285,7 +286,7 @@ function visibleReplies(root: CommentItem): CommentItem[] {
 
               <div class="mt-2 flex flex-wrap items-center justify-between gap-2 text-on-surface-variant">
                 <span class="typescale-label-sm">{{ formatDateTime(item.created_at) }}</span>
-                <div class="flex items-center gap-1">
+                <div class="flex flex-wrap items-center gap-1">
                   <MButton
                     variant="text"
                     size="xs"
@@ -353,9 +354,9 @@ function visibleReplies(root: CommentItem): CommentItem[] {
                   <p class="mt-1 whitespace-pre-wrap break-words typescale-body-sm text-on-surface">
                     {{ reply.content }}
                   </p>
-                  <div class="mt-1 flex items-center justify-between text-on-surface-variant">
+                  <div class="mt-1 flex flex-wrap items-center justify-between gap-1 text-on-surface-variant">
                     <span class="typescale-label-sm">{{ formatDateTime(reply.created_at) }}</span>
-                    <div class="flex items-center gap-0.5">
+                    <div class="flex flex-wrap items-center gap-0.5">
                       <MButton
                         variant="text"
                         size="xs"

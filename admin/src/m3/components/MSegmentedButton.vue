@@ -20,7 +20,7 @@ const emit = defineEmits<{ 'update:modelValue': [value: string | number] }>()
   <div
     role="group"
     :aria-label="ariaLabel"
-    class="inline-flex w-full divide-x divide-outline overflow-hidden rounded-full border border-outline"
+    class="inline-flex w-full max-w-full divide-x divide-outline overflow-x-auto rounded-full border border-outline"
   >
     <button
       v-for="item in items"
@@ -29,8 +29,8 @@ const emit = defineEmits<{ 'update:modelValue': [value: string | number] }>()
       :aria-pressed="item.value === modelValue"
       :disabled="item.disabled"
       :class="[
-        'flex flex-1 items-center justify-center gap-2 whitespace-nowrap transition-colors spring-effects-fast',
-        density === 'compact' ? 'h-9 px-3 typescale-label-md' : 'h-10 px-4 typescale-label-lg',
+        'flex min-w-0 flex-1 items-center justify-center gap-1.5 whitespace-nowrap transition-colors spring-effects-fast sm:gap-2',
+        density === 'compact' ? 'h-9 px-2.5 typescale-label-md sm:px-3' : 'h-10 px-3 typescale-label-md sm:px-4 sm:typescale-label-lg',
         item.disabled ? 'cursor-not-allowed opacity-38' : 'cursor-pointer',
         item.value === modelValue
           ? 'bg-secondary-container text-on-secondary-container'
@@ -38,9 +38,9 @@ const emit = defineEmits<{ 'update:modelValue': [value: string | number] }>()
       ]"
       @click="emit('update:modelValue', item.value)"
     >
-      <MIcon v-if="item.value === modelValue" name="check" :size="18" />
-      <MIcon v-else-if="item.icon" :name="item.icon" :size="18" />
-      <span>{{ item.label }}</span>
+      <MIcon v-if="item.value === modelValue" name="check" :size="18" class="shrink-0" />
+      <MIcon v-else-if="item.icon" :name="item.icon" :size="18" class="shrink-0" />
+      <span class="truncate">{{ item.label }}</span>
     </button>
   </div>
 </template>

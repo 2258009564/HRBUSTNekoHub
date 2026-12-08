@@ -28,8 +28,8 @@ onMounted(() => {
 onUnmounted(() => window.removeEventListener('scroll', onScroll))
 
 const classes = computed(() => [
-  'z-30 w-full transition-[background-color,box-shadow] spring-effects-fast',
-  props.variant !== 'large' ? 'h-16' : '',
+  'z-30 w-full pt-[env(safe-area-inset-top)] transition-[background-color,box-shadow] spring-effects-fast',
+  props.variant !== 'large' ? 'min-h-16' : '',
   props.sticky ? 'sticky top-0' : '',
   scrolled.value ? 'bg-surface-container shadow-xs' : 'bg-surface',
 ])
@@ -40,7 +40,7 @@ const classes = computed(() => [
     <div
       :class="[
         'flex w-full items-center justify-between gap-1.5 px-3 sm:gap-2 sm:px-6',
-        variant === 'large' ? 'h-16' : 'h-full',
+        variant === 'large' ? 'min-h-16' : 'min-h-16',
         fullWidth ? '' : 'mx-auto max-w-7xl',
       ]"
     >

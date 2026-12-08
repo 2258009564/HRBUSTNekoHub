@@ -85,7 +85,7 @@ onUnmounted(() => {
           <nav
             ref="panel"
             :aria-label="ariaLabel"
-            class="relative z-10 flex h-full w-80 max-w-[85dvw] flex-col gap-1 overflow-y-auto overscroll-contain rounded-r-xl bg-surface-container-low p-3 shadow-lg"
+            class="relative z-10 flex h-full w-80 max-w-[85dvw] flex-col gap-1 overflow-y-auto overscroll-contain rounded-r-xl bg-surface-container-low p-3 pt-[max(0.75rem,env(safe-area-inset-top))] pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-lg"
           >
             <div class="flex h-14 shrink-0 items-center justify-between px-2 pb-1">
               <slot name="header">
