@@ -45,7 +45,17 @@ const snackbar = useSnackbar()
 const steps = ['选择归属目录', '选择文件', '上传完成']
 const step = ref(1)
 
-const file = ref<File | null>(null)
+interface UploadTask {
+  file: File
+  hash: string
+  status: 'pending' | 'uploading' | 'done' | 'error'
+  progress: number
+  error?: string
+}
+
+const files = ref<File[]>([])
+const fileHashes = ref<Map<string, string>>(new Map())
+const uploadTasks = ref<UploadTask[]>([])
 const selectedCollege = ref('')
 const majorId = ref<number>(0)
 const grade = ref<number>(1)
@@ -60,9 +70,8 @@ const showAddCourse = ref(false)
 const newCourseName = ref('')
 const semester = ref<string>('通用')
 const selectedTags = ref<string[]>([])
-const fileHash = ref('')
 const checkingDuplicate = ref(false)
-const duplicateMatches = ref<Material[]>([])
+const duplicateMatches = ref<Array<{ fileName: string; matches: Material[] }>>([])
 
 const semesterOptions = SEMESTER_OPTIONS.map((s) => ({ value: s, label: s }))
 
@@ -75,9 +84,17 @@ function toggleTag(tag: string) {
 }
 
 const uploading = ref(false)
-const progress = ref(0)
 const error = ref('')
 const done = ref(false)
+
+const progress = computed(() => {
+  if (uploadTasks.value.length === 0) return 0
+  const sum = uploadTasks.value.reduce((acc, t) => acc + t.progress, 0)
+  return Math.round(sum / uploadTasks.value.length)
+})
+
+const hasFailedTasks = computed(() => uploadTasks.value.some((t) => t.status === 'error'))
+const succeededCount = computed(() => uploadTasks.value.filter((t) => t.status === 'done').length)
 
 const gradeOptions = [...ACADEMIC_GRADES, { value: 0, label: '通用' }]
 
@@ -123,18 +140,18 @@ watch(
     if (!open) return
     syncingDefaults = true
     step.value = 1
-    file.value = null
+    files.value = []
+    fileHashes.value = new Map()
+    uploadTasks.value = []
     courseName.value = ''
     selectedCourseId.value = undefined
     error.value = ''
-    progress.value = 0
     done.value = false
     uploading.value = false
     showAddMajor.value = false
     showAddCourse.value = false
     semester.value = '通用'
     selectedTags.value = []
-    fileHash.value = ''
     duplicateMatches.value = []
     grade.value =
       props.defaultGrade !== undefined &&
@@ -167,29 +184,48 @@ watch(
   },
 )
 
-watch(file, async (nextFile) => {
-  fileHash.value = ''
+function fileKey(target: File) {
+  return `${target.name}::${target.size}::${target.lastModified}`
+}
+
+watch(files, async (nextFiles) => {
   duplicateMatches.value = []
-  if (!nextFile) return
+  if (nextFiles.length === 0) {
+    fileHashes.value = new Map()
+    return
+  }
   checkingDuplicate.value = true
+  const foundDuplicates: Array<{ fileName: string; matches: Material[] }> = []
   try {
-    const hash = await computeFileSHA256(nextFile)
-    if (!hash || file.value !== nextFile) return
-    fileHash.value = hash
-    const res = await apiRequest<{ duplicate: boolean; matches: Material[] }>(
-      '/api/materials/check-duplicate',
-      {
-        method: 'POST',
-        body: JSON.stringify({ file_hash: hash, major_id: majorId.value }),
-      },
-    )
-    if (file.value === nextFile) {
-      duplicateMatches.value = res.matches || []
+    for (const item of nextFiles) {
+      if (files.value !== nextFiles) return
+      const key = fileKey(item)
+      let hash = fileHashes.value.get(key) ?? ''
+      if (!hash) {
+        hash = await computeFileSHA256(item)
+        if (files.value !== nextFiles) return
+        if (hash) fileHashes.value.set(key, hash)
+      }
+      if (!hash) continue
+      const res = await apiRequest<{ duplicate: boolean; matches: Material[] }>(
+        '/api/materials/check-duplicate',
+        {
+          method: 'POST',
+          body: JSON.stringify({ file_hash: hash, major_id: majorId.value }),
+        },
+      )
+      if (files.value !== nextFiles) return
+      if (res.matches && res.matches.length > 0) {
+        foundDuplicates.push({ fileName: item.name, matches: res.matches })
+      }
+    }
+    if (files.value === nextFiles) {
+      duplicateMatches.value = foundDuplicates
     }
   } catch {
     // 查重失败不阻断正常上传
   } finally {
-    checkingDuplicate.value = false
+    if (files.value === nextFiles) checkingDuplicate.value = false
   }
 })
 
@@ -273,14 +309,19 @@ async function addCourse() {
   }
 }
 
-function uploadFileViaXHR(url: string, target: File, contentType: string): Promise<void> {
+function uploadFileViaXHR(
+  url: string,
+  target: File,
+  contentType: string,
+  onProgress: (pct: number) => void,
+): Promise<void> {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest()
     xhr.open('PUT', url, true)
     xhr.setRequestHeader('Content-Type', contentType)
     xhr.upload.onprogress = (event) => {
       if (event.lengthComputable) {
-        progress.value = Math.round((event.loaded / event.total) * 100)
+        onProgress(Math.round((event.loaded / event.total) * 100))
       }
     }
     xhr.onload = () => {
@@ -293,46 +334,75 @@ function uploadFileViaXHR(url: string, target: File, contentType: string): Promi
   })
 }
 
-async function submitUpload() {
-  if (!file.value || !step1Valid.value) return
+async function runTasks(retryOnlyFailed = false) {
+  if (!step1Valid.value || uploadTasks.value.length === 0) return
   step.value = 3
   uploading.value = true
-  progress.value = 0
   error.value = ''
   done.value = false
-  try {
-    const contentType = file.value.type || 'application/octet-stream'
-    const presign = await apiRequest<{ material_id: number; upload_url: string }>(
-      '/api/materials/presign-upload',
-      {
-        method: 'POST',
-        body: JSON.stringify({
-          major_id: majorId.value,
-          course_id: selectedCourseId.value,
-          course_name: courseName.value.trim(),
-          grade: grade.value,
-          title: deriveTitle(file.value.name),
-          description: '',
-          file_name: file.value.name,
-          file_size: file.value.size,
-          content_type: contentType,
-          file_hash: fileHash.value || undefined,
-          semester: semester.value === '通用' ? '' : semester.value,
-          tags: selectedTags.value,
-        }),
-      },
-    )
 
-    await uploadFileViaXHR(presign.upload_url, file.value, contentType)
-    await apiRequest(`/api/materials/${presign.material_id}/confirm`, { method: 'POST' })
+  let anyUploaded = false
+  for (const task of uploadTasks.value) {
+    if (retryOnlyFailed && task.status === 'done') continue
+    task.status = 'uploading'
+    task.progress = 0
+    task.error = undefined
+    try {
+      const contentType = task.file.type || 'application/octet-stream'
+      const presign = await apiRequest<{ material_id: number; upload_url: string }>(
+        '/api/materials/presign-upload',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            major_id: majorId.value,
+            course_id: selectedCourseId.value,
+            course_name: courseName.value.trim(),
+            grade: grade.value,
+            title: deriveTitle(task.file.name),
+            description: '',
+            file_name: task.file.name,
+            file_size: task.file.size,
+            content_type: contentType,
+            file_hash: task.hash || undefined,
+            semester: semester.value === '通用' ? '' : semester.value,
+            tags: selectedTags.value,
+          }),
+        },
+      )
 
-    done.value = true
-    emit('uploaded')
-  } catch (e) {
-    error.value = (e as Error).message || '上传失败'
-  } finally {
-    uploading.value = false
+      await uploadFileViaXHR(presign.upload_url, task.file, contentType, (pct) => {
+        task.progress = pct
+      })
+      await apiRequest(`/api/materials/${presign.material_id}/confirm`, { method: 'POST' })
+
+      task.progress = 100
+      task.status = 'done'
+      anyUploaded = true
+    } catch (e) {
+      task.status = 'error'
+      task.error = (e as Error).message || '上传失败'
+    }
   }
+
+  uploading.value = false
+  if (anyUploaded) emit('uploaded')
+
+  if (hasFailedTasks.value) {
+    error.value = `${uploadTasks.value.filter((t) => t.status === 'error').length} 个文件上传失败，可点击重试`
+  } else {
+    done.value = true
+  }
+}
+
+async function submitUpload() {
+  if (files.value.length === 0 || !step1Valid.value) return
+  uploadTasks.value = files.value.map((f) => ({
+    file: f,
+    hash: fileHashes.value.get(fileKey(f)) ?? '',
+    status: 'pending',
+    progress: 0,
+  }))
+  await runTasks(false)
 }
 </script>
 
@@ -472,10 +542,11 @@ async function submitUpload() {
       </div>
 
       <MFileDropzone
-        v-model="file"
+        v-model:files="files"
+        multiple
         :accept="ACCEPT"
         :max-size="MAX_SIZE"
-        hint="支持 PDF / Office / 压缩包 / 图片，最大 100MB"
+        hint="支持一次选择多个文件（PDF / Office / 压缩包 / 图片），单文件最大 100MB"
       />
 
       <p v-if="checkingDuplicate" class="typescale-body-sm text-on-surface-variant">
@@ -487,11 +558,15 @@ async function submitUpload() {
         tone="warning"
         title="检测到平台已有相同文件（SHA-256 匹配）"
       >
-        <div class="space-y-1.5 typescale-body-sm">
+        <div class="space-y-2 typescale-body-sm">
           <p>为避免重复占用存储空间，请确认是否仍需上传：</p>
-          <ul class="list-disc pl-4">
-            <li v-for="m in duplicateMatches" :key="m.id">
-              《{{ m.title }}》（{{ m.major_name }} · {{ m.course_name }} · 上传者：{{ m.uploader_nickname }}）
+          <ul class="list-disc space-y-1 pl-4">
+            <li v-for="entry in duplicateMatches" :key="entry.fileName">
+              <span class="font-medium">{{ entry.fileName }}</span>：与
+              <span v-for="(m, idx) in entry.matches" :key="m.id">
+                《{{ m.title }}》（{{ m.major_name }} · {{ m.course_name }}）<template v-if="idx < entry.matches.length - 1">、</template>
+              </span>
+              相同
             </li>
           </ul>
         </div>
@@ -500,10 +575,12 @@ async function submitUpload() {
 
     <!-- 步骤 3：上传进度 -->
     <div v-else class="space-y-4">
-      <div v-if="file" class="rounded-xl bg-surface-container-low p-4">
-        <p class="typescale-title-sm text-on-surface">{{ file.name }}</p>
+      <div class="rounded-xl bg-surface-container-low p-4">
+        <p class="typescale-title-sm text-on-surface">
+          共 {{ uploadTasks.length }} 个文件 · 已完成 {{ succeededCount }} 个
+        </p>
         <p class="mt-1 typescale-body-sm text-on-surface-variant">
-          {{ formatBytes(file.size) }} · {{ selectedMajorName }} · {{ gradeLabel(grade) }} · {{ courseName.trim() }}
+          {{ selectedMajorName }} · {{ gradeLabel(grade) }} · {{ courseName.trim() }}
         </p>
       </div>
 
@@ -511,13 +588,49 @@ async function submitUpload() {
         variant="wavy"
         :value="progress"
         :indeterminate="uploading && progress === 0"
-        aria-label="上传进度"
+        aria-label="总上传进度"
       />
       <p class="typescale-body-md text-on-surface-variant">
-        {{ done ? '上传完成，资料已发布' : uploading ? `正在上传文件… ${progress}%` : '准备上传' }}
+        {{ done ? '全部上传完成，资料已发布' : uploading ? `正在上传… 总进度 ${progress}%` : '准备上传' }}
       </p>
 
-      <MBanner v-if="error" tone="error" title="上传失败">{{ error }}</MBanner>
+      <ul class="max-h-52 space-y-2 overflow-y-auto overscroll-contain pr-1">
+        <li
+          v-for="task in uploadTasks"
+          :key="fileKey(task.file)"
+          class="flex items-center justify-between gap-3 rounded-xl border border-outline-variant/50 bg-surface-container px-3 py-2"
+        >
+          <div class="min-w-0 flex-1">
+            <p class="truncate typescale-body-sm font-medium text-on-surface">{{ task.file.name }}</p>
+            <p class="typescale-label-sm text-on-surface-variant">
+              {{ formatBytes(task.file.size) }}
+              <template v-if="task.status === 'uploading'"> · 上传中 {{ task.progress }}%</template>
+              <template v-else-if="task.status === 'done'"> · 已发布</template>
+              <template v-else-if="task.status === 'error'"> · {{ task.error }}</template>
+            </p>
+          </div>
+          <MIcon
+            :name="
+              task.status === 'done'
+                ? 'check_circle'
+                : task.status === 'error'
+                  ? 'error'
+                  : 'schedule'
+            "
+            :size="18"
+            :filled="task.status === 'done' || task.status === 'error'"
+            :class="
+              task.status === 'done'
+                ? 'text-success'
+                : task.status === 'error'
+                  ? 'text-error'
+                  : 'text-on-surface-variant'
+            "
+          />
+        </li>
+      </ul>
+
+      <MBanner v-if="error" tone="error" title="部分或全部文件上传失败">{{ error }}</MBanner>
     </div>
 
     <template #actions>
@@ -539,14 +652,14 @@ async function submitUpload() {
       <MButton
         v-else-if="step === 2"
         variant="filled"
-        :disabled="!file"
+        :disabled="files.length === 0"
         @click="submitUpload"
       >
-        开始上传
+        {{ files.length > 1 ? `开始上传 (${files.length} 个文件)` : '开始上传' }}
       </MButton>
 
-      <MButton v-else-if="error" variant="filled" :loading="uploading" @click="submitUpload">
-        重试
+      <MButton v-else-if="hasFailedTasks" variant="filled" :loading="uploading" @click="runTasks(true)">
+        重试失败项
       </MButton>
 
       <MButton v-else-if="done" variant="filled" @click="close">完成</MButton>
