@@ -187,10 +187,16 @@ func (h *AuthHandler) Register(c *gin.Context) {
 	}
 
 	if err := h.db.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Create(&user).Error; err != nil {
-			return err
+		res := tx.Model(&model.EmailCode{}).
+			Where("id = ? AND used = ?", emailCode.ID, false).
+			Update("used", true)
+		if res.Error != nil {
+			return res.Error
 		}
-		return tx.Model(&emailCode).Update("used", true).Error
+		if res.RowsAffected == 0 {
+			return errors.New("verification code already used")
+		}
+		return tx.Create(&user).Error
 	}); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "注册失败，请稍后重试"})
 		return
@@ -252,6 +258,57 @@ func (h *AuthHandler) Login(c *gin.Context) {
 func (h *AuthHandler) Me(c *gin.Context) {
 	user := middleware.CurrentUser(c)
 	c.JSON(http.StatusOK, gin.H{"user": userDTO(user)})
+}
+
+type incentiveBadge struct {
+	Level string `json:"level"`
+	Label string `json:"label"`
+	Hint  string `json:"hint"`
+}
+
+func computeIncentiveBadge(uploads, downloads, likes int64) incentiveBadge {
+	score := uploads*20 + downloads + likes*3
+	switch {
+	case score >= 500 || uploads >= 15:
+		return incentiveBadge{Level: "luminary", Label: "理工之光", Hint: "累计分享众多优质资料，照亮全校同学的期末周"}
+	case score >= 150 || uploads >= 6:
+		return incentiveBadge{Level: "prolific", Label: "高产猫娘", Hint: "持续输出高价值课程资料，社区中坚力量"}
+	case score >= 30 || uploads >= 2:
+		return incentiveBadge{Level: "helper", Label: "热心学长", Hint: "积极分享学习笔记，帮助同学们少走弯路"}
+	default:
+		return incentiveBadge{Level: "newcomer", Label: "萌新学者", Hint: "上传资料或收获点赞即可解锁更高荣誉徽章"}
+	}
+}
+
+func (h *AuthHandler) MyStats(c *gin.Context) {
+	user := middleware.CurrentUser(c)
+	var agg struct {
+		UploadCount    int64
+		TotalDownloads int64
+		TotalLikes     int64
+		TotalFavorites int64
+	}
+	if err := h.db.Model(&model.Material{}).
+		Where("uploader_id = ? AND status = ?", user.ID, model.MaterialStatusActive).
+		Select("COUNT(*) AS upload_count, COALESCE(SUM(download_count), 0) AS total_downloads, COALESCE(SUM(like_count), 0) AS total_likes, COALESCE(SUM(favorite_count), 0) AS total_favorites").
+		Scan(&agg).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "统计个人贡献失败"})
+		return
+	}
+
+	var commentCount int64
+	_ = h.db.Model(&model.Comment{}).
+		Where("user_id = ? AND status = ?", user.ID, model.CommentStatusActive).
+		Count(&commentCount).Error
+
+	c.JSON(http.StatusOK, gin.H{
+		"upload_count":    agg.UploadCount,
+		"total_downloads": agg.TotalDownloads,
+		"total_likes":     agg.TotalLikes,
+		"total_favorites": agg.TotalFavorites,
+		"comment_count":   commentCount,
+		"badge":           computeIncentiveBadge(agg.UploadCount, agg.TotalDownloads, agg.TotalLikes),
+	})
 }
 
 type updateProfileReq struct {

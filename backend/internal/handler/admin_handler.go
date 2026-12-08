@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"errors"
 	"hrbust-nekohub/internal/middleware"
 	"hrbust-nekohub/internal/model"
 	"hrbust-nekohub/internal/pkg/s3util"
@@ -75,7 +76,7 @@ func (h *AdminHandler) ListMaterials(c *gin.Context) {
 		query = query.Where("status != ?", model.MaterialStatusDeleted)
 	}
 	if q != "" {
-		like := "%" + q + "%"
+		like := "%" + escapeLike(q) + "%"
 		query = query.Where("(title ILIKE ? OR course_name ILIKE ? OR file_name ILIKE ?)", like, like, like)
 	}
 
@@ -135,6 +136,10 @@ func (h *AdminHandler) DeleteMaterial(c *gin.Context) {
 	admin := middleware.CurrentUser(c)
 
 	if err := h.deleteMaterialInternal(c.Request.Context(), uint(id), admin.ID, "管理员删除资料"); err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			c.JSON(http.StatusNotFound, gin.H{"error": "资料不存在"})
+			return
+		}
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "删除资料失败: " + err.Error()})
 		return
 	}
@@ -237,6 +242,10 @@ func (h *AdminHandler) ResolveReport(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "举报记录不存在"})
 		return
 	}
+	if rep.Status != model.ReportStatusPending {
+		c.JSON(http.StatusConflict, gin.H{"error": "该举报已处理"})
+		return
+	}
 
 	admin := middleware.CurrentUser(c)
 	note := strings.TrimSpace(req.AdminNote)
@@ -281,7 +290,7 @@ func (h *AdminHandler) ListUsers(c *gin.Context) {
 
 	query := h.db.Model(&model.User{})
 	if q != "" {
-		like := "%" + q + "%"
+		like := "%" + escapeLike(q) + "%"
 		query = query.Where("(email ILIKE ? OR nickname ILIKE ?)", like, like)
 	}
 
@@ -331,11 +340,16 @@ func (h *AdminHandler) SetUserVerified(c *gin.Context) {
 		now := time.Now()
 		verifiedAt = &now
 	}
-	if err := h.db.Model(&model.User{}).Where("id = ?", id).Updates(map[string]any{
+	res := h.db.Model(&model.User{}).Where("id = ?", id).Updates(map[string]any{
 		"is_verified": req.IsVerified,
 		"verified_at": verifiedAt,
-	}).Error; err != nil {
+	})
+	if res.Error != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "更新认证状态失败"})
+		return
+	}
+	if res.RowsAffected == 0 {
+		c.JSON(http.StatusNotFound, gin.H{"error": "用户不存在"})
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"message": "已更新认证状态"})
@@ -361,12 +375,25 @@ func (h *AdminHandler) SetUserBanned(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "请求参数错误"})
 		return
 	}
+	var target model.User
+	if err := h.db.First(&target, id).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			c.JSON(http.StatusNotFound, gin.H{"error": "用户不存在"})
+			return
+		}
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "查询用户失败"})
+		return
+	}
+	if target.Role == model.RoleAdmin {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "不能封禁管理员账号"})
+		return
+	}
 	var bannedAt *time.Time
 	if req.IsBanned {
 		now := time.Now()
 		bannedAt = &now
 	}
-	if err := h.db.Model(&model.User{}).Where("id = ?", id).Updates(map[string]any{
+	if err := h.db.Model(&target).Updates(map[string]any{
 		"is_banned": req.IsBanned,
 		"banned_at": bannedAt,
 	}).Error; err != nil {
@@ -455,8 +482,13 @@ func (h *AdminHandler) UpdateBucket(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "没有需要更新的字段"})
 		return
 	}
-	if err := h.db.Model(&model.StorageBucket{}).Where("id = ?", id).Updates(updates).Error; err != nil {
+	res := h.db.Model(&model.StorageBucket{}).Where("id = ?", id).Updates(updates)
+	if res.Error != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "更新存储桶失败"})
+		return
+	}
+	if res.RowsAffected == 0 {
+		c.JSON(http.StatusNotFound, gin.H{"error": "存储桶不存在"})
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"message": "已更新存储桶配置"})
@@ -472,8 +504,13 @@ func (h *AdminHandler) RecalculateBucket(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "统计已用容量失败"})
 		return
 	}
-	if err := h.db.Model(&model.StorageBucket{}).Where("id = ?", id).Update("used_bytes", total).Error; err != nil {
+	res := h.db.Model(&model.StorageBucket{}).Where("id = ?", id).Update("used_bytes", total)
+	if res.Error != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "写回已用容量失败"})
+		return
+	}
+	if res.RowsAffected == 0 {
+		c.JSON(http.StatusNotFound, gin.H{"error": "存储桶不存在"})
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"used_bytes": total})
@@ -501,15 +538,20 @@ func (h *AdminHandler) ImportCourses(c *gin.Context) {
 	inserted := 0
 	for _, item := range items {
 		name := strings.TrimSpace(item.Name)
-		if name == "" {
+		if name == "" || item.Grade < 0 || item.Grade > 4 {
 			continue
 		}
 		var mid *uint
-		if id, ok := codeToID[strings.TrimSpace(item.MajorCode)]; ok {
+		majorCode := strings.TrimSpace(item.MajorCode)
+		if majorCode != "" {
+			id, ok := codeToID[majorCode]
+			if !ok {
+				continue
+			}
 			mid = &id
 		}
 		var existing model.Course
-		if err := h.db.Where("name = ? AND (major_id = ? OR (major_id IS NULL AND ? IS NULL))", name, mid, mid).
+		if err := h.db.Where("name = ? AND grade = ? AND (major_id = ? OR (major_id IS NULL AND ? IS NULL))", name, item.Grade, mid, mid).
 			First(&existing).Error; err == nil {
 			continue
 		}

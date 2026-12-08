@@ -4,6 +4,7 @@ import { apiRequest } from '../api/client'
 import {
   MBanner,
   MButton,
+  MChip,
   MDialog,
   MFileDropzone,
   MIcon,
@@ -13,9 +14,9 @@ import {
   MTextField,
   useSnackbar,
 } from '../m3'
-import type { Course, Major } from '../types'
+import type { Course, Major, Material } from '../types'
 import { ACADEMIC_GRADES, filterMajorsByCollege, listColleges } from '../utils/catalog'
-import { formatBytes, gradeLabel } from '../utils/format'
+import { computeFileSHA256, formatBytes, gradeLabel, MATERIAL_TAGS, SEMESTER_OPTIONS } from '../utils/format'
 
 /** 与后端 material_handler.go 的 allowedExtensions 保持一致 */
 const ACCEPT = [
@@ -57,6 +58,21 @@ const newMajorCollege = ref('')
 const newMajorName = ref('')
 const showAddCourse = ref(false)
 const newCourseName = ref('')
+const semester = ref<string>('通用')
+const selectedTags = ref<string[]>([])
+const fileHash = ref('')
+const checkingDuplicate = ref(false)
+const duplicateMatches = ref<Material[]>([])
+
+const semesterOptions = SEMESTER_OPTIONS.map((s) => ({ value: s, label: s }))
+
+function toggleTag(tag: string) {
+  if (selectedTags.value.includes(tag)) {
+    selectedTags.value = selectedTags.value.filter((t) => t !== tag)
+  } else if (selectedTags.value.length < 5) {
+    selectedTags.value = [...selectedTags.value, tag]
+  }
+}
 
 const uploading = ref(false)
 const progress = ref(0)
@@ -116,6 +132,10 @@ watch(
     uploading.value = false
     showAddMajor.value = false
     showAddCourse.value = false
+    semester.value = '通用'
+    selectedTags.value = []
+    fileHash.value = ''
+    duplicateMatches.value = []
     grade.value =
       props.defaultGrade !== undefined &&
       props.defaultGrade !== null &&
@@ -146,6 +166,32 @@ watch(
     await loadCourses()
   },
 )
+
+watch(file, async (nextFile) => {
+  fileHash.value = ''
+  duplicateMatches.value = []
+  if (!nextFile) return
+  checkingDuplicate.value = true
+  try {
+    const hash = await computeFileSHA256(nextFile)
+    if (!hash || file.value !== nextFile) return
+    fileHash.value = hash
+    const res = await apiRequest<{ duplicate: boolean; matches: Material[] }>(
+      '/api/materials/check-duplicate',
+      {
+        method: 'POST',
+        body: JSON.stringify({ file_hash: hash, major_id: majorId.value }),
+      },
+    )
+    if (file.value === nextFile) {
+      duplicateMatches.value = res.matches || []
+    }
+  } catch {
+    // 查重失败不阻断正常上传
+  } finally {
+    checkingDuplicate.value = false
+  }
+})
 
 watch([majorId, grade], () => {
   if (props.open && !syncingDefaults) loadCourses()
@@ -270,6 +316,9 @@ async function submitUpload() {
           file_name: file.value.name,
           file_size: file.value.size,
           content_type: contentType,
+          file_hash: fileHash.value || undefined,
+          semester: semester.value === '通用' ? '' : semester.value,
+          tags: selectedTags.value,
         }),
       },
     )
@@ -388,6 +437,23 @@ async function submitUpload() {
         </div>
       </div>
 
+      <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+        <MSelect v-model="semester" label="学年学期（可选）" :options="semesterOptions" />
+        <div class="space-y-1.5">
+          <span class="typescale-label-lg text-on-surface">资料标签（最多 5 个）</span>
+          <div class="flex flex-wrap gap-1.5">
+            <MChip
+              v-for="tag in MATERIAL_TAGS"
+              :key="tag"
+              variant="filter"
+              :label="tag"
+              :selected="selectedTags.includes(tag)"
+              @update:selected="toggleTag(tag)"
+            />
+          </div>
+        </div>
+      </div>
+
       <MBanner v-if="error" tone="error">{{ error }}</MBanner>
     </div>
 
@@ -407,6 +473,25 @@ async function submitUpload() {
         :max-size="MAX_SIZE"
         hint="支持 PDF / Office / 压缩包 / 图片，最大 100MB"
       />
+
+      <p v-if="checkingDuplicate" class="typescale-body-sm text-on-surface-variant">
+        正在计算文件 SHA-256 指纹并检查重复资料...
+      </p>
+
+      <MBanner
+        v-else-if="duplicateMatches.length > 0"
+        tone="warning"
+        title="检测到平台已有相同文件（SHA-256 匹配）"
+      >
+        <div class="space-y-1.5 typescale-body-sm">
+          <p>为避免重复占用存储空间，请确认是否仍需上传：</p>
+          <ul class="list-disc pl-4">
+            <li v-for="m in duplicateMatches" :key="m.id">
+              《{{ m.title }}》（{{ m.major_name }} · {{ m.course_name }} · 上传者：{{ m.uploader_nickname }}）
+            </li>
+          </ul>
+        </div>
+      </MBanner>
     </div>
 
     <!-- 步骤 3：上传进度 -->

@@ -37,6 +37,39 @@ func AuthRequired(db *gorm.DB, jwtSecret string) gin.HandlerFunc {
 	}
 }
 
+// OptionalAuth parses a Bearer JWT if present and sets currentUser without aborting guests.
+func OptionalAuth(db *gorm.DB, jwtSecret string) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		header := c.GetHeader("Authorization")
+		if strings.HasPrefix(header, "Bearer ") && db != nil {
+			tokenStr := strings.TrimSpace(strings.TrimPrefix(header, "Bearer "))
+			if claims, err := jwtutil.Parse(jwtSecret, tokenStr); err == nil {
+				var user model.User
+				if err := db.Preload("Major").First(&user, claims.UserID).Error; err == nil {
+					c.Set(ContextUserKey, &user)
+				}
+			}
+		}
+		c.Next()
+	}
+}
+
+// NotBanned ensures the authenticated user is not banned (required for commenting/social actions).
+func NotBanned() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		user := CurrentUser(c)
+		if user == nil {
+			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "请先登录"})
+			return
+		}
+		if user.IsBanned {
+			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "你的账号已被禁言，暂时无法发表评论"})
+			return
+		}
+		c.Next()
+	}
+}
+
 // VerifiedAndNotBanned ensures the authenticated user is verified and not banned (required for uploads).
 func VerifiedAndNotBanned() gin.HandlerFunc {
 	return func(c *gin.Context) {

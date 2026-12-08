@@ -1,0 +1,555 @@
+package handler
+
+import (
+	"errors"
+	"hrbust-nekohub/internal/middleware"
+	"hrbust-nekohub/internal/model"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
+)
+
+type CommentHandler struct {
+	db *gorm.DB
+}
+
+func NewCommentHandler(db *gorm.DB) *CommentHandler {
+	return &CommentHandler{db: db}
+}
+
+type commentDTO struct {
+	ID              uint         `json:"id"`
+	MaterialID      uint         `json:"material_id"`
+	UserID          uint         `json:"user_id"`
+	UserNickname    string       `json:"user_nickname"`
+	UserBadge       string       `json:"user_badge"`
+	UserBadgeKind   string       `json:"user_badge_kind"`
+	IsUploader      bool         `json:"is_uploader"`
+	RootID          *uint        `json:"root_id,omitempty"`
+	ParentID        *uint        `json:"parent_id,omitempty"`
+	ReplyToUserID   *uint        `json:"reply_to_user_id,omitempty"`
+	ReplyToNickname string       `json:"reply_to_nickname,omitempty"`
+	Content         string       `json:"content"`
+	LikeCount       int64        `json:"like_count"`
+	ReplyCount      int64        `json:"reply_count"`
+	FavoriteCount   int64        `json:"favorite_count"`
+	ShareCount      int64        `json:"share_count"`
+	LikedByMe       bool         `json:"liked_by_me"`
+	FavoritedByMe   bool         `json:"favorited_by_me"`
+	CreatedAt       time.Time    `json:"created_at"`
+	PreviewReplies  []commentDTO `json:"preview_replies,omitempty"`
+}
+
+func toCommentDTO(c *model.Comment, uploaderID uint) commentDTO {
+	dto := commentDTO{
+		ID:            c.ID,
+		MaterialID:    c.MaterialID,
+		UserID:        c.UserID,
+		UserNickname:  c.User.Nickname,
+		UserBadge:     c.User.BadgeLabel(),
+		UserBadgeKind: c.User.BadgeKind(),
+		IsUploader:    c.UserID == uploaderID,
+		RootID:        c.RootID,
+		ParentID:      c.ParentID,
+		ReplyToUserID: c.ReplyToUserID,
+		Content:       c.Content,
+		LikeCount:     c.LikeCount,
+		ReplyCount:    c.ReplyCount,
+		FavoriteCount: c.FavoriteCount,
+		ShareCount:    c.ShareCount,
+		CreatedAt:     c.CreatedAt,
+	}
+	if c.ReplyToUser != nil {
+		dto.ReplyToNickname = c.ReplyToUser.Nickname
+	}
+	return dto
+}
+
+func (h *CommentHandler) attachCommentUserStates(c *gin.Context, dtos []*commentDTO) {
+	user := middleware.CurrentUser(c)
+	if user == nil || len(dtos) == 0 || h.db == nil {
+		return
+	}
+	ids := make([]uint, 0, len(dtos))
+	for _, d := range dtos {
+		ids = append(ids, d.ID)
+	}
+
+	var likes []model.CommentLike
+	_ = h.db.Where("user_id = ? AND comment_id IN ?", user.ID, ids).Find(&likes).Error
+	likedSet := make(map[uint]bool, len(likes))
+	for _, l := range likes {
+		likedSet[l.CommentID] = true
+	}
+
+	var favs []model.CommentFavorite
+	_ = h.db.Where("user_id = ? AND comment_id IN ?", user.ID, ids).Find(&favs).Error
+	favSet := make(map[uint]bool, len(favs))
+	for _, f := range favs {
+		favSet[f.CommentID] = true
+	}
+
+	for _, d := range dtos {
+		d.LikedByMe = likedSet[d.ID]
+		d.FavoritedByMe = favSet[d.ID]
+	}
+}
+
+func (h *CommentHandler) ListByMaterial(c *gin.Context) {
+	materialID, err := strconv.ParseUint(c.Param("id"), 10, 64)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "无效的资料 ID"})
+		return
+	}
+
+	var mat model.Material
+	if err := h.db.Select("id, uploader_id, status").Where("id = ? AND status = ?", materialID, model.MaterialStatusActive).First(&mat).Error; err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "资料不存在或已被删除"})
+		return
+	}
+
+	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
+	if page < 1 {
+		page = 1
+	}
+	pageSize, _ := strconv.Atoi(c.DefaultQuery("page_size", "20"))
+	if pageSize < 1 || pageSize > 50 {
+		pageSize = 20
+	}
+	sortBy := strings.TrimSpace(c.DefaultQuery("sort", "hot"))
+
+	query := h.db.Model(&model.Comment{}).
+		Where("material_id = ? AND root_id IS NULL AND status = ?", mat.ID, model.CommentStatusActive)
+
+	var total int64
+	if err := query.Count(&total).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "查询评论总数失败"})
+		return
+	}
+
+	orderClause := "like_count DESC, reply_count DESC, created_at DESC"
+	if sortBy == "latest" {
+		orderClause = "created_at DESC"
+	}
+
+	var roots []model.Comment
+	if err := query.Preload("User").
+		Order(orderClause).
+		Offset((page - 1) * pageSize).
+		Limit(pageSize).
+		Find(&roots).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "加载评论失败"})
+		return
+	}
+
+	items := make([]commentDTO, 0, len(roots))
+	rootIDs := make([]uint, 0, len(roots))
+	for i := range roots {
+		items = append(items, toCommentDTO(&roots[i], mat.UploaderID))
+		rootIDs = append(rootIDs, roots[i].ID)
+	}
+
+	if len(rootIDs) > 0 {
+		var allReplies []model.Comment
+		_ = h.db.Where("root_id IN ? AND status = ?", rootIDs, model.CommentStatusActive).
+			Preload("User").Preload("ReplyToUser").
+			Order("like_count DESC, created_at ASC").
+			Find(&allReplies).Error
+
+		byRoot := make(map[uint][]commentDTO)
+		for i := range allReplies {
+			r := &allReplies[i]
+			if r.RootID == nil {
+				continue
+			}
+			if len(byRoot[*r.RootID]) < 2 {
+				byRoot[*r.RootID] = append(byRoot[*r.RootID], toCommentDTO(r, mat.UploaderID))
+			}
+		}
+		for i := range items {
+			items[i].PreviewReplies = byRoot[items[i].ID]
+		}
+	}
+
+	ptrs := make([]*commentDTO, 0, len(items)*3)
+	for i := range items {
+		ptrs = append(ptrs, &items[i])
+		for j := range items[i].PreviewReplies {
+			ptrs = append(ptrs, &items[i].PreviewReplies[j])
+		}
+	}
+	h.attachCommentUserStates(c, ptrs)
+
+	c.JSON(http.StatusOK, gin.H{
+		"items":     items,
+		"total":     total,
+		"page":      page,
+		"page_size": pageSize,
+	})
+}
+
+func (h *CommentHandler) ListReplies(c *gin.Context) {
+	rootID, err := strconv.ParseUint(c.Param("id"), 10, 64)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "无效的评论 ID"})
+		return
+	}
+
+	var root model.Comment
+	if err := h.db.Where("id = ? AND status = ?", rootID, model.CommentStatusActive).First(&root).Error; err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "评论不存在或已被删除"})
+		return
+	}
+
+	var mat model.Material
+	_ = h.db.Select("id, uploader_id").First(&mat, root.MaterialID).Error
+
+	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
+	if page < 1 {
+		page = 1
+	}
+	pageSize, _ := strconv.Atoi(c.DefaultQuery("page_size", "20"))
+	if pageSize < 1 || pageSize > 50 {
+		pageSize = 20
+	}
+
+	query := h.db.Model(&model.Comment{}).
+		Where("root_id = ? AND status = ?", root.ID, model.CommentStatusActive)
+
+	var total int64
+	if err := query.Count(&total).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "查询回复总数失败"})
+		return
+	}
+
+	var rows []model.Comment
+	if err := query.Preload("User").Preload("ReplyToUser").
+		Order("created_at ASC").
+		Offset((page - 1) * pageSize).
+		Limit(pageSize).
+		Find(&rows).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "加载回复失败"})
+		return
+	}
+
+	items := make([]commentDTO, 0, len(rows))
+	for i := range rows {
+		items = append(items, toCommentDTO(&rows[i], mat.UploaderID))
+	}
+	ptrs := make([]*commentDTO, 0, len(items))
+	for i := range items {
+		ptrs = append(ptrs, &items[i])
+	}
+	h.attachCommentUserStates(c, ptrs)
+
+	c.JSON(http.StatusOK, gin.H{
+		"items":     items,
+		"total":     total,
+		"page":      page,
+		"page_size": pageSize,
+	})
+}
+
+type createCommentReq struct {
+	Content  string `json:"content" binding:"required"`
+	ParentID *uint  `json:"parent_id"`
+}
+
+func validateCommentContent(raw string) (string, string) {
+	content := strings.TrimSpace(raw)
+	length := len([]rune(content))
+	if length < 1 || length > 1000 {
+		return "", "评论内容需在 1 到 1000 个字符之间"
+	}
+	return content, ""
+}
+
+func (h *CommentHandler) Create(c *gin.Context) {
+	materialID, err := strconv.ParseUint(c.Param("id"), 10, 64)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "无效的资料 ID"})
+		return
+	}
+	var req createCommentReq
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "请输入评论内容"})
+		return
+	}
+	content, contentErr := validateCommentContent(req.Content)
+	if contentErr != "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": contentErr})
+		return
+	}
+
+	var mat model.Material
+	if err := h.db.Where("id = ? AND status = ?", materialID, model.MaterialStatusActive).First(&mat).Error; err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "资料不存在或已被删除"})
+		return
+	}
+
+	user := middleware.CurrentUser(c)
+	comment := model.Comment{
+		MaterialID: mat.ID,
+		UserID:     user.ID,
+		Content:    content,
+		Status:     model.CommentStatusActive,
+	}
+
+	if req.ParentID != nil && *req.ParentID > 0 {
+		var parent model.Comment
+		if err := h.db.Preload("User").
+			Where("id = ? AND material_id = ? AND status = ?", *req.ParentID, mat.ID, model.CommentStatusActive).
+			First(&parent).Error; err != nil {
+			c.JSON(http.StatusNotFound, gin.H{"error": "被回复的评论不存在或已被删除"})
+			return
+		}
+		if parent.RootID != nil {
+			comment.RootID = parent.RootID
+		} else {
+			pid := parent.ID
+			comment.RootID = &pid
+		}
+		pid := parent.ID
+		comment.ParentID = &pid
+		replyUID := parent.UserID
+		comment.ReplyToUserID = &replyUID
+		comment.ReplyToUser = &parent.User
+	}
+
+	if err := h.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Create(&comment).Error; err != nil {
+			return err
+		}
+		if err := tx.Model(&model.Material{}).Where("id = ?", mat.ID).
+			Update("comment_count", gorm.Expr("comment_count + 1")).Error; err != nil {
+			return err
+		}
+		if comment.RootID != nil {
+			if err := tx.Model(&model.Comment{}).Where("id = ?", *comment.RootID).
+				Update("reply_count", gorm.Expr("reply_count + 1")).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "发表评论失败"})
+		return
+	}
+
+	comment.User = *user
+	c.JSON(http.StatusCreated, gin.H{"item": toCommentDTO(&comment, mat.UploaderID)})
+}
+
+func (h *CommentHandler) Delete(c *gin.Context) {
+	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "无效的评论 ID"})
+		return
+	}
+	user := middleware.CurrentUser(c)
+
+	var comment model.Comment
+	if err := h.db.First(&comment, id).Error; err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "评论不存在"})
+		return
+	}
+	if comment.UserID != user.ID && user.Role != model.RoleAdmin {
+		c.JSON(http.StatusForbidden, gin.H{"error": "只能删除自己的评论"})
+		return
+	}
+	if comment.Status == model.CommentStatusDeleted {
+		c.JSON(http.StatusOK, gin.H{"message": "评论已删除"})
+		return
+	}
+
+	if err := h.db.Transaction(func(tx *gorm.DB) error {
+		res := tx.Model(&model.Comment{}).
+			Where("id = ? AND status = ?", comment.ID, model.CommentStatusActive).
+			Update("status", model.CommentStatusDeleted)
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			return nil
+		}
+
+		decrement := int64(1)
+		if comment.RootID == nil {
+			sub := tx.Model(&model.Comment{}).
+				Where("root_id = ? AND status = ?", comment.ID, model.CommentStatusActive).
+				Update("status", model.CommentStatusDeleted)
+			if sub.Error != nil {
+				return sub.Error
+			}
+			decrement += sub.RowsAffected
+		} else {
+			if err := tx.Model(&model.Comment{}).Where("id = ?", *comment.RootID).
+				Update("reply_count", gorm.Expr("GREATEST(0, reply_count - 1)")).Error; err != nil {
+				return err
+			}
+		}
+		return tx.Model(&model.Material{}).Where("id = ?", comment.MaterialID).
+			Update("comment_count", gorm.Expr("GREATEST(0, comment_count - ?)", decrement)).Error
+	}); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "删除评论失败"})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{"message": "评论已删除"})
+}
+
+func (h *CommentHandler) ToggleLike(c *gin.Context) {
+	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "无效的评论 ID"})
+		return
+	}
+	user := middleware.CurrentUser(c)
+
+	var comment model.Comment
+	if err := h.db.Where("id = ? AND status = ?", id, model.CommentStatusActive).First(&comment).Error; err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "评论不存在或已被删除"})
+		return
+	}
+
+	var liked bool
+	var likeCount int64
+	if err := h.db.Transaction(func(tx *gorm.DB) error {
+		var existing model.CommentLike
+		err := tx.Where("user_id = ? AND comment_id = ?", user.ID, comment.ID).First(&existing).Error
+		if err == nil {
+			if err := tx.Delete(&existing).Error; err != nil {
+				return err
+			}
+			if err := tx.Model(&model.Comment{}).Where("id = ?", comment.ID).
+				Update("like_count", gorm.Expr("GREATEST(0, like_count - 1)")).Error; err != nil {
+				return err
+			}
+			liked = false
+		} else if errors.Is(err, gorm.ErrRecordNotFound) {
+			if err := tx.Create(&model.CommentLike{UserID: user.ID, CommentID: comment.ID}).Error; err != nil {
+				return err
+			}
+			if err := tx.Model(&model.Comment{}).Where("id = ?", comment.ID).
+				Update("like_count", gorm.Expr("like_count + 1")).Error; err != nil {
+				return err
+			}
+			liked = true
+		} else {
+			return err
+		}
+		return tx.Model(&model.Comment{}).Where("id = ?", comment.ID).Select("like_count").Scan(&likeCount).Error
+	}); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "点赞操作失败"})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{"liked": liked, "like_count": likeCount})
+}
+
+func (h *CommentHandler) ToggleFavorite(c *gin.Context) {
+	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "无效的评论 ID"})
+		return
+	}
+	user := middleware.CurrentUser(c)
+
+	var comment model.Comment
+	if err := h.db.Where("id = ? AND status = ?", id, model.CommentStatusActive).First(&comment).Error; err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "评论不存在或已被删除"})
+		return
+	}
+
+	var favorited bool
+	var favCount int64
+	if err := h.db.Transaction(func(tx *gorm.DB) error {
+		var existing model.CommentFavorite
+		err := tx.Where("user_id = ? AND comment_id = ?", user.ID, comment.ID).First(&existing).Error
+		if err == nil {
+			if err := tx.Delete(&existing).Error; err != nil {
+				return err
+			}
+			if err := tx.Model(&model.Comment{}).Where("id = ?", comment.ID).
+				Update("favorite_count", gorm.Expr("GREATEST(0, favorite_count - 1)")).Error; err != nil {
+				return err
+			}
+			favorited = false
+		} else if errors.Is(err, gorm.ErrRecordNotFound) {
+			if err := tx.Create(&model.CommentFavorite{UserID: user.ID, CommentID: comment.ID}).Error; err != nil {
+				return err
+			}
+			if err := tx.Model(&model.Comment{}).Where("id = ?", comment.ID).
+				Update("favorite_count", gorm.Expr("favorite_count + 1")).Error; err != nil {
+				return err
+			}
+			favorited = true
+		} else {
+			return err
+		}
+		return tx.Model(&model.Comment{}).Where("id = ?", comment.ID).Select("favorite_count").Scan(&favCount).Error
+	}); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "收藏评论失败"})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{"favorited": favorited, "favorite_count": favCount})
+}
+
+func (h *CommentHandler) Share(c *gin.Context) {
+	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "无效的评论 ID"})
+		return
+	}
+
+	var comment model.Comment
+	if err := h.db.Where("id = ? AND status = ?", id, model.CommentStatusActive).First(&comment).Error; err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "评论不存在或已被删除"})
+		return
+	}
+
+	_ = h.db.Model(&model.Comment{}).Where("id = ?", comment.ID).
+		Update("share_count", gorm.Expr("share_count + 1")).Error
+
+	var shareCount int64
+	_ = h.db.Model(&model.Comment{}).Where("id = ?", comment.ID).Select("share_count").Scan(&shareCount).Error
+
+	c.JSON(http.StatusOK, gin.H{"share_count": shareCount, "comment_id": comment.ID, "material_id": comment.MaterialID})
+}
+
+func (h *CommentHandler) ListMyFavorites(c *gin.Context) {
+	user := middleware.CurrentUser(c)
+	var rows []model.Comment
+	if err := h.db.Model(&model.Comment{}).
+		Joins("JOIN comment_favorites cf ON cf.comment_id = comments.id").
+		Joins("JOIN materials m ON m.id = comments.material_id").
+		Where("cf.user_id = ? AND comments.status = ? AND m.status = ?", user.ID, model.CommentStatusActive, model.MaterialStatusActive).
+		Preload("User").Preload("ReplyToUser").Preload("Material").
+		Order("cf.created_at DESC").
+		Find(&rows).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "获取收藏的评论失败"})
+		return
+	}
+
+	items := make([]gin.H, 0, len(rows))
+	for i := range rows {
+		r := rows[i]
+		items = append(items, gin.H{
+			"id":             r.ID,
+			"material_id":    r.MaterialID,
+			"material_title": r.Material.Title,
+			"user_nickname":  r.User.Nickname,
+			"user_badge":     r.User.BadgeLabel(),
+			"content":        r.Content,
+			"like_count":     r.LikeCount,
+			"favorite_count": r.FavoriteCount,
+			"created_at":     r.CreatedAt,
+		})
+	}
+	c.JSON(http.StatusOK, gin.H{"items": items})
+}

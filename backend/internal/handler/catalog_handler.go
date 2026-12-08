@@ -43,6 +43,14 @@ func (h *CatalogHandler) CreateMajor(c *gin.Context) {
 	college := strings.TrimSpace(req.College)
 	name := strings.TrimSpace(req.Name)
 	code := strings.TrimSpace(req.Code)
+	if len([]rune(college)) < 2 || len([]rune(college)) > 64 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "学院名称长度需在 2 到 64 个字符之间"})
+		return
+	}
+	if len([]rune(name)) < 2 || len([]rune(name)) > 64 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "专业名称长度需在 2 到 64 个字符之间"})
+		return
+	}
 	if code == "" {
 		code = "CUSTOM"
 	}
@@ -86,7 +94,7 @@ func (h *CatalogHandler) ListCourses(c *gin.Context) {
 		}
 	}
 	if q != "" {
-		query = query.Where("name ILIKE ?", "%"+q+"%")
+		query = query.Where("name ILIKE ?", "%"+escapeLike(q)+"%")
 	}
 
 	var courses []model.Course

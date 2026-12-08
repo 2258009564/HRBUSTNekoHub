@@ -21,4 +21,18 @@ func TestGenerateAndParse(t *testing.T) {
 	if _, err := Parse("wrong-secret", tok); err == nil {
 		t.Fatal("expected error for wrong secret")
 	}
+	if _, err := Parse(secret, "tampered."+tok); err == nil {
+		t.Fatal("expected error for malformed token")
+	}
+}
+
+func TestExpiredTokenRejected(t *testing.T) {
+	secret := "test-secret-123"
+	tok, err := Generate(secret, 7, "user", -time.Minute)
+	if err != nil {
+		t.Fatalf("Generate failed: %v", err)
+	}
+	if _, err := Parse(secret, tok); err == nil {
+		t.Fatal("expected error for expired token")
+	}
 }

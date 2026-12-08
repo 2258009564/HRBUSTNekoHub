@@ -33,3 +33,37 @@ export function formatDateTime(value?: string | null): string {
     minute: '2-digit',
   }).format(date)
 }
+
+export const MATERIAL_TAGS = [
+  '历年真题',
+  '实验报告',
+  '课件PPT',
+  '思维导图',
+  '学长笔记',
+  '课程设计',
+] as const
+
+export const SEMESTER_OPTIONS = [
+  '2026-秋',
+  '2026-春',
+  '2025-秋',
+  '2025-春',
+  '2024-秋',
+  '通用',
+] as const
+
+const PREVIEWABLE_EXTS = new Set(['pdf', 'png', 'jpg', 'jpeg', 'md', 'txt'])
+
+export function canPreviewExt(ext?: string): boolean {
+  if (!ext) return false
+  return PREVIEWABLE_EXTS.has(ext.toLowerCase().replace(/^\./, ''))
+}
+
+export async function computeFileSHA256(file: File): Promise<string> {
+  if (!globalThis.crypto?.subtle) return ''
+  const buf = await file.arrayBuffer()
+  const hashBuf = await globalThis.crypto.subtle.digest('SHA-256', buf)
+  return Array.from(new Uint8Array(hashBuf))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('')
+}

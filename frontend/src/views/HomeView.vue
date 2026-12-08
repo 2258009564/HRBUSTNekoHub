@@ -2,16 +2,22 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { apiRequest } from '../api/client'
+import CommentSheet from '../components/CommentSheet.vue'
 import DeleteMaterialDialog from '../components/DeleteMaterialDialog.vue'
+import PreviewDialog from '../components/PreviewDialog.vue'
 import ReportDialog from '../components/ReportDialog.vue'
+import ShareDialog from '../components/ShareDialog.vue'
 import {
   MBanner,
   MButton,
   MCard,
   MChip,
   MEmptyState,
+  MIconButton,
   MPagination,
   MSearchBar,
+  MSegmentedButton,
+  MSelect,
   MSkeleton,
   MStatusPill,
   MTag,
@@ -21,9 +27,9 @@ import {
 } from '../m3'
 import { useAuthStore } from '../stores/auth'
 import { useCatalogStore } from '../stores/catalog'
-import type { Material, MaterialPage } from '../types'
+import type { CommentItem, Material, MaterialPage } from '../types'
 import { downloadMaterialDirect } from '../utils/download'
-import { formatBytes, gradeLabel } from '../utils/format'
+import { canPreviewExt, formatBytes, gradeLabel, MATERIAL_TAGS, SEMESTER_OPTIONS } from '../utils/format'
 
 const route = useRoute()
 const router = useRouter()
@@ -40,15 +46,57 @@ const loadError = ref('')
 const reporting = ref<Material | null>(null)
 const deleting = ref<Material | null>(null)
 const downloadingId = ref<number | null>(null)
+const previewTarget = ref<Material | null>(null)
+const commentTarget = ref<Material | null>(null)
+const highlightCommentId = ref<number | null>(null)
+const shareTarget = ref<{
+  title: string
+  subtitle?: string
+  url: string
+  shareApiPath: string
+  onShared: (count: number) => void
+} | null>(null)
 const searchInput = ref('')
+
+function parseOptionalInt(raw: unknown): number | null {
+  if (typeof raw !== 'string' || raw.trim() === '') return null
+  const num = Number(raw)
+  return Number.isInteger(num) ? num : null
+}
 
 /* ---------------------------------------------- 筛选条件以路由 query 为准 */
 const college = computed(() => (typeof route.query.college === 'string' ? route.query.college : ''))
-const majorId = computed(() => (route.query.major ? Number(route.query.major) : null))
-const grade = computed(() => (route.query.grade !== undefined ? Number(route.query.grade) : null))
+const majorId = computed(() => {
+  const n = parseOptionalInt(route.query.major)
+  return n !== null && n > 0 ? n : null
+})
+const grade = computed(() => {
+  const n = parseOptionalInt(route.query.grade)
+  return n !== null && n >= 0 && n <= 4 ? n : null
+})
 const keyword = computed(() => (typeof route.query.q === 'string' ? route.query.q : ''))
-const page = computed(() => (route.query.page ? Math.max(1, Number(route.query.page)) : 1))
+const activeTag = computed(() => (typeof route.query.tag === 'string' ? route.query.tag : ''))
+const activeSemester = computed(() => (typeof route.query.semester === 'string' ? route.query.semester : ''))
+const sortBy = computed(() => {
+  const s = typeof route.query.sort === 'string' ? route.query.sort : 'latest'
+  return s === 'hot' || s === 'likes' ? s : 'latest'
+})
+const page = computed(() => {
+  const n = parseOptionalInt(route.query.page)
+  return n !== null && n >= 1 ? n : 1
+})
 const pageCount = computed(() => Math.max(1, Math.ceil(total.value / pageSize)))
+
+const sortOptions = [
+  { value: 'latest', label: '最新' },
+  { value: 'hot', label: '最热下载' },
+  { value: 'likes', label: '最多点赞' },
+]
+
+const semesterFilterOptions = [
+  { value: '', label: '全部学期' },
+  ...SEMESTER_OPTIONS.filter((s) => s !== '通用').map((s) => ({ value: s, label: s })),
+]
 
 const activeMajor = computed(() =>
   majorId.value ? catalog.majors.find((item) => item.id === majorId.value) ?? null : null,
@@ -61,7 +109,7 @@ const scopeTitle = computed(() => {
 })
 
 const hasActiveFilters = computed(
-  () => Boolean(majorId.value || college.value || grade.value !== null || keyword.value.trim()),
+  () => Boolean(majorId.value || college.value || grade.value !== null || keyword.value.trim() || activeTag.value || activeSemester.value),
 )
 
 const grades = [
@@ -93,6 +141,9 @@ async function loadMaterials() {
   if (majorId.value) params.set('major_id', String(majorId.value))
   else if (college.value) params.set('college', college.value)
   if (grade.value !== null) params.set('grade', String(grade.value))
+  if (activeTag.value) params.set('tag', activeTag.value)
+  if (activeSemester.value) params.set('semester', activeSemester.value)
+  if (sortBy.value !== 'latest') params.set('sort', sortBy.value)
   if (keyword.value.trim()) params.set('q', keyword.value.trim())
 
   try {
@@ -178,6 +229,108 @@ function handleReport(item: Material) {
   reporting.value = item
 }
 
+function handlePreview(item: Material) {
+  if (!auth.isLoggedIn) {
+    snackbar.show('登录后即可在线预览资料')
+    router.push({ path: '/auth', query: { redirect: route.fullPath } })
+    return
+  }
+  previewTarget.value = item
+}
+
+async function handleToggleLike(item: Material) {
+  if (!auth.isLoggedIn) {
+    snackbar.show('登录后即可点赞资料')
+    router.push({ path: '/auth', query: { redirect: route.fullPath } })
+    return
+  }
+  try {
+    const res = await apiRequest<{ liked: boolean; like_count: number }>(
+      `/api/materials/${item.id}/like`,
+      { method: 'POST' },
+    )
+    item.liked_by_me = res.liked
+    item.like_count = res.like_count
+  } catch (e) {
+    snackbar.error((e as Error).message || '点赞失败')
+  }
+}
+
+async function handleToggleFavorite(item: Material) {
+  if (!auth.isLoggedIn) {
+    snackbar.show('登录后即可收藏资料')
+    router.push({ path: '/auth', query: { redirect: route.fullPath } })
+    return
+  }
+  try {
+    const res = await apiRequest<{ favorited: boolean; favorite_count: number }>(
+      `/api/materials/${item.id}/favorite`,
+      { method: 'POST' },
+    )
+    item.favorited_by_me = res.favorited
+    item.favorite_count = res.favorite_count
+    snackbar.show(res.favorited ? '已加入我的收藏' : '已取消收藏')
+  } catch (e) {
+    snackbar.error((e as Error).message || '收藏失败')
+  }
+}
+
+function openComments(item: Material, commentId: number | null = null) {
+  highlightCommentId.value = commentId
+  commentTarget.value = item
+}
+
+function openMaterialShare(item: Material) {
+  const url = `${window.location.origin}${window.location.pathname}#/?material=${item.id}`
+  shareTarget.value = {
+    title: item.title,
+    subtitle: `${item.major_name} · ${item.course_name}`,
+    url,
+    shareApiPath: `/api/materials/${item.id}/share`,
+    onShared: (count) => {
+      item.share_count = count
+    },
+  }
+}
+
+function openCommentShare(comment: CommentItem) {
+  const url = `${window.location.origin}${window.location.pathname}#/?material=${comment.material_id}&comment=${comment.id}`
+  shareTarget.value = {
+    title: `来自 ${comment.user_nickname} 的评论`,
+    subtitle: comment.content.slice(0, 80),
+    url,
+    shareApiPath: `/api/comments/${comment.id}/share`,
+    onShared: (count) => {
+      comment.share_count = count
+    },
+  }
+}
+
+function onCommentCountChanged(materialId: number, delta: number) {
+  const target = materials.value.find((m) => m.id === materialId)
+  if (target) {
+    target.comment_count = Math.max(0, target.comment_count + delta)
+  }
+}
+
+async function syncDeepLinkComment() {
+  const matId = parseOptionalInt(route.query.material)
+  const cmtId = parseOptionalInt(route.query.comment)
+  if (!matId) return
+  let found = materials.value.find((m) => m.id === matId) ?? null
+  if (!found) {
+    try {
+      const res = await apiRequest<{ item: Material }>(`/api/materials/${matId}`)
+      found = res.item
+    } catch {
+      return
+    }
+  }
+  if (found) {
+    openComments(found, cmtId)
+  }
+}
+
 watch(
   () => keyword.value,
   (next) => {
@@ -202,6 +355,7 @@ watch(
 onMounted(async () => {
   searchInput.value = keyword.value
   await Promise.all([catalog.loadMajors(), loadMaterials()])
+  await syncDeepLinkComment()
 })
 </script>
 
@@ -261,6 +415,36 @@ onMounted(async () => {
             :label="item.label"
             :selected="grade === item.value"
             @update:selected="selectGrade(item.value)"
+          />
+        </div>
+      </div>
+
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <div class="flex flex-wrap items-center gap-1.5">
+          <MChip
+            v-for="tag in MATERIAL_TAGS"
+            :key="tag"
+            variant="filter"
+            :label="tag"
+            :selected="activeTag === tag"
+            @update:selected="setQuery({ tag: activeTag === tag ? null : tag, page: null })"
+          />
+        </div>
+
+        <div class="flex flex-wrap items-center gap-2">
+          <div class="w-36">
+            <MSelect
+              :model-value="activeSemester"
+              :options="semesterFilterOptions"
+              aria-label="按学期筛选"
+              @update:model-value="setQuery({ semester: $event ? String($event) : null, page: null })"
+            />
+          </div>
+          <MSegmentedButton
+            :model-value="sortBy"
+            :items="sortOptions"
+            density="compact"
+            @update:model-value="setQuery({ sort: $event === 'latest' ? null : String($event), page: null })"
           />
         </div>
       </div>
@@ -336,9 +520,61 @@ onMounted(async () => {
           <span>{{ formatBytes(item.file_size) }}</span>
           <span aria-hidden="true">·</span>
           <span class="tabular-nums">{{ item.download_count }} 次下载</span>
+          <template v-if="item.semester">
+            <span aria-hidden="true">·</span>
+            <span>{{ item.semester }}</span>
+          </template>
         </div>
 
-        <div class="mt-auto pt-4">
+        <div v-if="item.tags && item.tags.length > 0" class="mt-2.5 flex flex-wrap gap-1.5">
+          <MTag v-for="tag in item.tags" :key="tag" :label="tag" tone="neutral" />
+        </div>
+
+        <div class="mt-auto pt-4 space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-1 rounded-xl bg-surface-container-low px-2 py-1">
+            <MButton
+              variant="text"
+              size="xs"
+              :icon="item.liked_by_me ? 'favorite' : 'favorite_border'"
+              :class="item.liked_by_me ? 'text-error' : ''"
+              @click="handleToggleLike(item)"
+            >
+              {{ item.like_count }}
+            </MButton>
+            <MButton
+              variant="text"
+              size="xs"
+              icon="chat_bubble_outline"
+              @click="openComments(item)"
+            >
+              {{ item.comment_count }}
+            </MButton>
+            <MButton
+              variant="text"
+              size="xs"
+              :icon="item.favorited_by_me ? 'bookmark' : 'bookmark_border'"
+              :class="item.favorited_by_me ? 'text-primary' : ''"
+              @click="handleToggleFavorite(item)"
+            >
+              {{ item.favorite_count }}
+            </MButton>
+            <MButton
+              variant="text"
+              size="xs"
+              icon="share"
+              @click="openMaterialShare(item)"
+            >
+              {{ item.share_count }}
+            </MButton>
+            <MIconButton
+              v-if="canPreviewExt(item.file_ext)"
+              icon="visibility"
+              size="s"
+              aria-label="在线预览"
+              @click="handlePreview(item)"
+            />
+          </div>
+
           <div class="flex flex-wrap items-center justify-between gap-2 border-t border-outline-variant/40 pt-3">
             <div class="flex min-w-0 items-center gap-2 typescale-body-sm text-on-surface-variant">
               <span class="truncate">{{ item.uploader_nickname }}</span>
@@ -397,6 +633,32 @@ onMounted(async () => {
     <DeleteMaterialDialog
       :material="deleting"
       @close="deleting = null"
+    />
+
+    <PreviewDialog
+      :open="!!previewTarget"
+      :material="previewTarget"
+      @update:open="!$event && (previewTarget = null)"
+      @download="handleDownload($event)"
+    />
+
+    <CommentSheet
+      :open="!!commentTarget"
+      :material="commentTarget"
+      :highlight-comment-id="highlightCommentId"
+      @update:open="!$event && (commentTarget = null)"
+      @comment-count-changed="onCommentCountChanged"
+      @share-comment="openCommentShare"
+    />
+
+    <ShareDialog
+      :open="!!shareTarget"
+      :title="shareTarget?.title || ''"
+      :subtitle="shareTarget?.subtitle"
+      :url="shareTarget?.url || ''"
+      :share-api-path="shareTarget?.shareApiPath || ''"
+      @update:open="!$event && (shareTarget = null)"
+      @shared="shareTarget?.onShared($event)"
     />
   </div>
 </template>

@@ -15,13 +15,14 @@ import {
   MSelect,
   MSkeleton,
   MStatusPill,
+  MTabs,
   MTag,
   MTextField,
   useSnackbar,
 } from '../m3'
 import { useAuthStore } from '../stores/auth'
 import { useCatalogStore } from '../stores/catalog'
-import type { Material, User } from '../types'
+import type { FavoriteCommentItem, Material, User, UserStats } from '../types'
 import {
   ACADEMIC_GRADES,
   filterMajorsByCollege,
@@ -37,10 +38,20 @@ const catalog = useCatalogStore()
 const snackbar = useSnackbar()
 
 const myMaterials = ref<Material[]>([])
+const myFavorites = ref<Material[]>([])
+const myFavoriteComments = ref<FavoriteCommentItem[]>([])
+const myStats = ref<UserStats | null>(null)
+const activeTab = ref<'uploads' | 'favorites' | 'comments'>('uploads')
 const loading = ref(false)
 const loadError = ref('')
 const deleteTarget = ref<Material | null>(null)
 const downloadingId = ref<number | null>(null)
+
+const profileTabs = [
+  { value: 'uploads', label: '我上传的资料', icon: 'upload_file' },
+  { value: 'favorites', label: '我收藏的资料', icon: 'bookmark' },
+  { value: 'comments', label: '收藏的评论', icon: 'forum' },
+]
 
 // 个人设置表单状态
 const editNickname = ref('')
@@ -136,6 +147,9 @@ const userAcademicSummary = computed(() => {
 async function loadMyMaterials() {
   if (!auth.isLoggedIn) {
     myMaterials.value = []
+    myFavorites.value = []
+    myFavoriteComments.value = []
+    myStats.value = null
     loading.value = false
     loadError.value = ''
     return
@@ -143,10 +157,18 @@ async function loadMyMaterials() {
   loading.value = true
   loadError.value = ''
   try {
-    const res = await apiRequest<{ items: Material[] }>('/api/my/materials')
-    myMaterials.value = res.items
+    const [matsRes, favsRes, cmtFavsRes, statsRes] = await Promise.all([
+      apiRequest<{ items: Material[] }>('/api/my/materials'),
+      apiRequest<{ items: Material[] }>('/api/my/favorites'),
+      apiRequest<{ items: FavoriteCommentItem[] }>('/api/my/favorite-comments'),
+      apiRequest<UserStats>('/api/my/stats'),
+    ])
+    myMaterials.value = matsRes.items
+    myFavorites.value = favsRes.items
+    myFavoriteComments.value = cmtFavsRes.items
+    myStats.value = statsRes
   } catch (error) {
-    loadError.value = (error as Error).message || '加载上传记录失败'
+    loadError.value = (error as Error).message || '加载个人数据失败'
   } finally {
     loading.value = false
   }
@@ -421,12 +443,39 @@ onMounted(async () => {
         </form>
       </MCard>
 
+      <MCard v-if="myStats" variant="outlined">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <div class="flex items-center gap-2">
+              <h2 class="typescale-title-lg text-on-surface">个人贡献与激励徽章</h2>
+              <MTag :label="myStats.badge.label" tone="primary" />
+            </div>
+            <p class="mt-1 typescale-body-sm text-on-surface-variant">{{ myStats.badge.hint }}</p>
+          </div>
+          <div class="grid grid-cols-2 gap-4 sm:grid-cols-4 text-center">
+            <div class="rounded-xl bg-surface-container-low px-3 py-2">
+              <div class="typescale-title-lg tabular-nums text-on-surface">{{ myStats.upload_count }}</div>
+              <div class="typescale-label-sm text-on-surface-variant">累计上传</div>
+            </div>
+            <div class="rounded-xl bg-surface-container-low px-3 py-2">
+              <div class="typescale-title-lg tabular-nums text-on-surface">{{ myStats.total_downloads }}</div>
+              <div class="typescale-label-sm text-on-surface-variant">总下载量</div>
+            </div>
+            <div class="rounded-xl bg-surface-container-low px-3 py-2">
+              <div class="typescale-title-lg tabular-nums text-on-surface">{{ myStats.total_likes }}</div>
+              <div class="typescale-label-sm text-on-surface-variant">累计获赞</div>
+            </div>
+            <div class="rounded-xl bg-surface-container-low px-3 py-2">
+              <div class="typescale-title-lg tabular-nums text-on-surface">{{ myStats.total_favorites }}</div>
+              <div class="typescale-label-sm text-on-surface-variant">被收藏数</div>
+            </div>
+          </div>
+        </div>
+      </MCard>
+
       <MCard variant="outlined" padding="none">
-        <div class="flex items-center justify-between gap-2 px-5 pt-5">
-          <h2 class="typescale-title-lg text-on-surface">我上传的资料</h2>
-          <span class="typescale-body-sm tabular-nums text-on-surface-variant">
-            共 {{ myMaterials.length }} 份
-          </span>
+        <div class="border-b border-outline-variant px-4 pt-3">
+          <MTabs v-model="activeTab" :items="profileTabs" />
         </div>
 
         <div v-if="loading" class="space-y-3 p-5">
@@ -435,7 +484,7 @@ onMounted(async () => {
         </div>
 
         <div v-else-if="loadError" class="p-5">
-          <MBanner tone="error" title="加载上传记录失败">
+          <MBanner tone="error" title="加载失败">
             <div class="flex flex-wrap items-center justify-between gap-3">
               <span>{{ loadError }}</span>
               <MButton variant="tonal" size="xs" @click="loadMyMaterials">重新加载</MButton>
@@ -443,62 +492,146 @@ onMounted(async () => {
           </MBanner>
         </div>
 
-        <MEmptyState
-          v-else-if="myMaterials.length === 0"
-          icon="upload_file"
-          title="暂无上传记录"
-          description="点击顶栏「上传资料」即可分享你的学习资料"
-        >
-          <template #actions>
-            <MButton variant="filled" icon="upload" @click="catalog.requestUpload()">
-              上传资料
-            </MButton>
-          </template>
-        </MEmptyState>
-
-        <MList v-else divided class="mt-2">
-          <MListItem
-            v-for="item in myMaterials"
-            :key="item.id"
-            :lines="2"
-            leading-icon="description"
+        <template v-else-if="activeTab === 'uploads'">
+          <MEmptyState
+            v-if="myMaterials.length === 0"
+            icon="upload_file"
+            title="暂无上传记录"
+            description="点击顶栏「上传资料」即可分享你的学习资料"
           >
-            <span class="inline-flex max-w-full items-center gap-2">
-              <span class="truncate">{{ item.title }}</span>
-              <MTag v-if="item.status === 'pending'" label="未完成上传" tone="warning" />
-            </span>
-
-            <template #supporting>
-              {{ item.major_name }} · {{ gradeLabel(item.grade) }} · {{ item.course_name }} ·
-              {{ formatBytes(item.file_size) }} · {{ item.download_count }} 次下载 ·
-              {{ formatDateTime(item.created_at) }}
+            <template #actions>
+              <MButton variant="filled" icon="upload" @click="catalog.requestUpload()">
+                上传资料
+              </MButton>
             </template>
+          </MEmptyState>
 
-            <template #trailing>
-              <div class="flex shrink-0 items-center gap-1.5">
+          <MList v-else divided class="mt-2">
+            <MListItem
+              v-for="item in myMaterials"
+              :key="item.id"
+              :lines="2"
+              leading-icon="description"
+            >
+              <span class="inline-flex max-w-full items-center gap-2">
+                <span class="truncate">{{ item.title }}</span>
+                <MTag v-if="item.status === 'pending'" label="未完成上传" tone="warning" />
+              </span>
+
+              <template #supporting>
+                {{ item.major_name }} · {{ gradeLabel(item.grade) }} · {{ item.course_name }} ·
+                {{ formatBytes(item.file_size) }} · {{ item.download_count }} 次下载 ·
+                {{ item.like_count }} 赞 · {{ formatDateTime(item.created_at) }}
+              </template>
+
+              <template #trailing>
+                <div class="flex shrink-0 items-center gap-1.5">
+                  <MButton
+                    v-if="item.status !== 'pending'"
+                    variant="tonal"
+                    size="xs"
+                    icon="download"
+                    :loading="downloadingId === item.id"
+                    @click="handleDownload(item)"
+                  >
+                    下载
+                  </MButton>
+                  <MButton
+                    variant="text"
+                    size="xs"
+                    tone="error"
+                    icon="delete"
+                    @click="deleteTarget = item"
+                  >
+                    删除
+                  </MButton>
+                </div>
+              </template>
+            </MListItem>
+          </MList>
+        </template>
+
+        <template v-else-if="activeTab === 'favorites'">
+          <MEmptyState
+            v-if="myFavorites.length === 0"
+            icon="bookmark_border"
+            title="暂无收藏的资料"
+            description="在资料目录中点击收藏按钮，即可将常用资料保存到这里"
+          />
+
+          <MList v-else divided class="mt-2">
+            <MListItem
+              v-for="item in myFavorites"
+              :key="item.id"
+              :lines="2"
+              leading-icon="bookmark"
+            >
+              <span class="truncate">{{ item.title }}</span>
+
+              <template #supporting>
+                {{ item.major_name }} · {{ gradeLabel(item.grade) }} · {{ item.course_name }} ·
+                {{ formatBytes(item.file_size) }} · {{ item.download_count }} 次下载
+              </template>
+
+              <template #trailing>
+                <div class="flex shrink-0 items-center gap-1.5">
+                  <MButton
+                    variant="text"
+                    size="xs"
+                    icon="open_in_new"
+                    @click="router.push({ path: '/', query: { material: String(item.id) } })"
+                  >
+                    查看评论
+                  </MButton>
+                  <MButton
+                    variant="tonal"
+                    size="xs"
+                    icon="download"
+                    :loading="downloadingId === item.id"
+                    @click="handleDownload(item)"
+                  >
+                    下载
+                  </MButton>
+                </div>
+              </template>
+            </MListItem>
+          </MList>
+        </template>
+
+        <template v-else>
+          <MEmptyState
+            v-if="myFavoriteComments.length === 0"
+            icon="forum"
+            title="暂无收藏的评论"
+            description="在资料评论区点击收藏图标，即可保存高价值经验或勘误评论"
+          />
+
+          <MList v-else divided class="mt-2">
+            <MListItem
+              v-for="cmt in myFavoriteComments"
+              :key="cmt.id"
+              :lines="3"
+              leading-icon="chat_bubble_outline"
+            >
+              <span class="truncate">{{ cmt.content }}</span>
+
+              <template #supporting>
+                来自《{{ cmt.material_title }}》 · {{ cmt.user_nickname }} · {{ cmt.like_count }} 赞 · {{ formatDateTime(cmt.created_at) }}
+              </template>
+
+              <template #trailing>
                 <MButton
-                  v-if="item.status !== 'pending'"
                   variant="tonal"
                   size="xs"
-                  icon="download"
-                  :loading="downloadingId === item.id"
-                  @click="handleDownload(item)"
+                  icon="open_in_new"
+                  @click="router.push({ path: '/', query: { material: String(cmt.material_id), comment: String(cmt.id) } })"
                 >
-                  下载
+                  跳转定位
                 </MButton>
-                <MButton
-                  variant="text"
-                  size="xs"
-                  tone="error"
-                  icon="delete"
-                  @click="deleteTarget = item"
-                >
-                  删除
-                </MButton>
-              </div>
-            </template>
-          </MListItem>
-        </MList>
+              </template>
+            </MListItem>
+          </MList>
+        </template>
       </MCard>
     </template>
 

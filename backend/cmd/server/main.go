@@ -31,6 +31,11 @@ func main() {
 		&model.Course{},
 		&model.StorageBucket{},
 		&model.Material{},
+		&model.MaterialLike{},
+		&model.MaterialFavorite{},
+		&model.Comment{},
+		&model.CommentLike{},
+		&model.CommentFavorite{},
 		&model.Report{},
 	); err != nil {
 		log.Fatalf("auto migrate failed: %v", err)

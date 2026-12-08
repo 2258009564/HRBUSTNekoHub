@@ -100,6 +100,34 @@ func (p *Pool) PresignUpload(ctx context.Context, bucketID, key, contentType str
 	return res.URL, nil
 }
 
+// PresignPreview generates a short-lived GET URL with inline Content-Disposition for browser preview.
+func (p *Pool) PresignPreview(ctx context.Context, bucketID, key, filename, contentType string, ttl time.Duration) (string, error) {
+	b, err := p.getBucket(ctx, bucketID)
+	if err != nil {
+		return "", err
+	}
+	client, err := buildClient(ctx, b)
+	if err != nil {
+		return "", err
+	}
+	presigner := s3.NewPresignClient(client)
+	disposition := fmt.Sprintf("inline; filename*=UTF-8''%s", url.PathEscape(filename))
+	input := &s3.GetObjectInput{
+		Bucket:                     aws.String(b.Bucket),
+		Key:                        aws.String(key),
+		ResponseContentDisposition: aws.String(disposition),
+		ResponseCacheControl:       aws.String("private, no-store"),
+	}
+	if contentType != "" {
+		input.ResponseContentType = aws.String(contentType)
+	}
+	res, err := presigner.PresignGetObject(ctx, input, s3.WithPresignExpires(ttl))
+	if err != nil {
+		return "", err
+	}
+	return res.URL, nil
+}
+
 // PresignDownload generates a short-lived GET URL with attachment Content-Disposition and no-store cache control.
 func (p *Pool) PresignDownload(ctx context.Context, bucketID, key, filename string, ttl time.Duration) (string, error) {
 	b, err := p.getBucket(ctx, bucketID)

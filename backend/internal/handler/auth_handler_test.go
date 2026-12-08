@@ -1,9 +1,19 @@
 package handler
 
 import (
+	"bytes"
 	"hrbust-nekohub/internal/model"
+	"net/http"
+	"net/http/httptest"
+	"regexp"
 	"testing"
+
+	"github.com/gin-gonic/gin"
 )
+
+func init() {
+	gin.SetMode(gin.TestMode)
+}
 
 func TestValidateNickname(t *testing.T) {
 	if got, msg := validateNickname("  理工猫娘  "); msg != "" || got != "理工猫娘" {
@@ -66,5 +76,77 @@ func TestToMaterialPublicDTOIncludesStatus(t *testing.T) {
 	dto := toMaterialPublicDTO(&m)
 	if dto.Status != model.MaterialStatusPending {
 		t.Fatalf("got status=%q, want %q", dto.Status, model.MaterialStatusPending)
+	}
+}
+
+func TestGenerate6DigitCodeAndHashCode(t *testing.T) {
+	re := regexp.MustCompile(`^\d{6}$`)
+	for i := 0; i < 20; i++ {
+		code, err := generate6DigitCode()
+		if err != nil {
+			t.Fatalf("generate6DigitCode failed: %v", err)
+		}
+		if !re.MatchString(code) {
+			t.Fatalf("invalid 6-digit code: %q", code)
+		}
+	}
+
+	h1 := hashCode("a@hrbust.edu.cn", "123456")
+	h2 := hashCode("a@hrbust.edu.cn", "123456")
+	h3 := hashCode("b@hrbust.edu.cn", "123456")
+	if h1 != h2 {
+		t.Fatal("hashCode should be deterministic")
+	}
+	if h1 == h3 {
+		t.Fatal("hashCode should bind to email")
+	}
+}
+
+func TestAuthHandlerValidation(t *testing.T) {
+	h := NewAuthHandler(nil, nil, nil)
+	r := gin.New()
+	r.POST("/send-code", h.SendCode)
+	r.POST("/register", h.Register)
+	r.POST("/login", h.Login)
+
+	cases := []struct {
+		name string
+		path string
+		body string
+	}{
+		{"send-code invalid email", "/send-code", `{"email":"not-an-email"}`},
+		{"send-code empty", "/send-code", `{}`},
+		{"register invalid email", "/register", `{"email":"bad","code":"123456","password":"password123","nickname":"猫娘","major_id":1,"grade":1}`},
+		{"register short password", "/register", `{"email":"a@b.com","code":"123456","password":"123","nickname":"猫娘","major_id":1,"grade":1}`},
+		{"register short nickname", "/register", `{"email":"a@b.com","code":"123456","password":"password123","nickname":"a","major_id":1,"grade":1}`},
+		{"register invalid grade", "/register", `{"email":"a@b.com","code":"123456","password":"password123","nickname":"猫娘","major_id":1,"grade":5}`},
+		{"login missing password", "/login", `{"email":"a@b.com"}`},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, tc.path, bytes.NewBufferString(tc.body))
+			req.Header.Set("Content-Type", "application/json")
+			w := httptest.NewRecorder()
+			r.ServeHTTP(w, req)
+			if w.Code != http.StatusBadRequest {
+				t.Fatalf("status = %d, want 400 (body=%s)", w.Code, w.Body.String())
+			}
+		})
+	}
+}
+
+func TestComputeIncentiveBadge(t *testing.T) {
+	if b := computeIncentiveBadge(0, 0, 0); b.Level != "newcomer" {
+		t.Fatalf("expected newcomer, got %+v", b)
+	}
+	if b := computeIncentiveBadge(2, 5, 1); b.Level != "helper" {
+		t.Fatalf("expected helper, got %+v", b)
+	}
+	if b := computeIncentiveBadge(6, 10, 5); b.Level != "prolific" {
+		t.Fatalf("expected prolific, got %+v", b)
+	}
+	if b := computeIncentiveBadge(15, 0, 0); b.Level != "luminary" {
+		t.Fatalf("expected luminary, got %+v", b)
 	}
 }

@@ -22,6 +22,7 @@ func New(db *gorm.DB, cfg *config.Config, m *mailer.Mailer, pool *s3util.Pool) *
 	authH := handler.NewAuthHandler(db, cfg, m)
 	catalogH := handler.NewCatalogHandler(db)
 	matH := handler.NewMaterialHandler(db, cfg, pool)
+	cmtH := handler.NewCommentHandler(db)
 	adminH := handler.NewAdminHandler(db, pool)
 
 	api := r.Group("/api")
@@ -30,11 +31,20 @@ func New(db *gorm.DB, cfg *config.Config, m *mailer.Mailer, pool *s3util.Pool) *
 			c.JSON(http.StatusOK, gin.H{"status": "ok", "service": "hrbust-nekohub"})
 		})
 
-		// Public catalog (guests can browse directory, no download links exposed)
+		// Public catalog (guests can browse directory & comments, no download links exposed)
 		api.GET("/majors", catalogH.ListMajors)
 		api.GET("/courses", catalogH.ListCourses)
-		api.GET("/materials", matH.List)
-		api.GET("/materials/:id", matH.Get)
+
+		publicWithUser := api.Group("")
+		publicWithUser.Use(middleware.OptionalAuth(db, cfg.JWTSecret))
+		{
+			publicWithUser.GET("/materials", matH.List)
+			publicWithUser.GET("/materials/:id", matH.Get)
+			publicWithUser.POST("/materials/:id/share", matH.Share)
+			publicWithUser.GET("/materials/:id/comments", cmtH.ListByMaterial)
+			publicWithUser.GET("/comments/:id/replies", cmtH.ListReplies)
+			publicWithUser.POST("/comments/:id/share", cmtH.Share)
+		}
 
 		// Auth
 		api.POST("/auth/send-code", authH.SendCode)
@@ -47,10 +57,26 @@ func New(db *gorm.DB, cfg *config.Config, m *mailer.Mailer, pool *s3util.Pool) *
 		{
 			authed.GET("/auth/me", authH.Me)
 			authed.PATCH("/auth/profile", authH.UpdateProfile)
+			authed.GET("/my/stats", authH.MyStats)
 			authed.GET("/my/materials", matH.ListMine)
+			authed.GET("/my/favorites", matH.ListFavorites)
+			authed.GET("/my/favorite-comments", cmtH.ListMyFavorites)
 			authed.DELETE("/materials/:id", matH.DeleteMine)
 			authed.POST("/materials/:id/download", matH.Download)
+			authed.POST("/materials/:id/preview", matH.Preview)
+			authed.POST("/materials/:id/like", matH.ToggleLike)
+			authed.POST("/materials/:id/favorite", matH.ToggleFavorite)
 			authed.POST("/materials/:id/report", matH.Report)
+			authed.POST("/comments/:id/like", cmtH.ToggleLike)
+			authed.POST("/comments/:id/favorite", cmtH.ToggleFavorite)
+			authed.DELETE("/comments/:id", cmtH.Delete)
+
+			// Not banned required for posting comments/replies
+			commenters := authed.Group("")
+			commenters.Use(middleware.NotBanned())
+			{
+				commenters.POST("/materials/:id/comments", cmtH.Create)
+			}
 
 			// Verified & Not Banned required for uploading or adding missing majors/courses
 			uploaders := authed.Group("")
@@ -58,6 +84,7 @@ func New(db *gorm.DB, cfg *config.Config, m *mailer.Mailer, pool *s3util.Pool) *
 			{
 				uploaders.POST("/majors", catalogH.CreateMajor)
 				uploaders.POST("/courses", catalogH.CreateCourse)
+				uploaders.POST("/materials/check-duplicate", matH.CheckDuplicate)
 				uploaders.POST("/materials/presign-upload", matH.PresignUpload)
 				uploaders.POST("/materials/:id/confirm", matH.ConfirmUpload)
 			}

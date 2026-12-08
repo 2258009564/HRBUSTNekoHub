@@ -47,6 +47,8 @@ export interface Material {
   file_name: string
   file_size: number
   file_ext: string
+  semester?: string
+  tags?: string[]
   uploader_id: number
   uploader_nickname: string
   uploader_verified: boolean
@@ -54,6 +56,12 @@ export interface Material {
   uploader_badge: string
   uploader_badge_kind?: BadgeKind
   download_count: number
+  like_count: number
+  favorite_count: number
+  comment_count: number
+  share_count: number
+  liked_by_me?: boolean
+  favorited_by_me?: boolean
   created_at: string
   status?: string
   bucket_id?: string
@@ -64,4 +72,52 @@ export interface MaterialPage {
   total: number
   page: number
   page_size: number
+}
+
+export interface CommentItem {
+  id: number
+  material_id: number
+  user_id: number
+  user_nickname: string
+  user_badge: string
+  user_badge_kind?: BadgeKind
+  is_uploader: boolean
+  root_id?: number
+  parent_id?: number
+  reply_to_user_id?: number
+  reply_to_nickname?: string
+  content: string
+  like_count: number
+  reply_count: number
+  favorite_count: number
+  share_count: number
+  liked_by_me: boolean
+  favorited_by_me: boolean
+  created_at: string
+  preview_replies?: CommentItem[]
+}
+
+export interface FavoriteCommentItem {
+  id: number
+  material_id: number
+  material_title: string
+  user_nickname: string
+  user_badge: string
+  content: string
+  like_count: number
+  favorite_count: number
+  created_at: string
+}
+
+export interface UserStats {
+  upload_count: number
+  total_downloads: number
+  total_likes: number
+  total_favorites: number
+  comment_count: number
+  badge: {
+    level: string
+    label: string
+    hint: string
+  }
 }

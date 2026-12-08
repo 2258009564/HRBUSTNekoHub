@@ -14,6 +14,9 @@ const (
 	ReportStatusResolvedDeleted = "resolved_deleted"
 	ReportStatusDismissed       = "dismissed"
 
+	CommentStatusActive  = "active"
+	CommentStatusDeleted = "deleted"
+
 	BadgeVerified       = "verified"
 	BadgeVerifiedBanned = "verified_banned"
 	BadgeBanned         = "banned"
@@ -130,14 +133,74 @@ type Material struct {
 	FileName      string    `gorm:"size:255;not null" json:"file_name"`
 	FileSize      int64     `gorm:"not null" json:"file_size"`
 	FileExt       string    `gorm:"size:32;not null" json:"file_ext"`
+	FileHash      string    `gorm:"index;size:64" json:"file_hash,omitempty"`
+	Semester      string    `gorm:"index;size:32" json:"semester"`
+	Tags          string    `gorm:"size:255" json:"tags"`
 	BucketID      string    `gorm:"index;size:64;not null" json:"-"`
 	StorageKey    string    `gorm:"size:512;not null" json:"-"`
 	UploaderID    uint      `gorm:"index;not null" json:"uploader_id"`
 	Uploader      User      `gorm:"foreignKey:UploaderID" json:"uploader,omitempty"`
 	DownloadCount int64     `gorm:"not null;default:0" json:"download_count"`
+	LikeCount     int64     `gorm:"not null;default:0" json:"like_count"`
+	FavoriteCount int64     `gorm:"not null;default:0" json:"favorite_count"`
+	CommentCount  int64     `gorm:"not null;default:0" json:"comment_count"`
+	ShareCount    int64     `gorm:"not null;default:0" json:"share_count"`
 	Status        string    `gorm:"index;size:16;not null;default:pending" json:"status"`
 	CreatedAt     time.Time `gorm:"index" json:"created_at"`
 	UpdatedAt     time.Time `json:"updated_at"`
+}
+
+// MaterialLike records a user's like on a material.
+type MaterialLike struct {
+	ID         uint      `gorm:"primaryKey"`
+	UserID     uint      `gorm:"uniqueIndex:idx_mat_like_user_mat;not null"`
+	MaterialID uint      `gorm:"uniqueIndex:idx_mat_like_user_mat;index;not null"`
+	CreatedAt  time.Time
+}
+
+// MaterialFavorite records a user's favorite on a material.
+type MaterialFavorite struct {
+	ID         uint      `gorm:"primaryKey"`
+	UserID     uint      `gorm:"uniqueIndex:idx_mat_fav_user_mat;not null"`
+	MaterialID uint      `gorm:"uniqueIndex:idx_mat_fav_user_mat;index;not null"`
+	CreatedAt  time.Time
+}
+
+// Comment represents a Douyin-style comment or nested reply on a material.
+type Comment struct {
+	ID            uint      `gorm:"primaryKey" json:"id"`
+	MaterialID    uint      `gorm:"index;not null" json:"material_id"`
+	Material      Material  `gorm:"foreignKey:MaterialID" json:"-"`
+	UserID        uint      `gorm:"index;not null" json:"user_id"`
+	User          User      `gorm:"foreignKey:UserID" json:"-"`
+	RootID        *uint     `gorm:"index" json:"root_id,omitempty"`
+	ParentID      *uint     `gorm:"index" json:"parent_id,omitempty"`
+	ReplyToUserID *uint     `json:"reply_to_user_id,omitempty"`
+	ReplyToUser   *User     `gorm:"foreignKey:ReplyToUserID" json:"-"`
+	Content       string    `gorm:"type:text;not null" json:"content"`
+	LikeCount     int64     `gorm:"not null;default:0" json:"like_count"`
+	ReplyCount    int64     `gorm:"not null;default:0" json:"reply_count"`
+	FavoriteCount int64     `gorm:"not null;default:0" json:"favorite_count"`
+	ShareCount    int64     `gorm:"not null;default:0" json:"share_count"`
+	Status        string    `gorm:"index;size:16;not null;default:active" json:"status"`
+	CreatedAt     time.Time `gorm:"index" json:"created_at"`
+	UpdatedAt     time.Time `json:"updated_at"`
+}
+
+// CommentLike records a user's like on a comment.
+type CommentLike struct {
+	ID        uint      `gorm:"primaryKey"`
+	UserID    uint      `gorm:"uniqueIndex:idx_cmt_like_user_cmt;not null"`
+	CommentID uint      `gorm:"uniqueIndex:idx_cmt_like_user_cmt;index;not null"`
+	CreatedAt time.Time
+}
+
+// CommentFavorite records a user's favorite on a comment.
+type CommentFavorite struct {
+	ID        uint      `gorm:"primaryKey"`
+	UserID    uint      `gorm:"uniqueIndex:idx_cmt_fav_user_cmt;not null"`
+	CommentID uint      `gorm:"uniqueIndex:idx_cmt_fav_user_cmt;index;not null"`
+	CreatedAt time.Time
 }
 
 // Report represents a user report against a material.

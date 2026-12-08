@@ -27,6 +27,76 @@ var allowedExtensions = map[string]bool{
 	".md": true, ".txt": true, ".png": true, ".jpg": true, ".jpeg": true,
 }
 
+var previewContentTypes = map[string]string{
+	"pdf":  "application/pdf",
+	"png":  "image/png",
+	"jpg":  "image/jpeg",
+	"jpeg": "image/jpeg",
+	"md":   "text/plain; charset=utf-8",
+	"txt":  "text/plain; charset=utf-8",
+}
+
+func isValidSHA256(hash string) bool {
+	if len(hash) != 64 {
+		return false
+	}
+	for i := 0; i < len(hash); i++ {
+		c := hash[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
+			return false
+		}
+	}
+	return true
+}
+
+func normalizeTags(raw []string) []string {
+	seen := make(map[string]struct{}, len(raw))
+	out := make([]string, 0, len(raw))
+	for _, t := range raw {
+		tag := strings.TrimSpace(strings.ReplaceAll(t, ",", ""))
+		if tag == "" || len([]rune(tag)) > 16 {
+			continue
+		}
+		if _, ok := seen[tag]; ok {
+			continue
+		}
+		seen[tag] = struct{}{}
+		out = append(out, tag)
+		if len(out) >= 5 {
+			break
+		}
+	}
+	return out
+}
+
+func splitTags(raw string) []string {
+	if strings.TrimSpace(raw) == "" {
+		return []string{}
+	}
+	parts := strings.Split(raw, ",")
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if t := strings.TrimSpace(p); t != "" {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+var allowedReportReasons = map[string]bool{
+	"mismatch":  true,
+	"copyright": true,
+	"spam":      true,
+	"illegal":   true,
+	"other":     true,
+}
+
+// escapeLike escapes SQL LIKE/ILIKE wildcard characters so user input is matched literally.
+func escapeLike(q string) string {
+	r := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+	return r.Replace(q)
+}
+
 type MaterialHandler struct {
 	db      *gorm.DB
 	cfg     *config.Config
@@ -136,6 +206,8 @@ type materialPublicDTO struct {
 	FileName          string    `json:"file_name"`
 	FileSize          int64     `json:"file_size"`
 	FileExt           string    `json:"file_ext"`
+	Semester          string    `json:"semester"`
+	Tags              []string  `json:"tags"`
 	UploaderID        uint      `json:"uploader_id"`
 	UploaderNickname  string    `json:"uploader_nickname"`
 	UploaderVerified  bool      `json:"uploader_verified"`
@@ -143,6 +215,12 @@ type materialPublicDTO struct {
 	UploaderBadge     string    `json:"uploader_badge"`
 	UploaderBadgeKind string    `json:"uploader_badge_kind"`
 	DownloadCount     int64     `json:"download_count"`
+	LikeCount         int64     `json:"like_count"`
+	FavoriteCount     int64     `json:"favorite_count"`
+	CommentCount      int64     `json:"comment_count"`
+	ShareCount        int64     `json:"share_count"`
+	LikedByMe         bool      `json:"liked_by_me"`
+	FavoritedByMe     bool      `json:"favorited_by_me"`
 	Status            string    `json:"status"`
 	CreatedAt         time.Time `json:"created_at"`
 }
@@ -161,6 +239,8 @@ func toMaterialPublicDTO(m *model.Material) materialPublicDTO {
 		FileName:          m.FileName,
 		FileSize:          m.FileSize,
 		FileExt:           m.FileExt,
+		Semester:          m.Semester,
+		Tags:              splitTags(m.Tags),
 		UploaderID:        m.UploaderID,
 		UploaderNickname:  m.Uploader.Nickname,
 		UploaderVerified:  m.Uploader.IsVerified,
@@ -168,8 +248,41 @@ func toMaterialPublicDTO(m *model.Material) materialPublicDTO {
 		UploaderBadge:     m.Uploader.BadgeLabel(),
 		UploaderBadgeKind: m.Uploader.BadgeKind(),
 		DownloadCount:     m.DownloadCount,
+		LikeCount:         m.LikeCount,
+		FavoriteCount:     m.FavoriteCount,
+		CommentCount:      m.CommentCount,
+		ShareCount:        m.ShareCount,
 		Status:            m.Status,
 		CreatedAt:         m.CreatedAt,
+	}
+}
+
+func (h *MaterialHandler) attachUserStates(c *gin.Context, items []materialPublicDTO) {
+	user := middleware.CurrentUser(c)
+	if user == nil || len(items) == 0 || h.db == nil {
+		return
+	}
+	ids := make([]uint, 0, len(items))
+	for _, it := range items {
+		ids = append(ids, it.ID)
+	}
+	var likes []model.MaterialLike
+	_ = h.db.Where("user_id = ? AND material_id IN ?", user.ID, ids).Find(&likes).Error
+	likedSet := make(map[uint]bool, len(likes))
+	for _, l := range likes {
+		likedSet[l.MaterialID] = true
+	}
+
+	var favs []model.MaterialFavorite
+	_ = h.db.Where("user_id = ? AND material_id IN ?", user.ID, ids).Find(&favs).Error
+	favSet := make(map[uint]bool, len(favs))
+	for _, f := range favs {
+		favSet[f.MaterialID] = true
+	}
+
+	for i := range items {
+		items[i].LikedByMe = likedSet[items[i].ID]
+		items[i].FavoritedByMe = favSet[items[i].ID]
 	}
 }
 
@@ -186,6 +299,9 @@ func (h *MaterialHandler) List(c *gin.Context) {
 	college := strings.TrimSpace(c.Query("college"))
 	majorIDStr := strings.TrimSpace(c.Query("major_id"))
 	gradeStr := strings.TrimSpace(c.Query("grade"))
+	tag := strings.TrimSpace(c.Query("tag"))
+	semester := strings.TrimSpace(c.Query("semester"))
+	sortBy := strings.TrimSpace(c.Query("sort"))
 	q := strings.TrimSpace(c.Query("q"))
 
 	query := h.db.Model(&model.Material{}).
@@ -205,8 +321,14 @@ func (h *MaterialHandler) List(c *gin.Context) {
 			query = query.Where("materials.grade = ?", g)
 		}
 	}
+	if tag != "" {
+		query = query.Where("(',' || materials.tags || ',') LIKE ?", "%,"+escapeLike(tag)+",%")
+	}
+	if semester != "" {
+		query = query.Where("materials.semester = ?", semester)
+	}
 	if q != "" {
-		like := "%" + q + "%"
+		like := "%" + escapeLike(q) + "%"
 		query = query.Where("(materials.title ILIKE ? OR materials.course_name ILIKE ? OR materials.description ILIKE ?)", like, like, like)
 	}
 
@@ -216,9 +338,17 @@ func (h *MaterialHandler) List(c *gin.Context) {
 		return
 	}
 
+	orderClause := "materials.created_at DESC"
+	switch sortBy {
+	case "hot":
+		orderClause = "materials.download_count DESC, materials.created_at DESC"
+	case "likes":
+		orderClause = "materials.like_count DESC, materials.created_at DESC"
+	}
+
 	var rows []model.Material
 	if err := query.Preload("Major").Preload("Uploader").
-		Order("materials.created_at DESC").
+		Order(orderClause).
 		Offset((page - 1) * pageSize).
 		Limit(pageSize).
 		Find(&rows).Error; err != nil {
@@ -230,6 +360,7 @@ func (h *MaterialHandler) List(c *gin.Context) {
 	for i := range rows {
 		items = append(items, toMaterialPublicDTO(&rows[i]))
 	}
+	h.attachUserStates(c, items)
 	c.JSON(http.StatusOK, gin.H{
 		"items":     items,
 		"total":     total,
@@ -256,7 +387,9 @@ func (h *MaterialHandler) Get(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "查询资料失败"})
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"item": toMaterialPublicDTO(&m)})
+	dto := []materialPublicDTO{toMaterialPublicDTO(&m)}
+	h.attachUserStates(c, dto)
+	c.JSON(http.StatusOK, gin.H{"item": dto[0]})
 }
 
 func (h *MaterialHandler) ListMine(c *gin.Context) {
@@ -273,25 +406,33 @@ func (h *MaterialHandler) ListMine(c *gin.Context) {
 	for i := range rows {
 		items = append(items, toMaterialPublicDTO(&rows[i]))
 	}
+	h.attachUserStates(c, items)
 	c.JSON(http.StatusOK, gin.H{"items": items})
 }
 
 type presignUploadReq struct {
-	MajorID     uint   `json:"major_id" binding:"required"`
-	CourseID    *uint  `json:"course_id"`
-	CourseName  string `json:"course_name" binding:"required"`
-	Grade       int    `json:"grade"`
-	Title       string `json:"title"`
-	Description string `json:"description"`
-	FileName    string `json:"file_name" binding:"required"`
-	FileSize    int64  `json:"file_size" binding:"required"`
-	ContentType string `json:"content_type"`
+	MajorID     uint     `json:"major_id" binding:"required"`
+	CourseID    *uint    `json:"course_id"`
+	CourseName  string   `json:"course_name" binding:"required"`
+	Grade       int      `json:"grade"`
+	Title       string   `json:"title"`
+	Description string   `json:"description"`
+	FileName    string   `json:"file_name" binding:"required"`
+	FileSize    int64    `json:"file_size" binding:"required"`
+	ContentType string   `json:"content_type"`
+	FileHash    string   `json:"file_hash"`
+	Semester    string   `json:"semester"`
+	Tags        []string `json:"tags"`
 }
 
 func (h *MaterialHandler) PresignUpload(c *gin.Context) {
 	var req presignUploadReq
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "请完整填写课程信息并选择要上传的文件"})
+		return
+	}
+	if strings.TrimSpace(req.CourseName) == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "请填写课程名称"})
 		return
 	}
 	if req.Grade < 0 || req.Grade > 4 {
@@ -311,6 +452,16 @@ func (h *MaterialHandler) PresignUpload(c *gin.Context) {
 	ext := strings.ToLower(filepath.Ext(safeName))
 	if !allowedExtensions[ext] {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "不支持的文件格式: " + ext})
+		return
+	}
+	fileHash := strings.ToLower(strings.TrimSpace(req.FileHash))
+	if fileHash != "" && !isValidSHA256(fileHash) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "文件哈希格式无效"})
+		return
+	}
+	semester := strings.TrimSpace(req.Semester)
+	if len([]rune(semester)) > 32 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "学期长度不能超过 32 个字符"})
 		return
 	}
 
@@ -349,6 +500,8 @@ func (h *MaterialHandler) PresignUpload(c *gin.Context) {
 		}
 	}
 
+	tags := normalizeTags(req.Tags)
+
 	mat := model.Material{
 		Title:       title,
 		Description: strings.TrimSpace(req.Description),
@@ -359,6 +512,9 @@ func (h *MaterialHandler) PresignUpload(c *gin.Context) {
 		FileName:    safeName,
 		FileSize:    req.FileSize,
 		FileExt:     strings.TrimPrefix(ext, "."),
+		FileHash:    fileHash,
+		Semester:    semester,
+		Tags:        strings.Join(tags, ","),
 		BucketID:    bucket.ID,
 		StorageKey:  storageKey,
 		UploaderID:  user.ID,
@@ -407,22 +563,41 @@ func (h *MaterialHandler) ConfirmUpload(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "未检测到已上传的文件，请重试上传"})
 		return
 	}
-	if actualSize > 0 {
-		mat.FileSize = actualSize
+	if actualSize <= 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "上传的文件为空，请重新上传"})
+		return
 	}
+	if actualSize > h.cfg.MaxUploadSizeBytes {
+		_ = h.s3Pool.DeleteObject(c.Request.Context(), mat.BucketID, mat.StorageKey)
+		c.JSON(http.StatusBadRequest, gin.H{"error": fmt.Sprintf("文件实际大小超过 %dMB 限制，已拒绝发布", h.cfg.MaxUploadSizeBytes/(1024*1024))})
+		return
+	}
+	mat.FileSize = actualSize
 
+	var alreadyActive bool
 	if err := h.db.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Model(&mat).Updates(map[string]any{
-			"status":    model.MaterialStatusActive,
-			"file_size": mat.FileSize,
-		}).Error; err != nil {
-			return err
+		res := tx.Model(&model.Material{}).
+			Where("id = ? AND status = ?", mat.ID, model.MaterialStatusPending).
+			Updates(map[string]any{
+				"status":    model.MaterialStatusActive,
+				"file_size": mat.FileSize,
+			})
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			alreadyActive = true
+			return nil
 		}
 		return tx.Model(&model.StorageBucket{}).
 			Where("id = ?", mat.BucketID).
 			Update("used_bytes", gorm.Expr("used_bytes + ?", mat.FileSize)).Error
 	}); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "确认发布失败"})
+		return
+	}
+	if alreadyActive {
+		c.JSON(http.StatusOK, gin.H{"message": "资料已发布", "material_id": mat.ID})
 		return
 	}
 
@@ -490,8 +665,14 @@ func softDeleteMaterial(ctx context.Context, db *gorm.DB, pool *s3util.Pool, mat
 	now := time.Now()
 	return db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		wasActive := mat.Status == model.MaterialStatusActive
-		if err := tx.Model(mat).Update("status", model.MaterialStatusDeleted).Error; err != nil {
-			return err
+		res := tx.Model(&model.Material{}).
+			Where("id = ? AND status != ?", mat.ID, model.MaterialStatusDeleted).
+			Update("status", model.MaterialStatusDeleted)
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			return nil
 		}
 		if wasActive && mat.BucketID != "" && mat.FileSize > 0 {
 			if err := tx.Model(&model.StorageBucket{}).
@@ -562,6 +743,12 @@ func (h *MaterialHandler) Report(c *gin.Context) {
 		return
 	}
 
+	reasonType := strings.TrimSpace(req.ReasonType)
+	if !allowedReportReasons[reasonType] {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "无效的举报原因类型"})
+		return
+	}
+
 	var mat model.Material
 	if err := h.db.Where("id = ? AND status = ?", id, model.MaterialStatusActive).First(&mat).Error; err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "资料不存在或已被删除"})
@@ -572,7 +759,7 @@ func (h *MaterialHandler) Report(c *gin.Context) {
 	report := model.Report{
 		MaterialID: mat.ID,
 		ReporterID: user.ID,
-		ReasonType: strings.TrimSpace(req.ReasonType),
+		ReasonType: reasonType,
 		Detail:     strings.TrimSpace(req.Detail),
 		Status:     model.ReportStatusPending,
 	}
@@ -581,4 +768,238 @@ func (h *MaterialHandler) Report(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusCreated, gin.H{"message": "举报已提交，感谢反馈", "report_id": report.ID})
+}
+
+type checkDuplicateReq struct {
+	FileHash string `json:"file_hash" binding:"required"`
+	MajorID  uint   `json:"major_id"`
+}
+
+func (h *MaterialHandler) CheckDuplicate(c *gin.Context) {
+	var req checkDuplicateReq
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "请提供文件哈希"})
+		return
+	}
+	fileHash := strings.ToLower(strings.TrimSpace(req.FileHash))
+	if !isValidSHA256(fileHash) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "无效的 SHA-256 哈希"})
+		return
+	}
+
+	var rows []model.Material
+	query := h.db.Preload("Major").Preload("Uploader").
+		Where("file_hash = ? AND status = ?", fileHash, model.MaterialStatusActive)
+	if req.MajorID > 0 {
+		query = query.Order(gorm.Expr("CASE WHEN major_id = ? THEN 0 ELSE 1 END, created_at DESC", req.MajorID))
+	} else {
+		query = query.Order("created_at DESC")
+	}
+	if err := query.Limit(3).Find(&rows).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "查重失败"})
+		return
+	}
+
+	items := make([]materialPublicDTO, 0, len(rows))
+	for i := range rows {
+		items = append(items, toMaterialPublicDTO(&rows[i]))
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"duplicate": len(items) > 0,
+		"matches":   items,
+	})
+}
+
+// Preview generates a short-lived inline pre-signed URL for supported browser-viewable formats.
+func (h *MaterialHandler) Preview(c *gin.Context) {
+	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "无效的资料 ID"})
+		return
+	}
+
+	var mat model.Material
+	if err := h.db.Where("id = ? AND status = ?", id, model.MaterialStatusActive).First(&mat).Error; err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "资料不存在或已被删除"})
+		return
+	}
+
+	ext := strings.ToLower(strings.TrimPrefix(mat.FileExt, "."))
+	contentType, ok := previewContentTypes[ext]
+	if !ok {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "该文件格式暂不支持在线预览，请直接下载查看"})
+		return
+	}
+
+	user := middleware.CurrentUser(c)
+	if user != nil && h.limiter != nil {
+		if ok, reason := h.limiter.allow(user.ID, id); !ok {
+			c.JSON(http.StatusTooManyRequests, gin.H{"error": reason})
+			return
+		}
+	}
+
+	ttl := h.cfg.DownloadURLTTL
+	if ttl <= 0 {
+		ttl = 60 * time.Second
+	}
+	url, err := h.s3Pool.PresignPreview(c.Request.Context(), mat.BucketID, mat.StorageKey, mat.FileName, contentType, ttl)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "获取预览链接失败，请稍后重试"})
+		return
+	}
+
+	c.Header("Cache-Control", "no-store")
+	c.JSON(http.StatusOK, gin.H{
+		"preview_url":  url,
+		"file_name":    mat.FileName,
+		"file_ext":     ext,
+		"content_type": contentType,
+		"expires_in":   int(ttl.Seconds()),
+	})
+}
+
+func (h *MaterialHandler) ToggleLike(c *gin.Context) {
+	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "无效的资料 ID"})
+		return
+	}
+	user := middleware.CurrentUser(c)
+
+	var mat model.Material
+	if err := h.db.Where("id = ? AND status = ?", id, model.MaterialStatusActive).First(&mat).Error; err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "资料不存在或已被删除"})
+		return
+	}
+
+	var liked bool
+	var likeCount int64
+	if err := h.db.Transaction(func(tx *gorm.DB) error {
+		var existing model.MaterialLike
+		err := tx.Where("user_id = ? AND material_id = ?", user.ID, mat.ID).First(&existing).Error
+		if err == nil {
+			if err := tx.Delete(&existing).Error; err != nil {
+				return err
+			}
+			if err := tx.Model(&model.Material{}).Where("id = ?", mat.ID).
+				Update("like_count", gorm.Expr("GREATEST(0, like_count - 1)")).Error; err != nil {
+				return err
+			}
+			liked = false
+		} else if errors.Is(err, gorm.ErrRecordNotFound) {
+			if err := tx.Create(&model.MaterialLike{UserID: user.ID, MaterialID: mat.ID}).Error; err != nil {
+				return err
+			}
+			if err := tx.Model(&model.Material{}).Where("id = ?", mat.ID).
+				Update("like_count", gorm.Expr("like_count + 1")).Error; err != nil {
+				return err
+			}
+			liked = true
+		} else {
+			return err
+		}
+		return tx.Model(&model.Material{}).Where("id = ?", mat.ID).Select("like_count").Scan(&likeCount).Error
+	}); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "点赞操作失败"})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{"liked": liked, "like_count": likeCount})
+}
+
+func (h *MaterialHandler) ToggleFavorite(c *gin.Context) {
+	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "无效的资料 ID"})
+		return
+	}
+	user := middleware.CurrentUser(c)
+
+	var mat model.Material
+	if err := h.db.Where("id = ? AND status = ?", id, model.MaterialStatusActive).First(&mat).Error; err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "资料不存在或已被删除"})
+		return
+	}
+
+	var favorited bool
+	var favCount int64
+	if err := h.db.Transaction(func(tx *gorm.DB) error {
+		var existing model.MaterialFavorite
+		err := tx.Where("user_id = ? AND material_id = ?", user.ID, mat.ID).First(&existing).Error
+		if err == nil {
+			if err := tx.Delete(&existing).Error; err != nil {
+				return err
+			}
+			if err := tx.Model(&model.Material{}).Where("id = ?", mat.ID).
+				Update("favorite_count", gorm.Expr("GREATEST(0, favorite_count - 1)")).Error; err != nil {
+				return err
+			}
+			favorited = false
+		} else if errors.Is(err, gorm.ErrRecordNotFound) {
+			if err := tx.Create(&model.MaterialFavorite{UserID: user.ID, MaterialID: mat.ID}).Error; err != nil {
+				return err
+			}
+			if err := tx.Model(&model.Material{}).Where("id = ?", mat.ID).
+				Update("favorite_count", gorm.Expr("favorite_count + 1")).Error; err != nil {
+				return err
+			}
+			favorited = true
+		} else {
+			return err
+		}
+		return tx.Model(&model.Material{}).Where("id = ?", mat.ID).Select("favorite_count").Scan(&favCount).Error
+	}); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "收藏操作失败"})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{"favorited": favorited, "favorite_count": favCount})
+}
+
+func (h *MaterialHandler) Share(c *gin.Context) {
+	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "无效的资料 ID"})
+		return
+	}
+
+	var mat model.Material
+	if err := h.db.Where("id = ? AND status = ?", id, model.MaterialStatusActive).First(&mat).Error; err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "资料不存在或已被删除"})
+		return
+	}
+
+	_ = h.db.Model(&model.Material{}).Where("id = ?", mat.ID).
+		Update("share_count", gorm.Expr("share_count + 1")).Error
+
+	var shareCount int64
+	_ = h.db.Model(&model.Material{}).Where("id = ?", mat.ID).Select("share_count").Scan(&shareCount).Error
+
+	c.JSON(http.StatusOK, gin.H{
+		"share_count": shareCount,
+		"material_id": mat.ID,
+		"title":       mat.Title,
+	})
+}
+
+func (h *MaterialHandler) ListFavorites(c *gin.Context) {
+	user := middleware.CurrentUser(c)
+	var rows []model.Material
+	if err := h.db.Model(&model.Material{}).
+		Joins("JOIN material_favorites mf ON mf.material_id = materials.id").
+		Where("mf.user_id = ? AND materials.status = ?", user.ID, model.MaterialStatusActive).
+		Preload("Major").Preload("Uploader").
+		Order("mf.created_at DESC").
+		Find(&rows).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "获取我的收藏失败"})
+		return
+	}
+
+	items := make([]materialPublicDTO, 0, len(rows))
+	for i := range rows {
+		items = append(items, toMaterialPublicDTO(&rows[i]))
+	}
+	h.attachUserStates(c, items)
+	c.JSON(http.StatusOK, gin.H{"items": items})
 }
