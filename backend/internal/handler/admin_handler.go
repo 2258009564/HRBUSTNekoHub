@@ -160,9 +160,10 @@ func (h *AdminHandler) Dashboard(c *gin.Context) {
 		Select("COALESCE(SUM(download_count), 0) AS downloads, COALESCE(SUM(like_count), 0) AS likes, COALESCE(SUM(favorite_count), 0) AS favorites, COALESCE(SUM(share_count), 0) AS shares").
 		Scan(&matAgg).Error
 
-	var totalUsers, verifiedUsers, bannedUsers, adminUsers int64
+	var totalUsers, verifiedUsers, featuredAuthors, bannedUsers, adminUsers int64
 	_ = h.db.WithContext(ctx).Model(&model.User{}).Count(&totalUsers).Error
 	_ = h.db.WithContext(ctx).Model(&model.User{}).Where("is_verified = ?", true).Count(&verifiedUsers).Error
+	_ = h.db.WithContext(ctx).Model(&model.User{}).Where("is_featured_author = ? AND is_verified = ? AND is_banned = ? AND role != ?", true, true, false, model.RoleAdmin).Count(&featuredAuthors).Error
 	_ = h.db.WithContext(ctx).Model(&model.User{}).Where("is_banned = ?", true).Count(&bannedUsers).Error
 	_ = h.db.WithContext(ctx).Model(&model.User{}).Where("role = ?", model.RoleAdmin).Count(&adminUsers).Error
 
@@ -376,6 +377,7 @@ func (h *AdminHandler) Dashboard(c *gin.Context) {
 			"total_shares":             matAgg.Shares,
 			"total_users":              totalUsers,
 			"verified_users":           verifiedUsers,
+			"featured_authors":         featuredAuthors,
 			"banned_users":             bannedUsers,
 			"admin_users":              adminUsers,
 			"total_comments":           totalComments,
@@ -464,6 +466,7 @@ func (h *AdminHandler) ListMaterials(c *gin.Context) {
 			"uploader_nickname":   dto.UploaderNickname,
 			"uploader_badge":      dto.UploaderBadge,
 			"uploader_badge_kind": dto.UploaderBadgeKind,
+			"uploader_role":       dto.UploaderRole,
 			"download_count":      dto.DownloadCount,
 			"like_count":          dto.LikeCount,
 			"favorite_count":      dto.FavoriteCount,
@@ -657,13 +660,14 @@ func (h *AdminHandler) ListReports(c *gin.Context) {
 		if matTitle == "" {
 			matTitle = r.TargetTitle
 		}
-		var commentContent, commentStatus, commentAuthorName, commentAuthorBadge, commentAuthorBadgeKind string
+		var commentContent, commentStatus, commentAuthorName, commentAuthorBadge, commentAuthorBadgeKind, commentAuthorRole string
 		if r.Comment != nil {
 			commentContent = r.Comment.Content
 			commentStatus = r.Comment.Status
 			commentAuthorName = r.Comment.User.Nickname
 			commentAuthorBadge = r.Comment.User.BadgeLabel()
 			commentAuthorBadgeKind = r.Comment.User.BadgeKind()
+			commentAuthorRole = r.Comment.User.Role
 		} else if effTarget == model.ReportTargetComment {
 			commentContent = r.TargetSnippet
 		}
@@ -681,9 +685,11 @@ func (h *AdminHandler) ListReports(c *gin.Context) {
 			"comment_author_name":       commentAuthorName,
 			"comment_author_badge":      commentAuthorBadge,
 			"comment_author_badge_kind": commentAuthorBadgeKind,
+			"comment_author_role":       commentAuthorRole,
 			"uploader_name":             r.Material.Uploader.Nickname,
 			"uploader_badge":            r.Material.Uploader.BadgeLabel(),
 			"uploader_badge_kind":       r.Material.Uploader.BadgeKind(),
+			"uploader_role":             r.Material.Uploader.Role,
 			"reporter_name":             r.Reporter.Nickname,
 			"reporter_email":            r.Reporter.Email,
 			"reason_type":               r.ReasonType,
@@ -946,6 +952,7 @@ func (h *AdminHandler) ResolveAppeal(c *gin.Context) {
 
 func (h *AdminHandler) ListUsers(c *gin.Context) {
 	q := strings.TrimSpace(c.Query("q"))
+	featuredAuthor := strings.TrimSpace(c.Query("featured_author"))
 	params := parseListParams(c, map[string]string{
 		"created_at": "created_at",
 		"nickname":   "nickname",
@@ -956,6 +963,11 @@ func (h *AdminHandler) ListUsers(c *gin.Context) {
 	if q != "" {
 		like := "%" + escapeLike(q) + "%"
 		query = query.Where("(LOWER(email) LIKE LOWER(?) OR LOWER(nickname) LIKE LOWER(?))", like, like)
+	}
+	if featuredAuthor == "1" || strings.EqualFold(featuredAuthor, "true") {
+		query = query.Where("is_featured_author = ? AND is_verified = ? AND is_banned = ? AND role != ?", true, true, false, model.RoleAdmin)
+	} else if featuredAuthor == "0" || strings.EqualFold(featuredAuthor, "false") {
+		query = query.Where("is_featured_author = ?", false)
 	}
 
 	var total int64
@@ -1046,6 +1058,64 @@ func (h *AdminHandler) SetUserVerified(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"message": "已撤销认证状态", "user": userDTO(updated)})
+}
+
+type setFeaturedAuthorReq struct {
+	IsFeaturedAuthor bool `json:"is_featured_author"`
+}
+
+func (h *AdminHandler) SetUserFeaturedAuthor(c *gin.Context) {
+	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "无效的用户 ID"})
+		return
+	}
+	var req setFeaturedAuthorReq
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "请求参数错误"})
+		return
+	}
+	if h.db == nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "数据库未初始化"})
+		return
+	}
+
+	var target model.User
+	if err := h.db.Preload("Major").First(&target, id).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			c.JSON(http.StatusNotFound, gin.H{"error": "用户不存在"})
+			return
+		}
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "查询用户失败"})
+		return
+	}
+
+	if req.IsFeaturedAuthor {
+		if target.Role == model.RoleAdmin {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "管理员账号固定使用金标认证，无需设为精选作者"})
+			return
+		}
+		if target.IsBanned {
+			c.JSON(http.StatusConflict, gin.H{"error": "已封禁账号无法设为精选作者"})
+			return
+		}
+		if !target.IsVerified {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "请先完成校园认证，再设为精选作者"})
+			return
+		}
+	}
+
+	if err := h.db.Model(&target).Update("is_featured_author", req.IsFeaturedAuthor).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "更新精选作者状态失败"})
+		return
+	}
+	target.IsFeaturedAuthor = req.IsFeaturedAuthor
+
+	msg := "已取消精选作者"
+	if req.IsFeaturedAuthor {
+		msg = "已设为精选作者"
+	}
+	c.JSON(http.StatusOK, gin.H{"message": msg, "user": userDTO(&target)})
 }
 
 type setBannedReq struct {

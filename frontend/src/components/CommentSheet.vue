@@ -300,6 +300,7 @@ function hasVerificationBadge(
     userRole === 'admin' ||
     (Boolean(badgeKind) && badgeKind !== 'none') ||
     badgeLabel === '已认证' ||
+    badgeLabel === '精选作者' ||
     badgeLabel === '已禁言' ||
     badgeLabel === '已认证 · 禁言'
   )

@@ -49,6 +49,12 @@
       var(--md-sys-elevation-shadow-1);
   }
 
+  .m3-range:focus-visible {
+    outline: 2px solid var(--md-sys-color-primary);
+    outline-offset: 4px;
+    border-radius: 9999px;
+  }
+
   .m3-range:disabled {
     cursor: not-allowed;
     opacity: 0.38;

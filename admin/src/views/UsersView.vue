@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
-import { listUsers, setUserBanned, setUserVerified } from '../api/admin'
+import { computed, onMounted, ref } from 'vue'
+import { listUsers, setUserBanned, setUserFeaturedAuthor, setUserVerified } from '../api/admin'
 import { usePagedList } from '../composables/usePagedList'
 import {
   MBanner,
@@ -11,6 +11,7 @@ import {
   MDialog,
   MPagination,
   MSearchBar,
+  MSegmentedButton,
   MStatusPill,
   MTextField,
   useDebouncedFn,
@@ -24,17 +25,32 @@ import { formatDateTime } from '../utils/format'
 const snackbar = useSnackbar()
 const auth = useAdminAuthStore()
 
+type UserFilter = 'all' | 'featured_author'
+const filterMode = ref<UserFilter>('all')
+const filterOptions = [
+  { value: 'all', label: '全部用户' },
+  { value: 'featured_author', label: '精选作者' },
+]
+
 const list = usePagedList<User>(listUsers, {
+  extraParams: () => ({
+    featured_author: filterMode.value === 'featured_author' ? 'true' : '',
+  }),
   onError: (error) => snackbar.error((error as Error).message || '加载用户列表失败'),
 })
 
 const search = ref('')
 const debouncedSearch = useDebouncedFn(() => list.setQuery(search.value), 300)
 
+function switchFilter(next: UserFilter) {
+  filterMode.value = next
+  list.setPage(1)
+}
+
 const confirm = ref<{
   open: boolean
   user: User | null
-  kind: 'verify' | 'ban'
+  kind: 'verify' | 'ban' | 'featured_author'
   submitting: boolean
   studentId: string
   exempt: boolean
@@ -47,6 +63,23 @@ const confirm = ref<{
   studentId: '',
   exempt: false,
   formError: '',
+})
+
+const dialogTitle = computed(() => {
+  const user = confirm.value.user
+  if (confirm.value.kind === 'verify') {
+    return user?.is_verified ? '撤销认证' : '授予认证'
+  }
+  if (confirm.value.kind === 'featured_author') {
+    return user?.is_featured_author ? '取消精选作者' : '设为精选作者'
+  }
+  return user?.is_banned ? '解除禁言' : '禁言封号'
+})
+
+const dialogIcon = computed(() => {
+  if (confirm.value.kind === 'verify') return 'verified'
+  if (confirm.value.kind === 'featured_author') return 'auto_awesome'
+  return 'block'
 })
 
 const columns: MDataTableColumn[] = [
@@ -70,7 +103,7 @@ function verificationHint(user: User): string {
   }
 }
 
-function ask(user: User, kind: 'verify' | 'ban') {
+function ask(user: User, kind: 'verify' | 'ban' | 'featured_author') {
   confirm.value = {
     open: true,
     user,
@@ -108,6 +141,10 @@ async function submit() {
         })
         snackbar.show(res.message || '已授予认证徽章')
       }
+    } else if (confirm.value.kind === 'featured_author') {
+      const next = !target.is_featured_author
+      const res = await setUserFeaturedAuthor(target.id, next)
+      snackbar.show(res.message || (next ? '已设为精选作者' : '已取消精选作者'))
     } else {
       await setUserBanned(target.id, !target.is_banned)
       snackbar.show(target.is_banned ? '已解除禁言' : '已禁言（保留下载与历史资料）')
@@ -116,7 +153,7 @@ async function submit() {
     await list.refresh()
   } catch (error) {
     const msg = (error as Error).message || '操作失败'
-    if (confirm.value.kind === 'verify') {
+    if (confirm.value.kind === 'verify' || confirm.value.kind === 'featured_author') {
       confirm.value.formError = msg
     } else {
       snackbar.error(msg)
@@ -133,6 +170,13 @@ onMounted(() => list.load())
   <div class="space-y-4">
     <MDataTableToolbar title="用户认证与禁言" :count="list.total.value">
       <template #filters>
+        <MSegmentedButton
+          :model-value="filterMode"
+          :items="filterOptions"
+          density="compact"
+          aria-label="用户筛选视图"
+          @update:model-value="switchFilter($event as UserFilter)"
+        />
         <MSearchBar
           v-model="search"
           class="h-10 w-full sm:w-80"
@@ -176,6 +220,18 @@ onMounted(() => list.load())
       <template #row-actions="{ row }">
         <div class="flex justify-end gap-1">
           <MButton
+            v-if="row.is_verified && row.role !== 'admin'"
+            variant="text"
+            size="s"
+            :tone="row.is_featured_author ? 'neutral' : 'primary'"
+            :icon="row.is_featured_author ? 'close' : 'auto_awesome'"
+            :disabled="Boolean(row.is_banned)"
+            :title="row.is_banned ? '已封禁账号无法操作精选作者' : undefined"
+            @click="ask(row as User, 'featured_author')"
+          >
+            {{ row.is_featured_author ? '取消精选作者' : '设为精选作者' }}
+          </MButton>
+          <MButton
             variant="text"
             size="s"
             :icon="row.is_verified ? 'remove_moderator' : 'verified'"
@@ -208,14 +264,17 @@ onMounted(() => list.load())
 
     <MDialog
       v-model:open="confirm.open"
-      :title="confirm.kind === 'verify' ? (confirm.user?.is_verified ? '撤销认证' : '授予认证') : confirm.user?.is_banned ? '解除禁言' : '禁言封号'"
-      :icon="confirm.kind === 'verify' ? 'verified' : 'block'"
+      :title="dialogTitle"
+      :icon="dialogIcon"
     >
       <div v-if="confirm.user" class="space-y-4">
         <p>
           确认对 <strong>{{ confirm.user.nickname }}</strong>（{{ confirm.user.email }}）执行
           <template v-if="confirm.kind === 'verify'">
             {{ confirm.user.is_verified ? '撤销认证徽章（将清除未封禁账号绑定的学号摘要并收回上传权限）' : '授予校园认证徽章（解锁上传权限）' }}
+          </template>
+          <template v-else-if="confirm.kind === 'featured_author'">
+            {{ confirm.user.is_featured_author ? '取消精选作者称号（将恢复为普通认证徽章）' : '设为精选作者（将授予彩虹配色认证图标并在主页列表卡片展示“精选作者”）' }}
           </template>
           <template v-else>
             {{ confirm.user.is_banned ? '解除禁言（恢复上传权限）' : '禁言（无法上传，仍可下载；已绑定学号将保持锁定）' }}

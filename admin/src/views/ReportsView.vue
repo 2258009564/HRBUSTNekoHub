@@ -315,11 +315,12 @@ onMounted(() => list.load())
             v-if="row.comment_author_name"
             :badge="row.comment_author_badge_kind"
             :label="row.comment_author_badge"
+            :role="row.comment_author_role"
           />
         </div>
         <div v-else class="flex flex-wrap items-center gap-2">
           <span>{{ row.uploader_name }}</span>
-          <MStatusPill :badge="row.uploader_badge_kind" :label="row.uploader_badge" />
+          <MStatusPill :badge="row.uploader_badge_kind" :label="row.uploader_badge" :role="row.uploader_role" />
         </div>
       </template>
 

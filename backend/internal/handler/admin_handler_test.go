@@ -160,6 +160,74 @@ func TestAdminSetUserVerifiedUnifiedChain(t *testing.T) {
 	if w := doPatch("/users/3/verify", `{"is_verified":true}`); w.Code != http.StatusOK {
 		t.Fatalf("expected 200 on admin verify without student_id, got %d (%s)", w.Code, w.Body.String())
 	}
+
+	// SetUserFeaturedAuthor validation & revoke cleanup
+	r.PATCH("/users/:id/featured-author", h.SetUserFeaturedAuthor)
+	r.GET("/users", h.ListUsers)
+
+	uUnverified := model.User{Email: "s4@qq.com", PasswordHash: "x", Nickname: "未认证", Role: model.RoleUser}
+	if err := db.Create(&uUnverified).Error; err != nil {
+		t.Fatalf("create unverified user failed: %v", err)
+	}
+	// Unverified user cannot become featured author (400)
+	if w := doPatch(fmt.Sprintf("/users/%d/featured-author", uUnverified.ID), `{"is_featured_author":true}`); w.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for unverified user, got %d (%s)", w.Code, w.Body.String())
+	}
+	// Banned user cannot become featured author (409)
+	if w := doPatch("/users/1/featured-author", `{"is_featured_author":true}`); w.Code != http.StatusConflict {
+		t.Fatalf("expected 409 for banned user, got %d (%s)", w.Code, w.Body.String())
+	}
+	// Admin cannot become featured author (400)
+	if w := doPatch("/users/3/featured-author", `{"is_featured_author":true}`); w.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for admin user, got %d (%s)", w.Code, w.Body.String())
+	}
+	// Verified user u2 becomes featured_author
+	wFeat := doPatch("/users/2/featured-author", `{"is_featured_author":true}`)
+	if wFeat.Code != http.StatusOK {
+		t.Fatalf("expected 200 setting featured author, got %d (%s)", wFeat.Code, wFeat.Body.String())
+	}
+	var featResp struct {
+		User struct {
+			Badge            string `json:"badge"`
+			BadgeLabel       string `json:"badge_label"`
+			IsFeaturedAuthor bool   `json:"is_featured_author"`
+		} `json:"user"`
+	}
+	if err := json.Unmarshal(wFeat.Body.Bytes(), &featResp); err != nil {
+		t.Fatalf("decode featured response failed: %v", err)
+	}
+	if !featResp.User.IsFeaturedAuthor || featResp.User.Badge != model.BadgeFeaturedAuthor || featResp.User.BadgeLabel != "精选作者" {
+		t.Fatalf("unexpected featured author DTO: %+v", featResp.User)
+	}
+
+	// Filter featured authors in ListUsers
+	reqList := httptest.NewRequest(http.MethodGet, "/users?featured_author=true", nil)
+	wList := httptest.NewRecorder()
+	r.ServeHTTP(wList, reqList)
+	var listResp struct {
+		Items []struct {
+			ID uint `json:"id"`
+		} `json:"items"`
+		Total int64 `json:"total"`
+	}
+	if err := json.Unmarshal(wList.Body.Bytes(), &listResp); err != nil {
+		t.Fatalf("decode list users failed: %v", err)
+	}
+	if listResp.Total != 1 || len(listResp.Items) != 1 || listResp.Items[0].ID != 2 {
+		t.Fatalf("expected only user 2 in featured_author filter, got %+v", listResp)
+	}
+
+	// Revoking verification clears is_featured_author as well
+	if w := doPatch("/users/2/verify", `{"is_verified":false}`); w.Code != http.StatusOK {
+		t.Fatalf("expected 200 revoking verification, got %d (%s)", w.Code, w.Body.String())
+	}
+	var reloaded model.User
+	if err := db.First(&reloaded, 2).Error; err != nil {
+		t.Fatalf("reload u2 failed: %v", err)
+	}
+	if reloaded.IsFeaturedAuthor || reloaded.BadgeKind() != model.BadgeNone {
+		t.Fatalf("expected revoke verification to clear featured author, got is_featured=%v badge=%q", reloaded.IsFeaturedAuthor, reloaded.BadgeKind())
+	}
 }
 
 func openAdminDashboardTestDB(t *testing.T) *gorm.DB {

@@ -678,7 +678,12 @@ onUnmounted(() => {
             v-if="!isProfile && auth.isLoggedIn && auth.user"
             to="/profile"
             aria-label="个人中心"
-            class="inline-flex h-8 w-8 shrink-0 items-center justify-center gap-2 rounded-full bg-surface-container-high/70 text-on-surface transition-colors spring-effects-fast hover:bg-on-surface/8 sm:h-10 sm:w-auto sm:justify-start sm:pr-3.5 sm:pl-1"
+            :class="[
+              'inline-flex h-8 w-8 shrink-0 items-center justify-center gap-2 rounded-full text-on-surface transition-colors spring-effects-fast hover:bg-on-surface/8 sm:h-10 sm:w-auto sm:justify-start sm:pr-3.5 sm:pl-1',
+              auth.user.avatar_url
+                ? 'bg-transparent sm:bg-surface-container-high/70'
+                : 'bg-surface-container-high/70',
+            ]"
           >
             <MAvatar :src="resolveApiUrl(auth.user.avatar_url)" :name="auth.user.nickname" size="s" />
             <span class="hidden typescale-label-lg sm:inline">个人中心</span>

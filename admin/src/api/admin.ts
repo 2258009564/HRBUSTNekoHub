@@ -25,6 +25,7 @@ export interface ListParams {
   q?: string
   status?: string
   featured?: string
+  featured_author?: string
   target_type?: string
   appeal_status?: string
   share_scope?: string
@@ -40,6 +41,9 @@ function toQuery(params: ListParams): string {
   if (params.q?.trim()) search.set('q', params.q.trim())
   if (params.status) search.set('status', params.status)
   if (params.featured !== undefined && params.featured !== '') search.set('featured', params.featured)
+  if (params.featured_author !== undefined && params.featured_author !== '') {
+    search.set('featured_author', params.featured_author)
+  }
   if (params.target_type) search.set('target_type', params.target_type)
   if (params.appeal_status) search.set('appeal_status', params.appeal_status)
   if (params.share_scope) search.set('share_scope', params.share_scope)
@@ -136,6 +140,13 @@ export function setUserBanned(id: number, isBanned: boolean) {
   return apiRequest<{ message: string }>(`/api/admin/users/${id}/ban`, {
     method: 'PATCH',
     body: JSON.stringify({ is_banned: isBanned }),
+  })
+}
+
+export function setUserFeaturedAuthor(id: number, isFeaturedAuthor: boolean) {
+  return apiRequest<{ message: string; user?: User }>(`/api/admin/users/${id}/featured-author`, {
+    method: 'PATCH',
+    body: JSON.stringify({ is_featured_author: isFeaturedAuthor }),
   })
 }
 

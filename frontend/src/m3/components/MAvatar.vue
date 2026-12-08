@@ -20,6 +20,7 @@ watch(
     imgError.value = false
   },
 )
+const hasImage = computed(() => Boolean(props.src) && !imgError.value)
 
 const SIZE = {
   s: 'h-8 w-8 typescale-label-md',
@@ -39,12 +40,15 @@ const initials = computed(() => {
 <template>
   <span
     :class="[
-      'inline-flex shrink-0 items-center justify-center overflow-hidden rounded-full bg-primary-container text-on-primary-container',
+      'inline-flex shrink-0 items-center justify-center overflow-hidden rounded-full',
+      hasImage
+        ? 'bg-transparent'
+        : 'bg-primary-container text-on-primary-container',
       SIZE[size],
     ]"
   >
     <img
-      v-if="src && !imgError"
+      v-if="hasImage"
       :src="src"
       :alt="alt ?? name ?? ''"
       class="h-full w-full object-cover"

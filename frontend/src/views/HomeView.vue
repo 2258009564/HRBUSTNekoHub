@@ -887,12 +887,20 @@ onUnmounted(() => {
                 class="!h-6 !w-6 !typescale-label-sm"
               />
               <span class="truncate">{{ item.uploader_nickname }}</span>
-              <MStatusPill
-                icon-only
-                :badge="item.uploader_badge_kind"
-                :label="item.uploader_badge"
-                :role="item.uploader_role"
-              />
+              <span class="inline-flex shrink-0 items-center gap-1">
+                <MStatusPill
+                  icon-only
+                  :badge="item.uploader_badge_kind"
+                  :label="item.uploader_badge"
+                  :role="item.uploader_role"
+                />
+                <span
+                  v-if="item.uploader_badge_kind === 'featured_author' && item.uploader_role !== 'admin'"
+                  class="featured-author-home-label inline-flex items-center rounded-full px-1.5 py-0.5 typescale-label-sm font-medium whitespace-nowrap"
+                >
+                  精选作者
+                </span>
+              </span>
             </div>
 
             <div class="flex shrink-0 items-center gap-0.5">
@@ -1020,3 +1028,39 @@ onUnmounted(() => {
     />
   </div>
 </template>
+
+<style scoped>
+.featured-author-home-label {
+  border: 1px solid rgb(124 58 237 / 0.28);
+  background: linear-gradient(
+    120deg,
+    rgb(225 29 72 / 0.1) 0%,
+    rgb(234 88 12 / 0.1) 25%,
+    rgb(5 150 105 / 0.1) 50%,
+    rgb(2 132 199 / 0.1) 75%,
+    rgb(124 58 237 / 0.1) 100%
+  );
+  color: var(--md-sys-color-on-surface);
+}
+
+:root[data-theme='dark'] .featured-author-home-label {
+  border-color: rgb(192 132 252 / 0.34);
+  background: linear-gradient(
+    120deg,
+    rgb(251 113 133 / 0.16) 0%,
+    rgb(251 191 36 / 0.16) 25%,
+    rgb(52 211 153 / 0.16) 50%,
+    rgb(56 189 248 / 0.16) 75%,
+    rgb(192 132 252 / 0.16) 100%
+  );
+  color: var(--md-sys-color-on-surface);
+}
+
+@media (forced-colors: active) {
+  .featured-author-home-label {
+    border-color: CanvasText;
+    background: Canvas;
+    color: CanvasText;
+  }
+}
+</style>

@@ -29,6 +29,7 @@ const (
 	CommentStatusDeleted = "deleted"
 
 	BadgeVerified       = "verified"
+	BadgeFeaturedAuthor = "featured_author"
 	BadgeVerifiedBanned = "verified_banned"
 	BadgeBanned         = "banned"
 	BadgeNone           = "none"
@@ -58,6 +59,7 @@ type User struct {
 	Grade        int        `gorm:"not null;default:0" json:"grade"` // 0=未设置, 1=大一..4=大四
 	Role         string     `gorm:"size:16;not null;default:user" json:"role"`
 	IsVerified         bool       `gorm:"not null;default:false" json:"is_verified"`
+	IsFeaturedAuthor   bool       `gorm:"not null;default:false" json:"is_featured_author"`
 	VerifiedAt         *time.Time `json:"verified_at,omitempty"`
 	StudentIDHash      *string    `gorm:"uniqueIndex;size:64" json:"-"`
 	VerificationMethod string     `gorm:"size:32;not null;default:''" json:"verification_method"`
@@ -83,11 +85,19 @@ func (u User) AvatarURL() string {
 	return fmt.Sprintf("/api/users/%d/avatar?v=%d", u.ID, version)
 }
 
+// IsEffectiveFeaturedAuthor reports whether this account displays the featured-author tier.
+// Admin accounts keep the gold admin badge and banned/unverified accounts fall back cleanly.
+func (u User) IsEffectiveFeaturedAuthor() bool {
+	return u.IsFeaturedAuthor && u.IsVerified && !u.IsBanned && u.Role != RoleAdmin
+}
+
 // BadgeLabel returns the public status badge for this user.
 func (u User) BadgeLabel() string {
 	switch {
 	case u.IsVerified && u.IsBanned:
 		return "已认证 · 禁言"
+	case u.IsEffectiveFeaturedAuthor():
+		return "精选作者"
 	case u.IsVerified:
 		return "已认证"
 	case u.IsBanned:
@@ -103,6 +113,8 @@ func (u User) BadgeKind() string {
 	switch {
 	case u.IsVerified && u.IsBanned:
 		return BadgeVerifiedBanned
+	case u.IsEffectiveFeaturedAuthor():
+		return BadgeFeaturedAuthor
 	case u.IsVerified:
 		return BadgeVerified
 	case u.IsBanned:

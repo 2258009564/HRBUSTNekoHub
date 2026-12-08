@@ -141,6 +141,7 @@ func New(db *gorm.DB, cfg *config.Config, m *mailer.Mailer, pool *s3util.Pool) *
 				admin.POST("/reports/batch-resolve", adminH.BatchResolveReports)
 				admin.GET("/users", adminH.ListUsers)
 				admin.PATCH("/users/:id/verify", adminH.SetUserVerified)
+				admin.PATCH("/users/:id/featured-author", adminH.SetUserFeaturedAuthor)
 				admin.PATCH("/users/:id/ban", adminH.SetUserBanned)
 				admin.GET("/buckets", adminH.ListBuckets)
 				admin.POST("/buckets", adminH.CreateBucket)

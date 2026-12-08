@@ -203,6 +203,8 @@ onMounted(load)
           <div class="flex flex-wrap items-center gap-2 typescale-body-sm text-on-surface-variant">
             <span>认证 {{ data.summary.verified_users }} ({{ verifiedPercent }}%)</span>
             <span aria-hidden="true">·</span>
+            <span>精选作者 {{ data.summary.featured_authors ?? 0 }}</span>
+            <span aria-hidden="true">·</span>
             <span>禁言 {{ data.summary.banned_users }}</span>
             <span aria-hidden="true">·</span>
             <span class="text-primary">7日 +{{ data.summary.new_users_7d }}</span>

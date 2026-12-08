@@ -2,6 +2,7 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { apiRequest, resolveApiUrl } from '../api/client'
+import AvatarCropDialog from '../components/AvatarCropDialog.vue'
 import CampusVerificationCard from '../components/CampusVerificationCard.vue'
 import {
   MAvatar,
@@ -33,7 +34,11 @@ import {
   studentSelectableMajors,
 } from '../utils/catalog'
 import { formatBytes, formatDateTime, gradeLabel } from '../utils/format'
-import { compressAvatarImage } from '../utils/imageCompress'
+import {
+  compressAvatarImage,
+  validateAvatarSourceFile,
+  type AvatarCropRect,
+} from '../utils/imageCompress'
 
 const route = useRoute()
 const router = useRouter()
@@ -125,8 +130,10 @@ const editGrade = ref<number>(1)
 const savingProfile = ref(false)
 const profileError = ref('')
 
-// 头像上传状态
+// 头像上传与裁剪状态
 const avatarInput = ref<HTMLInputElement | null>(null)
+const cropDialogOpen = ref(false)
+const pendingAvatarFile = ref<File | null>(null)
 const uploadingAvatar = ref(false)
 const removingAvatar = ref(false)
 
@@ -158,15 +165,28 @@ function triggerAvatarPicker() {
   avatarInput.value?.click()
 }
 
-async function handleAvatarSelected(event: Event) {
+function handleAvatarSelected(event: Event) {
   const input = event.target as HTMLInputElement
   const rawFile = input.files?.[0]
   input.value = ''
   if (!rawFile) return
 
+  try {
+    validateAvatarSourceFile(rawFile)
+    pendingAvatarFile.value = rawFile
+    cropDialogOpen.value = true
+  } catch (e) {
+    snackbar.error((e as Error).message || '不支持该头像图片')
+  }
+}
+
+async function handleAvatarCropConfirmed(crop: AvatarCropRect) {
+  const rawFile = pendingAvatarFile.value
+  if (!rawFile) return
+
   uploadingAvatar.value = true
   try {
-    const { file, originalSize, compressedSize, wasCompressed } = await compressAvatarImage(rawFile)
+    const { file, originalSize, compressedSize, wasCompressed } = await compressAvatarImage(rawFile, { crop })
 
     const presign = await apiRequest<{
       upload_url: string
@@ -198,8 +218,10 @@ async function handleAvatarSelected(event: Event) {
       }),
     })
     auth.setUser(confirmed.user)
+    cropDialogOpen.value = false
+    pendingAvatarFile.value = null
     if (wasCompressed) {
-      snackbar.show(`头像已压缩并更新（${formatBytes(originalSize)} → ${formatBytes(compressedSize)}）`)
+      snackbar.show(`头像已裁剪压缩并更新（${formatBytes(originalSize)} → ${formatBytes(compressedSize)}）`)
     } else {
       snackbar.show(confirmed.message || '头像已更新')
     }
@@ -732,7 +754,7 @@ onMounted(async () => {
             <div class="min-w-0 flex-1 space-y-1">
               <p class="typescale-label-lg text-on-surface">个人头像</p>
               <p class="typescale-body-sm text-on-surface-variant">
-                支持 PNG、JPG 或 WebP 格式（原图 20MB 以内），上传前将自动裁剪压缩
+                支持 PNG、JPG 或 WebP 格式（原图 20MB 以内），上传前可截取 1:1 区域并自动压缩
               </p>
             </div>
             <input
@@ -1151,5 +1173,18 @@ onMounted(async () => {
         </MCard>
       </section>
     </div>
+
+    <AvatarCropDialog
+      :open="cropDialogOpen"
+      :file="pendingAvatarFile"
+      :uploading="uploadingAvatar"
+      @update:open="
+        (open) => {
+          cropDialogOpen = open
+          if (!open && !uploadingAvatar) pendingAvatarFile = null
+        }
+      "
+      @confirm="handleAvatarCropConfirmed"
+    />
   </div>
 </template>

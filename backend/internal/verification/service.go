@@ -281,6 +281,7 @@ func (s *Service) AdminRevokeVerification(ctx context.Context, userID uint) (*mo
 			Where("id = ? AND is_banned = ?", user.ID, false).
 			Updates(map[string]any{
 				"is_verified":         false,
+				"is_featured_author":  false,
 				"verified_at":         nil,
 				"student_id_hash":     nil,
 				"verification_method": "",

@@ -169,7 +169,7 @@ onMounted(() => list.load())
       <template #cell-uploader_nickname="{ row }">
         <div class="flex flex-wrap items-center gap-2">
           <span>{{ row.uploader_nickname }}</span>
-          <MStatusPill :badge="row.uploader_badge_kind" :label="row.uploader_badge" />
+          <MStatusPill :badge="row.uploader_badge_kind" :label="row.uploader_badge" :role="row.uploader_role" />
         </div>
       </template>
 

@@ -127,6 +127,7 @@ const shapeNames = Object.keys(SHAPES) as MShapeName[]
       </div>
       <div class="flex flex-wrap items-center gap-2">
         <MStatusPill badge="verified" label="已认证" />
+        <MStatusPill badge="featured_author" label="精选作者" />
         <MStatusPill badge="verified_banned" label="已认证 · 禁言" />
         <MStatusPill badge="banned" label="已禁言" />
         <MStatusPill badge="none" label="未认证" />

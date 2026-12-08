@@ -1,4 +1,4 @@
-export type BadgeKind = 'verified' | 'verified_banned' | 'banned' | 'none'
+export type BadgeKind = 'verified' | 'featured_author' | 'verified_banned' | 'banned' | 'none'
 export type VerificationMethod = 'edu_email' | 'sso' | 'manual' | ''
 
 export interface User {
@@ -7,6 +7,7 @@ export interface User {
   nickname: string
   role: 'user' | 'admin'
   is_verified: boolean
+  is_featured_author?: boolean
   verification_method?: VerificationMethod
   verified_at?: string | null
   student_id_bound?: boolean
@@ -44,6 +45,7 @@ export interface Material {
   uploader_nickname: string
   uploader_badge: string
   uploader_badge_kind?: BadgeKind
+  uploader_role?: 'user' | 'admin'
   download_count: number
   like_count?: number
   favorite_count?: number
@@ -68,9 +70,11 @@ export interface ReportItem {
   comment_author_name?: string
   comment_author_badge?: string
   comment_author_badge_kind?: BadgeKind
+  comment_author_role?: 'user' | 'admin'
   uploader_name: string
   uploader_badge: string
   uploader_badge_kind?: BadgeKind
+  uploader_role?: 'user' | 'admin'
   reporter_name: string
   reporter_email: string
   reason_type: string
@@ -213,6 +217,7 @@ export interface DashboardData {
     total_shares: number
     total_users: number
     verified_users: number
+    featured_authors?: number
     banned_users: number
     admin_users: number
     total_comments: number

@@ -13,12 +13,19 @@ const MIME_TO_EXT: Record<string, string> = {
   'image/png': '.png',
 }
 
+export interface AvatarCropRect {
+  sx: number
+  sy: number
+  size: number
+}
+
 export interface AvatarCompressOptions {
   maxSourceBytes?: number
   maxDimension?: number
   targetMaxBytes?: number
   hardMaxBytes?: number
   skipThresholdBytes?: number
+  crop?: AvatarCropRect
 }
 
 export interface AvatarCompressResult {
@@ -176,9 +183,23 @@ async function encodeCanvas(
   throw new Error('头像图片编码失败，请尝试其他图片')
 }
 
+export function validateAvatarSourceFile(
+  file: File,
+  maxSourceBytes = 20 * 1024 * 1024,
+): string {
+  const sourceMime = resolveAvatarSourceMime(file)
+  if (!sourceMime) {
+    throw new Error('仅支持 PNG、JPG 或 WebP 格式图片')
+  }
+  if (file.size <= 0 || file.size > maxSourceBytes) {
+    throw new Error('原图大小需在 20MB 以内')
+  }
+  return sourceMime
+}
+
 /**
- * 在浏览器端对头像进行居中正方形裁剪与自适应压缩（优先 WebP），
- * 减少传输体积和存储占用；若原图已足够小且尺寸合适则保留原文件避免二次压缩损画质。
+ * 在浏览器端对头像进行 1:1 裁剪与自适应压缩（优先 WebP），
+ * 减少传输体积和存储占用；若原图未做局部裁剪且已足够小则保留原文件避免二次压缩损画质。
  */
 export async function compressAvatarImage(
   file: File,
@@ -190,13 +211,7 @@ export async function compressAvatarImage(
   const hardMaxBytes = options.hardMaxBytes ?? 5 * 1024 * 1024
   const skipThresholdBytes = options.skipThresholdBytes ?? 80 * 1024
 
-  const sourceMime = resolveAvatarSourceMime(file)
-  if (!sourceMime) {
-    throw new Error('仅支持 PNG、JPG 或 WebP 格式图片')
-  }
-  if (file.size <= 0 || file.size > maxSourceBytes) {
-    throw new Error('原图大小需在 20MB 以内')
-  }
+  const sourceMime = validateAvatarSourceFile(file, maxSourceBytes)
 
   const decoded = await decodeImage(file)
   try {
@@ -205,13 +220,19 @@ export async function compressAvatarImage(
       throw new Error('无法读取图片尺寸，请更换图片')
     }
 
-    const cropSize = Math.min(width, height)
-    const sx = Math.floor((width - cropSize) / 2)
-    const sy = Math.floor((height - cropSize) / 2)
+    let cropSize = Math.min(width, height)
+    let sx = Math.floor((width - cropSize) / 2)
+    let sy = Math.floor((height - cropSize) / 2)
+    if (options.crop) {
+      cropSize = Math.max(1, Math.min(width, height, Math.round(options.crop.size)))
+      sx = Math.max(0, Math.min(width - cropSize, Math.round(options.crop.sx)))
+      sy = Math.max(0, Math.min(height - cropSize, Math.round(options.crop.sy)))
+    }
+    const isFullSquare = sx === 0 && sy === 0 && cropSize === width && cropSize === height
     const initialDim = Math.min(cropSize, maxDimension)
 
-    // Keep already-compact, appropriately sized images untouched
-    if (width <= maxDimension && height <= maxDimension && file.size <= skipThresholdBytes) {
+    // Keep already-compact, appropriately sized square images untouched when no custom sub-crop was chosen
+    if (isFullSquare && width <= maxDimension && height <= maxDimension && file.size <= skipThresholdBytes) {
       const normalizedFile = file.type
         ? file
         : new File([file], replaceFileExt(file.name, MIME_TO_EXT[sourceMime] ?? '.png'), {
@@ -246,8 +267,9 @@ export async function compressAvatarImage(
       throw new Error('头像压缩失败，请重试')
     }
 
-    // If re-encoding didn't shrink an already-small <=512px image, keep the smaller original
+    // If re-encoding didn't shrink an already-small uncropped <=512px square image, keep the smaller original
     if (
+      isFullSquare &&
       outBlob.size >= file.size &&
       width <= maxDimension &&
       height <= maxDimension &&

@@ -10,6 +10,8 @@ const props = withDefaults(
     label?: string
     disabled?: boolean
     showValue?: boolean
+    displayValue?: string
+    valueText?: string
     id?: string
   }>(),
   { min: 0, max: 100, step: 1, showValue: true },
@@ -31,7 +33,9 @@ function onInput(event: Event) {
       <label v-if="label" :for="inputId" class="typescale-label-lg text-on-surface-variant">
         {{ label }}
       </label>
-      <span v-if="showValue" class="typescale-label-lg text-on-surface">{{ modelValue }}</span>
+      <span v-if="showValue" class="typescale-label-lg tabular-nums text-on-surface">
+        {{ displayValue ?? modelValue }}
+      </span>
     </div>
     <input
       :id="inputId"
@@ -41,6 +45,7 @@ function onInput(event: Event) {
       :max="max"
       :step="step"
       :value="modelValue"
+      :aria-valuetext="valueText ?? displayValue"
       :disabled="disabled"
       @input="onInput"
     />

@@ -13,6 +13,7 @@ import {
   MPagination,
   MSearchBar,
   MSegmentedButton,
+  MStatusPill,
   MTag,
   useDebouncedFn,
   useSnackbar,
@@ -214,8 +215,14 @@ onMounted(() => list.load())
           <MTag :label="(row.file_ext || 'file').toUpperCase()" tone="primary" />
           <span class="font-medium text-on-surface">{{ row.title }}</span>
         </div>
-        <div class="mt-0.5 typescale-body-sm text-on-surface-variant">
-          {{ row.course_name }} · 上传者：{{ row.uploader_nickname }}
+        <div class="mt-0.5 flex flex-wrap items-center gap-1.5 typescale-body-sm text-on-surface-variant">
+          <span>{{ row.course_name }} · 上传者：{{ row.uploader_nickname }}</span>
+          <MStatusPill
+            icon-only
+            :badge="row.uploader_badge_kind"
+            :label="row.uploader_badge"
+            :role="row.uploader_role"
+          />
         </div>
       </template>
 
