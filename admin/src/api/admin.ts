@@ -9,6 +9,7 @@ import type {
   CourseImportItem,
   CourseShareScope,
   DashboardData,
+  HiddenCommentItem,
   Major,
   Material,
   Paged,
@@ -83,6 +84,24 @@ export function resolveReportAppeal(id: number, action: 'approve' | 'reject', ad
   return apiRequest<{ message: string; restored?: boolean }>(`/api/admin/reports/${id}/appeal`, {
     method: 'POST',
     body: JSON.stringify({ action, admin_note: adminNote }),
+  })
+}
+
+export function listHiddenComments(params: ListParams = {}) {
+  return apiRequest<Paged<HiddenCommentItem>>(`/api/admin/comments/moderation${toQuery(params)}`, {
+    signal: params.signal,
+  })
+}
+
+export function approveHiddenComment(id: number) {
+  return apiRequest<{ message: string }>(`/api/admin/comments/${id}/approve`, {
+    method: 'POST',
+  })
+}
+
+export function deleteComment(id: number) {
+  return apiRequest<{ message: string }>(`/api/comments/${id}`, {
+    method: 'DELETE',
   })
 }
 

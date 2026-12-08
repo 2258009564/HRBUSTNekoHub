@@ -67,6 +67,9 @@ export interface ReportItem {
   comment_id?: number | null
   comment_content?: string
   comment_status?: string
+  comment_auto_hide_immune?: boolean
+  comment_moderation_source?: string
+  comment_moderation_reason?: string
   comment_author_name?: string
   comment_author_badge?: string
   comment_author_badge_kind?: BadgeKind
@@ -87,6 +90,23 @@ export interface ReportItem {
   appeal_detail?: string
   appealed_at?: string | null
   appeal_note?: string
+  created_at: string
+}
+
+export interface HiddenCommentItem {
+  id: number
+  material_id: number
+  material_title: string
+  user_id: number
+  user_nickname: string
+  user_badge: string
+  user_badge_kind?: BadgeKind
+  user_role?: 'user' | 'admin'
+  content: string
+  moderation_source: string
+  moderation_reason: string
+  auto_hidden_at?: string | null
+  auto_hide_immune: boolean
   created_at: string
 }
 

@@ -51,6 +51,12 @@ type Config struct {
 	MaxUploadSizeBytes int64
 	DownloadURLTTL     time.Duration
 	BucketSeeds        []BucketSeed
+
+	CommentAutoHideThreshold int
+	ModerationAPIEnabled     bool
+	ModerationAPIBaseURL     string
+	ModerationAPIKey         string
+	ModerationAPIModel       string
 }
 
 // Load reads configuration from environment variables with sensible defaults.
@@ -66,6 +72,16 @@ func Load() (*Config, error) {
 	} else if dlTTLSec > 600 {
 		dlTTLSec = 600
 	}
+
+	autoHideThreshold := int(getEnvInt64("COMMENT_AUTO_HIDE_THRESHOLD", 3))
+	if autoHideThreshold < 0 {
+		autoHideThreshold = 0
+	}
+
+	modBaseURL := strings.TrimRight(strings.TrimSpace(os.Getenv("MODERATION_API_BASE_URL")), "/")
+	modAPIKey := strings.TrimSpace(os.Getenv("MODERATION_API_KEY"))
+	modModel := strings.TrimSpace(getEnv("MODERATION_API_MODEL", "gpt-4o-mini"))
+	modEnabled := getEnvBool("MODERATION_API_ENABLED", modBaseURL != "" && modAPIKey != "")
 
 	originsRaw := getEnv("CORS_ALLOW_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173,http://localhost:5174,http://127.0.0.1:5174")
 	var origins []string
@@ -103,8 +119,13 @@ func Load() (*Config, error) {
 		SMTPPassword:       os.Getenv("SMTP_PASSWORD"),
 		SMTPFrom:           strings.TrimSpace(os.Getenv("SMTP_FROM")),
 		SMTPFromName:       strings.TrimSpace(getEnv("SMTP_FROM_NAME", "喵喵枢纽 NekoHub")),
-		MaxUploadSizeBytes: maxMB * 1024 * 1024,
-		DownloadURLTTL:     time.Duration(dlTTLSec) * time.Second,
+		MaxUploadSizeBytes:       maxMB * 1024 * 1024,
+		DownloadURLTTL:           time.Duration(dlTTLSec) * time.Second,
+		CommentAutoHideThreshold: autoHideThreshold,
+		ModerationAPIEnabled:     modEnabled,
+		ModerationAPIBaseURL:     modBaseURL,
+		ModerationAPIKey:         modAPIKey,
+		ModerationAPIModel:       modModel,
 	}
 
 	seeds, err := parseBucketSeeds()

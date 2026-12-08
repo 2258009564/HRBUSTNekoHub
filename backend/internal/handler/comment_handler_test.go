@@ -186,3 +186,143 @@ func TestCommentReportAndCascadeDelete(t *testing.T) {
 		t.Fatal("expected pending comment report closed when comment deleted")
 	}
 }
+
+func TestVerifiedCommentPermissionAndAutoHideImmuneFlow(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatalf("open sqlite: %v", err)
+	}
+	if err := db.AutoMigrate(&model.User{}, &model.Major{}, &model.Material{}, &model.Comment{}, &model.CommentLike{}, &model.CommentFavorite{}, &model.Report{}); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+
+	author := model.User{Email: "author@test.com", PasswordHash: "x", Nickname: "作者", IsVerified: true, Role: model.RoleUser}
+	unverified := model.User{Email: "unv@test.com", PasswordHash: "x", Nickname: "未认证", IsVerified: false, Role: model.RoleUser}
+	r2 := model.User{Email: "r2@test.com", PasswordHash: "x", Nickname: "举报2", IsVerified: true, Role: model.RoleUser}
+	r3 := model.User{Email: "r3@test.com", PasswordHash: "x", Nickname: "举报3", IsVerified: true, Role: model.RoleUser}
+	admin := model.User{Email: "admin@test.com", PasswordHash: "x", Nickname: "管理员", IsVerified: true, Role: model.RoleAdmin}
+	for _, u := range []*model.User{&author, &unverified, &r2, &r3, &admin} {
+		db.Create(u)
+	}
+
+	major := model.Major{College: "计算机", Code: "CS", Name: "计科"}
+	db.Create(&major)
+	mat := model.Material{Title: "操作系统", MajorID: major.ID, CourseName: "OS", FileName: "os.pdf", FileExt: "PDF", BucketID: "b1", StorageKey: "k1", UploaderID: author.ID, Status: model.MaterialStatusActive}
+	db.Create(&mat)
+
+	cmtH := NewCommentHandler(db).WithModeration(nil, 3)
+	adminH := NewAdminHandler(db, nil, nil)
+
+	var current *model.User
+	r := gin.New()
+	r.Use(func(c *gin.Context) {
+		if current != nil {
+			c.Set(middleware.ContextUserKey, current)
+		}
+		c.Next()
+	})
+	r.GET("/materials/:id/comments", cmtH.ListByMaterial)
+	r.POST("/materials/:id/comments", middleware.VerifiedAndNotBannedComment(), cmtH.Create)
+	r.POST("/comments/:id/like", cmtH.ToggleLike)
+	r.POST("/comments/:id/report", cmtH.Report)
+	r.POST("/admin/reports/:id/resolve", middleware.AdminRequired(), adminH.ResolveReport)
+
+	// 1. Unverified user cannot post comment -> 403
+	current = &unverified
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, fmt.Sprintf("/materials/%d/comments", mat.ID), bytes.NewBufferString(`{"content":"未认证评论"}`))
+	req.Header.Set("Content-Type", "application/json")
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for unverified commenter, got %d body=%s", w.Code, w.Body.String())
+	}
+
+	// 2. Verified author posts comment -> 201
+	current = &author
+	w = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodPost, fmt.Sprintf("/materials/%d/comments", mat.ID), bytes.NewBufferString(`{"content":"正常评论"}`))
+	req.Header.Set("Content-Type", "application/json")
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("expected 201 for verified commenter, got %d body=%s", w.Code, w.Body.String())
+	}
+
+	var cmt model.Comment
+	db.First(&cmt)
+
+	// 3. Unverified user can still like and report
+	current = &unverified
+	w = httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodPost, fmt.Sprintf("/comments/%d/like", cmt.ID), nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected unverified user able to like, got %d", w.Code)
+	}
+
+	for _, reporter := range []*model.User{&unverified, &r2, &r3} {
+		current = reporter
+		w = httptest.NewRecorder()
+		req = httptest.NewRequest(http.MethodPost, fmt.Sprintf("/comments/%d/report", cmt.ID), bytes.NewBufferString(`{"reason_type":"spam"}`))
+		req.Header.Set("Content-Type", "application/json")
+		r.ServeHTTP(w, req)
+		if w.Code != http.StatusCreated {
+			t.Fatalf("report failed for %s: %d %s", reporter.Email, w.Code, w.Body.String())
+		}
+	}
+
+	// 4. After 3 reports, comment is hidden & only visible to author
+	db.First(&cmt, cmt.ID)
+	if cmt.Status != model.CommentStatusHidden {
+		t.Fatalf("expected comment status=hidden after 3 reports, got %s", cmt.Status)
+	}
+
+	// Other user sees 0 comments
+	current = &r2
+	w = httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, fmt.Sprintf("/materials/%d/comments", mat.ID), nil))
+	if strings.Contains(w.Body.String(), "正常评论") {
+		t.Fatalf("hidden comment should not be visible to other users: %s", w.Body.String())
+	}
+
+	// Author still sees own hidden comment
+	current = &author
+	w = httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, fmt.Sprintf("/materials/%d/comments", mat.ID), nil))
+	if !strings.Contains(w.Body.String(), "正常评论") {
+		t.Fatalf("hidden comment should remain visible to author: %s", w.Body.String())
+	}
+
+	// 5. Admin dismisses one report -> restores comment and sets AutoHideImmune = true
+	var firstRep model.Report
+	db.Where("comment_id = ?", cmt.ID).First(&firstRep)
+	current = &admin
+	w = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodPost, fmt.Sprintf("/admin/reports/%d/resolve", firstRep.ID), bytes.NewBufferString(`{"action":"dismiss"}`))
+	req.Header.Set("Content-Type", "application/json")
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("admin dismiss failed: %d %s", w.Code, w.Body.String())
+	}
+
+	db.First(&cmt, cmt.ID)
+	if cmt.Status != model.CommentStatusActive || !cmt.AutoHideImmune {
+		t.Fatalf("expected active & AutoHideImmune=true after dismiss, got status=%s immune=%v", cmt.Status, cmt.AutoHideImmune)
+	}
+
+	// 6. Re-reporting by another user does NOT auto-hide again
+	r4 := model.User{Email: "r4@test.com", PasswordHash: "x", Nickname: "举报4", IsVerified: true}
+	db.Create(&r4)
+	current = &r4
+	w = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodPost, fmt.Sprintf("/comments/%d/report", cmt.ID), bytes.NewBufferString(`{"reason_type":"spam"}`))
+	req.Header.Set("Content-Type", "application/json")
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("re-report failed: %d %s", w.Code, w.Body.String())
+	}
+
+	db.First(&cmt, cmt.ID)
+	if cmt.Status != model.CommentStatusActive {
+		t.Fatalf("expected immune comment to stay active on re-report, got %s", cmt.Status)
+	}
+}

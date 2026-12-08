@@ -5,6 +5,7 @@ import (
 	"errors"
 	"hrbust-nekohub/internal/middleware"
 	"hrbust-nekohub/internal/model"
+	"hrbust-nekohub/internal/moderation"
 	"hrbust-nekohub/internal/pkg/s3util"
 	"hrbust-nekohub/internal/verification"
 	"math"
@@ -661,6 +662,8 @@ func (h *AdminHandler) ListReports(c *gin.Context) {
 			matTitle = r.TargetTitle
 		}
 		var commentContent, commentStatus, commentAuthorName, commentAuthorBadge, commentAuthorBadgeKind, commentAuthorRole string
+		var commentAutoHideImmune bool
+		var commentModSource, commentModReason string
 		if r.Comment != nil {
 			commentContent = r.Comment.Content
 			commentStatus = r.Comment.Status
@@ -668,6 +671,9 @@ func (h *AdminHandler) ListReports(c *gin.Context) {
 			commentAuthorBadge = r.Comment.User.BadgeLabel()
 			commentAuthorBadgeKind = r.Comment.User.BadgeKind()
 			commentAuthorRole = r.Comment.User.Role
+			commentAutoHideImmune = r.Comment.AutoHideImmune
+			commentModSource = r.Comment.ModerationSource
+			commentModReason = r.Comment.ModerationReason
 		} else if effTarget == model.ReportTargetComment {
 			commentContent = r.TargetSnippet
 		}
@@ -682,6 +688,9 @@ func (h *AdminHandler) ListReports(c *gin.Context) {
 			"comment_id":                r.CommentID,
 			"comment_content":           commentContent,
 			"comment_status":            commentStatus,
+			"comment_auto_hide_immune":  commentAutoHideImmune,
+			"comment_moderation_source": commentModSource,
+			"comment_moderation_reason": commentModReason,
 			"comment_author_name":       commentAuthorName,
 			"comment_author_badge":      commentAuthorBadge,
 			"comment_author_badge_kind": commentAuthorBadgeKind,
@@ -798,8 +807,27 @@ func (h *AdminHandler) resolveSingleReport(ctx context.Context, rep *model.Repor
 			updates["appeal_status"] = model.AppealStatusApproved
 			updates["appeal_note"] = note
 		}
-		if err := h.db.WithContext(ctx).Model(rep).Updates(updates).Error; err != nil {
+		var restoredFromHidden bool
+		if err := h.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+			if err := tx.Model(rep).Updates(updates).Error; err != nil {
+				return err
+			}
+			if effTarget == model.ReportTargetComment && rep.CommentID != nil {
+				var comment model.Comment
+				if err := tx.First(&comment, *rep.CommentID).Error; err == nil {
+					restored, err := moderation.RestoreHiddenCommentTx(tx, &comment)
+					if err != nil {
+						return err
+					}
+					restoredFromHidden = restored
+				}
+			}
+			return nil
+		}); err != nil {
 			return "", err
+		}
+		if restoredFromHidden {
+			return "已驳回举报并恢复评论显示（已设为免自动隐藏）", nil
 		}
 		return "已驳回该举报", nil
 	default:
@@ -911,29 +939,34 @@ func (h *AdminHandler) ResolveAppeal(c *gin.Context) {
 			repUpdates["handled_by"] = admin.ID
 			repUpdates["handled_at"] = &now
 			repUpdates["admin_note"] = note
-		} else if rep.Status == model.ReportStatusResolvedDeleted && effTarget == model.ReportTargetComment && rep.CommentID != nil {
+		} else if effTarget == model.ReportTargetComment && rep.CommentID != nil {
 			var comment model.Comment
-			if err := tx.First(&comment, *rep.CommentID).Error; err == nil && comment.Status == model.CommentStatusDeleted {
-				// Restore comment only when its parent material is still active.
-				var mat model.Material
-				if err := tx.Select("id, status").First(&mat, comment.MaterialID).Error; err == nil && mat.Status == model.MaterialStatusActive {
-					if err := tx.Model(&model.Comment{}).Where("id = ?", comment.ID).Update("status", model.CommentStatusActive).Error; err != nil {
-						return err
-					}
-					if err := tx.Model(&model.Material{}).Where("id = ?", comment.MaterialID).
-						Update("comment_count", gorm.Expr("comment_count + 1")).Error; err != nil {
-						return err
-					}
-					if comment.RootID != nil {
-						if err := tx.Model(&model.Comment{}).Where("id = ?", *comment.RootID).
-							Update("reply_count", gorm.Expr("reply_count + 1")).Error; err != nil {
+			if err := tx.First(&comment, *rep.CommentID).Error; err == nil {
+				if err := tx.Model(&model.Comment{}).Where("id = ?", comment.ID).Update("auto_hide_immune", true).Error; err != nil {
+					return err
+				}
+				if rep.Status == model.ReportStatusResolvedDeleted && (comment.Status == model.CommentStatusDeleted || comment.Status == model.CommentStatusHidden) {
+					// Restore comment only when its parent material is still active.
+					var mat model.Material
+					if err := tx.Select("id, status").First(&mat, comment.MaterialID).Error; err == nil && mat.Status == model.MaterialStatusActive {
+						if err := tx.Model(&model.Comment{}).Where("id = ?", comment.ID).Update("status", model.CommentStatusActive).Error; err != nil {
 							return err
 						}
+						if err := tx.Model(&model.Material{}).Where("id = ?", comment.MaterialID).
+							Update("comment_count", gorm.Expr("comment_count + 1")).Error; err != nil {
+							return err
+						}
+						if comment.RootID != nil {
+							if err := tx.Model(&model.Comment{}).Where("id = ?", *comment.RootID).
+								Update("reply_count", gorm.Expr("reply_count + 1")).Error; err != nil {
+								return err
+							}
+						}
+						repUpdates["status"] = model.ReportStatusDismissed
+						repUpdates["handled_by"] = admin.ID
+						repUpdates["handled_at"] = &now
+						restoredComment = true
 					}
-					repUpdates["status"] = model.ReportStatusDismissed
-					repUpdates["handled_by"] = admin.ID
-					repUpdates["handled_at"] = &now
-					restoredComment = true
 				}
 			}
 		}
@@ -1696,4 +1729,99 @@ func (h *AdminHandler) BatchResolveReports(c *gin.Context) {
 		"failed":    failed,
 		"total":     len(req.IDs),
 	})
+}
+
+// ListHiddenComments lists comments currently in hidden status awaiting admin review.
+func (h *AdminHandler) ListHiddenComments(c *gin.Context) {
+	params := parseListParams(c, map[string]string{
+		"created_at":     "comments.created_at",
+		"auto_hidden_at": "comments.auto_hidden_at",
+	}, "auto_hidden_at")
+
+	query := h.db.Model(&model.Comment{}).
+		Where("status = ?", model.CommentStatusHidden).
+		Preload("User").
+		Preload("Material")
+
+	var total int64
+	if err := query.Count(&total).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "查询待审评论总数失败"})
+		return
+	}
+
+	var rows []model.Comment
+	if err := query.Order(params.Sort + " " + params.Order + ", comments.created_at DESC").
+		Offset((params.Page - 1) * params.PageSize).
+		Limit(params.PageSize).
+		Find(&rows).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "获取待审评论列表失败"})
+		return
+	}
+
+	items := make([]gin.H, 0, len(rows))
+	for i := range rows {
+		r := rows[i]
+		items = append(items, gin.H{
+			"id":                r.ID,
+			"material_id":       r.MaterialID,
+			"material_title":    r.Material.Title,
+			"user_id":           r.UserID,
+			"user_nickname":     r.User.Nickname,
+			"user_badge":        r.User.BadgeLabel(),
+			"user_badge_kind":   r.User.BadgeKind(),
+			"user_role":         r.User.Role,
+			"content":           r.Content,
+			"moderation_source": r.ModerationSource,
+			"moderation_reason": r.ModerationReason,
+			"auto_hidden_at":    r.AutoHiddenAt,
+			"auto_hide_immune":  r.AutoHideImmune,
+			"created_at":        r.CreatedAt,
+		})
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"items":     items,
+		"total":     total,
+		"page":      params.Page,
+		"page_size": params.PageSize,
+	})
+}
+
+// ApproveHiddenComment restores a hidden comment to active and marks it immune to auto-hiding.
+func (h *AdminHandler) ApproveHiddenComment(c *gin.Context) {
+	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
+	if err != nil || id == 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "无效的评论 ID"})
+		return
+	}
+
+	var comment model.Comment
+	if err := h.db.First(&comment, id).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			c.JSON(http.StatusNotFound, gin.H{"error": "评论不存在"})
+			return
+		}
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "查询评论失败"})
+		return
+	}
+
+	admin := middleware.CurrentUser(c)
+	now := time.Now()
+	if err := h.db.WithContext(c.Request.Context()).Transaction(func(tx *gorm.DB) error {
+		if _, err := moderation.RestoreHiddenCommentTx(tx, &comment); err != nil {
+			return err
+		}
+		return tx.Model(&model.Report{}).
+			Where("target_type = ? AND comment_id = ? AND status = ?", model.ReportTargetComment, comment.ID, model.ReportStatusPending).
+			Updates(map[string]any{
+				"status":     model.ReportStatusDismissed,
+				"handled_by": admin.ID,
+				"handled_at": &now,
+				"admin_note": "管理员审核放行，已恢复显示并设为免自动隐藏",
+			}).Error
+	}); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "放行评论失败"})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{"message": "已恢复评论显示并设为免自动隐藏"})
 }

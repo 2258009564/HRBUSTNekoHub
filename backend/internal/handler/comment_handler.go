@@ -2,8 +2,10 @@ package handler
 
 import (
 	"errors"
+	"fmt"
 	"hrbust-nekohub/internal/middleware"
 	"hrbust-nekohub/internal/model"
+	"hrbust-nekohub/internal/moderation"
 	"net/http"
 	"strconv"
 	"strings"
@@ -22,11 +24,26 @@ var allowedCommentReportReasons = map[string]bool{
 }
 
 type CommentHandler struct {
-	db *gorm.DB
+	db                *gorm.DB
+	modSvc            *moderation.Service
+	autoHideThreshold int
 }
 
 func NewCommentHandler(db *gorm.DB) *CommentHandler {
-	return &CommentHandler{db: db}
+	return &CommentHandler{db: db, autoHideThreshold: 3}
+}
+
+func (h *CommentHandler) WithModeration(modSvc *moderation.Service, threshold int) *CommentHandler {
+	h.modSvc = modSvc
+	h.autoHideThreshold = threshold
+	return h
+}
+
+func applyCommentVisibility(q *gorm.DB, user *model.User) *gorm.DB {
+	if user != nil {
+		return q.Where("(status = ? OR (status = ? AND user_id = ?))", model.CommentStatusActive, model.CommentStatusHidden, user.ID)
+	}
+	return q.Where("status = ?", model.CommentStatusActive)
 }
 
 type commentDTO struct {
@@ -43,8 +60,10 @@ type commentDTO struct {
 	ParentID        *uint        `json:"parent_id,omitempty"`
 	ReplyToUserID   *uint        `json:"reply_to_user_id,omitempty"`
 	ReplyToNickname string       `json:"reply_to_nickname,omitempty"`
-	Content         string       `json:"content"`
-	LikeCount       int64        `json:"like_count"`
+	Content          string       `json:"content"`
+	Status           string       `json:"status,omitempty"`
+	ModerationReason string       `json:"moderation_reason,omitempty"`
+	LikeCount        int64        `json:"like_count"`
 	ReplyCount      int64        `json:"reply_count"`
 	FavoriteCount   int64        `json:"favorite_count"`
 	ShareCount      int64        `json:"share_count"`
@@ -68,8 +87,10 @@ func toCommentDTO(c *model.Comment, uploaderID uint) commentDTO {
 		RootID:        c.RootID,
 		ParentID:      c.ParentID,
 		ReplyToUserID: c.ReplyToUserID,
-		Content:       c.Content,
-		LikeCount:     c.LikeCount,
+		Content:          c.Content,
+		Status:           c.Status,
+		ModerationReason: c.ModerationReason,
+		LikeCount:        c.LikeCount,
 		ReplyCount:    c.ReplyCount,
 		FavoriteCount: c.FavoriteCount,
 		ShareCount:    c.ShareCount,
@@ -134,8 +155,11 @@ func (h *CommentHandler) ListByMaterial(c *gin.Context) {
 	}
 	sortBy := strings.TrimSpace(c.DefaultQuery("sort", "hot"))
 
-	query := h.db.Model(&model.Comment{}).
-		Where("material_id = ? AND root_id IS NULL AND status = ?", mat.ID, model.CommentStatusActive)
+	user := middleware.CurrentUser(c)
+	query := applyCommentVisibility(
+		h.db.Model(&model.Comment{}).Where("material_id = ? AND root_id IS NULL", mat.ID),
+		user,
+	)
 
 	var total int64
 	if err := query.Count(&total).Error; err != nil {
@@ -167,7 +191,7 @@ func (h *CommentHandler) ListByMaterial(c *gin.Context) {
 
 	if len(rootIDs) > 0 {
 		var allReplies []model.Comment
-		_ = h.db.Where("root_id IN ? AND status = ?", rootIDs, model.CommentStatusActive).
+		_ = applyCommentVisibility(h.db.Where("root_id IN ?", rootIDs), user).
 			Preload("User").Preload("ReplyToUser").
 			Order("like_count DESC, created_at ASC").
 			Find(&allReplies).Error
@@ -211,8 +235,9 @@ func (h *CommentHandler) ListReplies(c *gin.Context) {
 		return
 	}
 
+	user := middleware.CurrentUser(c)
 	var root model.Comment
-	if err := h.db.Where("id = ? AND status = ?", rootID, model.CommentStatusActive).First(&root).Error; err != nil {
+	if err := applyCommentVisibility(h.db.Where("id = ?", rootID), user).First(&root).Error; err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "评论不存在或已被删除"})
 		return
 	}
@@ -229,8 +254,10 @@ func (h *CommentHandler) ListReplies(c *gin.Context) {
 		pageSize = 20
 	}
 
-	query := h.db.Model(&model.Comment{}).
-		Where("root_id = ? AND status = ?", root.ID, model.CommentStatusActive)
+	query := applyCommentVisibility(
+		h.db.Model(&model.Comment{}).Where("root_id = ?", root.ID),
+		user,
+	)
 
 	var total int64
 	if err := query.Count(&total).Error; err != nil {
@@ -311,6 +338,23 @@ func (h *CommentHandler) Create(c *gin.Context) {
 		Status:     model.CommentStatusActive,
 	}
 
+	if h.modSvc != nil {
+		outcome := h.modSvc.EvaluateBeforeCreate(c.Request.Context(), content)
+		switch outcome.Decision {
+		case moderation.DecisionReject:
+			c.JSON(http.StatusBadRequest, gin.H{
+				"error": fmt.Sprintf("评论未通过安全审核（%s），无法发送", outcome.Reason),
+			})
+			return
+		case moderation.DecisionHide:
+			now := time.Now()
+			comment.Status = model.CommentStatusHidden
+			comment.ModerationSource = "auto_api"
+			comment.ModerationReason = outcome.Reason
+			comment.AutoHiddenAt = &now
+		}
+	}
+
 	if req.ParentID != nil && *req.ParentID > 0 {
 		var parent model.Comment
 		if err := h.db.Preload("User").
@@ -336,14 +380,16 @@ func (h *CommentHandler) Create(c *gin.Context) {
 		if err := tx.Create(&comment).Error; err != nil {
 			return err
 		}
-		if err := tx.Model(&model.Material{}).Where("id = ?", mat.ID).
-			Update("comment_count", gorm.Expr("comment_count + 1")).Error; err != nil {
-			return err
-		}
-		if comment.RootID != nil {
-			if err := tx.Model(&model.Comment{}).Where("id = ?", *comment.RootID).
-				Update("reply_count", gorm.Expr("reply_count + 1")).Error; err != nil {
+		if comment.Status == model.CommentStatusActive {
+			if err := tx.Model(&model.Material{}).Where("id = ?", mat.ID).
+				Update("comment_count", gorm.Expr("comment_count + 1")).Error; err != nil {
 				return err
+			}
+			if comment.RootID != nil {
+				if err := tx.Model(&model.Comment{}).Where("id = ?", *comment.RootID).
+					Update("reply_count", gorm.Expr("reply_count + 1")).Error; err != nil {
+					return err
+				}
 			}
 		}
 		return nil
@@ -363,40 +409,50 @@ func softDeleteCommentTx(tx *gorm.DB, comment *model.Comment, handledBy uint, re
 	now := time.Now()
 	affectedIDs := []uint{comment.ID}
 
-	if comment.Status == model.CommentStatusActive {
+	if comment.Status == model.CommentStatusActive || comment.Status == model.CommentStatusHidden {
+		prevStatus := comment.Status
 		res := tx.Model(&model.Comment{}).
-			Where("id = ? AND status = ?", comment.ID, model.CommentStatusActive).
+			Where("id = ? AND status = ?", comment.ID, prevStatus).
 			Update("status", model.CommentStatusDeleted)
 		if res.Error != nil {
 			return res.Error
 		}
 		if res.RowsAffected > 0 {
-			decrement := int64(1)
+			var decrement int64
+			if prevStatus == model.CommentStatusActive {
+				decrement = 1
+			}
 			if comment.RootID == nil {
 				var childIDs []uint
 				if err := tx.Model(&model.Comment{}).
-					Where("root_id = ? AND status = ?", comment.ID, model.CommentStatusActive).
+					Where("root_id = ? AND status IN ?", comment.ID, []string{model.CommentStatusActive, model.CommentStatusHidden}).
 					Pluck("id", &childIDs).Error; err != nil {
 					return err
 				}
 				if len(childIDs) > 0 {
-					if err := tx.Model(&model.Comment{}).
+					var activeChildCount int64
+					_ = tx.Model(&model.Comment{}).
 						Where("id IN ? AND status = ?", childIDs, model.CommentStatusActive).
+						Count(&activeChildCount).Error
+					if err := tx.Model(&model.Comment{}).
+						Where("id IN ? AND status IN ?", childIDs, []string{model.CommentStatusActive, model.CommentStatusHidden}).
 						Update("status", model.CommentStatusDeleted).Error; err != nil {
 						return err
 					}
-					decrement += int64(len(childIDs))
+					decrement += activeChildCount
 					affectedIDs = append(affectedIDs, childIDs...)
 				}
-			} else {
+			} else if prevStatus == model.CommentStatusActive {
 				if err := tx.Model(&model.Comment{}).Where("id = ?", *comment.RootID).
 					Update("reply_count", gorm.Expr("CASE WHEN reply_count > 1 THEN reply_count - 1 ELSE 0 END")).Error; err != nil {
 					return err
 				}
 			}
-			if err := tx.Model(&model.Material{}).Where("id = ?", comment.MaterialID).
-				Update("comment_count", gorm.Expr("CASE WHEN comment_count > ? THEN comment_count - ? ELSE 0 END", decrement, decrement)).Error; err != nil {
-				return err
+			if decrement > 0 {
+				if err := tx.Model(&model.Material{}).Where("id = ?", comment.MaterialID).
+					Update("comment_count", gorm.Expr("CASE WHEN comment_count > ? THEN comment_count - ? ELSE 0 END", decrement, decrement)).Error; err != nil {
+					return err
+				}
 			}
 		}
 	}
@@ -497,7 +553,26 @@ func (h *CommentHandler) Report(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "提交举报失败"})
 		return
 	}
-	c.JSON(http.StatusCreated, gin.H{"message": "举报已提交，感谢反馈", "report_id": report.ID})
+
+	autoHidden := false
+	if !comment.AutoHideImmune && h.autoHideThreshold > 0 {
+		var distinctReporters int64
+		if err := h.db.Model(&model.Report{}).
+			Where("target_type = ? AND comment_id = ? AND status = ?", model.ReportTargetComment, comment.ID, model.ReportStatusPending).
+			Distinct("reporter_id").
+			Count(&distinctReporters).Error; err == nil && distinctReporters >= int64(h.autoHideThreshold) {
+			reason := fmt.Sprintf("收到 %d 名用户举报，已自动隐藏等待审核", distinctReporters)
+			if err := moderation.HideCommentTx(h.db, comment.ID, "report_threshold", reason); err == nil {
+				autoHidden = true
+			}
+		}
+	}
+
+	c.JSON(http.StatusCreated, gin.H{
+		"message":     "举报已提交，感谢反馈",
+		"report_id":   report.ID,
+		"auto_hidden": autoHidden,
+	})
 }
 
 func (h *CommentHandler) ToggleLike(c *gin.Context) {

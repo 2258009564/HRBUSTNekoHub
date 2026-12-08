@@ -162,6 +162,8 @@ export interface CommentItem {
   reply_to_user_id?: number
   reply_to_nickname?: string
   content: string
+  status?: 'active' | 'hidden' | 'deleted'
+  moderation_reason?: string
   like_count: number
   reply_count: number
   favorite_count: number
@@ -179,6 +181,8 @@ export interface FavoriteCommentItem {
   user_nickname: string
   user_badge: string
   content: string
+  status?: 'active' | 'hidden' | 'deleted'
+  moderation_reason?: string
   like_count: number
   favorite_count: number
   created_at: string

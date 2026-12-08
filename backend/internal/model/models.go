@@ -26,6 +26,7 @@ const (
 	AppealStatusRejected = "rejected"
 
 	CommentStatusActive  = "active"
+	CommentStatusHidden  = "hidden"
 	CommentStatusDeleted = "deleted"
 
 	BadgeVerified       = "verified"
@@ -259,9 +260,13 @@ type Comment struct {
 	ReplyCount    int64     `gorm:"not null;default:0" json:"reply_count"`
 	FavoriteCount int64     `gorm:"not null;default:0" json:"favorite_count"`
 	ShareCount    int64     `gorm:"not null;default:0" json:"share_count"`
-	Status        string    `gorm:"index;size:16;not null;default:active" json:"status"`
-	CreatedAt     time.Time `gorm:"index" json:"created_at"`
-	UpdatedAt     time.Time `json:"updated_at"`
+	Status           string     `gorm:"index;size:16;not null;default:active" json:"status"`
+	AutoHideImmune   bool       `gorm:"not null;default:false" json:"auto_hide_immune"`
+	ModerationSource string     `gorm:"size:32;not null;default:''" json:"moderation_source,omitempty"`
+	ModerationReason string     `gorm:"size:255;not null;default:''" json:"moderation_reason,omitempty"`
+	AutoHiddenAt     *time.Time `json:"auto_hidden_at,omitempty"`
+	CreatedAt        time.Time  `gorm:"index" json:"created_at"`
+	UpdatedAt        time.Time  `json:"updated_at"`
 }
 
 // CommentLike records a user's like on a comment.

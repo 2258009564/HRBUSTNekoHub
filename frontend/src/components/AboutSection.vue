@@ -270,6 +270,35 @@ onMounted(() => {
       </div>
     </MCard>
 
+    <!-- 5. 底部小标签：非官方标识与服务器位置 -->
+    <div class="flex flex-wrap items-center justify-start gap-2 pt-1">
+      <span class="inline-flex items-center gap-1.5 rounded-full border border-outline-variant/60 bg-surface-container-low px-3 py-1 typescale-label-md text-on-surface-variant">
+        <span class="inline-flex h-4 w-4 shrink-0 overflow-hidden rounded-full border border-outline-variant/60 bg-white">
+          <img
+            src="/HRBUST.png"
+            alt="哈尔滨理工大学"
+            width="32"
+            height="32"
+            class="h-full w-full object-cover"
+          />
+        </span>
+        <span>哈尔滨理工大学非官方平台</span>
+      </span>
+
+      <span class="inline-flex items-center gap-1.5 rounded-full border border-outline-variant/60 bg-surface-container-low px-3 py-1 typescale-label-md text-on-surface-variant">
+        <span class="inline-flex h-4 w-4 shrink-0 overflow-hidden rounded-full border border-outline-variant/60 bg-surface">
+          <img
+            src="/hk.svg"
+            alt="香港特别行政区"
+            width="32"
+            height="32"
+            class="h-full w-full object-cover"
+          />
+        </span>
+        <span>服务器位于香港特别行政区</span>
+      </span>
+    </div>
+
     <LegalDocDialog
       v-model:open="legalDialogOpen"
       :kind="legalDialogKind"

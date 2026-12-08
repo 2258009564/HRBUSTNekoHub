@@ -72,6 +72,21 @@ func NotBanned() gin.HandlerFunc {
 
 // VerifiedAndNotBanned ensures the authenticated user is verified and not banned (required for uploads).
 func VerifiedAndNotBanned() gin.HandlerFunc {
+	return requireVerifiedAndNotBanned(
+		"你的账号已被禁言，无法上传资料或新增分类，但仍可正常下载",
+		"上传资料需要先完成校园身份认证，请前往个人中心完成认证后再试",
+	)
+}
+
+// VerifiedAndNotBannedComment ensures the authenticated user is verified and not banned before posting comments.
+func VerifiedAndNotBannedComment() gin.HandlerFunc {
+	return requireVerifiedAndNotBanned(
+		"你的账号已被禁言，暂时无法发表评论",
+		"发表评论需要先完成校园身份认证，请前往个人中心完成认证后再试",
+	)
+}
+
+func requireVerifiedAndNotBanned(bannedMsg, unverifiedMsg string) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		user := CurrentUser(c)
 		if user == nil {
@@ -79,11 +94,11 @@ func VerifiedAndNotBanned() gin.HandlerFunc {
 			return
 		}
 		if user.IsBanned {
-			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "你的账号已被禁言，无法上传资料或新增分类，但仍可正常下载"})
+			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": bannedMsg})
 			return
 		}
 		if !user.IsVerified {
-			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "上传资料需要先完成校园身份认证，请前往个人中心完成认证后再试"})
+			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": unverifiedMsg})
 			return
 		}
 		c.Next()

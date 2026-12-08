@@ -4,6 +4,7 @@ import (
 	"hrbust-nekohub/internal/config"
 	"hrbust-nekohub/internal/handler"
 	"hrbust-nekohub/internal/middleware"
+	"hrbust-nekohub/internal/moderation"
 	"hrbust-nekohub/internal/pkg/mailer"
 	"hrbust-nekohub/internal/pkg/s3util"
 	"hrbust-nekohub/internal/verification"
@@ -25,13 +26,19 @@ func New(db *gorm.DB, cfg *config.Config, m *mailer.Mailer, pool *s3util.Pool) *
 		mailSender = m
 	}
 	verifySvc := verification.NewService(db, cfg.StudentIDHashSalt, mailSender)
+	modSvc := moderation.NewService(db, moderation.Config{
+		Enabled: cfg.ModerationAPIEnabled,
+		BaseURL: cfg.ModerationAPIBaseURL,
+		APIKey:  cfg.ModerationAPIKey,
+		Model:   cfg.ModerationAPIModel,
+	})
 
 	authH := handler.NewAuthHandler(db, cfg, m, pool)
 	verifyH := handler.NewVerificationHandler(verifySvc)
 	catalogH := handler.NewCatalogHandler(db)
 	matH := handler.NewMaterialHandler(db, cfg, pool)
 	colH := handler.NewCollectionHandler(db, matH)
-	cmtH := handler.NewCommentHandler(db)
+	cmtH := handler.NewCommentHandler(db).WithModeration(modSvc, cfg.CommentAutoHideThreshold)
 	appealH := handler.NewAppealHandler(db)
 	adminH := handler.NewAdminHandler(db, pool, verifySvc)
 
@@ -106,9 +113,9 @@ func New(db *gorm.DB, cfg *config.Config, m *mailer.Mailer, pool *s3util.Pool) *
 			authed.POST("/comments/:id/report", cmtH.Report)
 			authed.DELETE("/comments/:id", cmtH.Delete)
 
-			// Not banned required for posting comments/replies
+			// Verified & Not Banned required for posting comments/replies
 			commenters := authed.Group("")
-			commenters.Use(middleware.NotBanned())
+			commenters.Use(middleware.VerifiedAndNotBannedComment())
 			{
 				commenters.POST("/materials/:id/comments", cmtH.Create)
 			}
@@ -140,6 +147,8 @@ func New(db *gorm.DB, cfg *config.Config, m *mailer.Mailer, pool *s3util.Pool) *
 				admin.POST("/reports/:id/resolve", adminH.ResolveReport)
 				admin.POST("/reports/:id/appeal", adminH.ResolveAppeal)
 				admin.POST("/reports/batch-resolve", adminH.BatchResolveReports)
+				admin.GET("/comments/moderation", adminH.ListHiddenComments)
+				admin.POST("/comments/:id/approve", adminH.ApproveHiddenComment)
 				admin.GET("/users", adminH.ListUsers)
 				admin.PATCH("/users/:id/verify", adminH.SetUserVerified)
 				admin.PATCH("/users/:id/featured-author", adminH.SetUserFeaturedAuthor)

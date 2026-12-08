@@ -209,8 +209,26 @@ function requireLogin(): boolean {
   return false
 }
 
+function requireVerifiedForComment(): boolean {
+  if (!requireLogin()) return false
+  if (auth.user?.is_banned) {
+    snackbar.error('你的账号已被禁言，暂时无法发表评论')
+    return false
+  }
+  if (!auth.user?.is_verified) {
+    snackbar.show('发表评论需要先完成校园身份认证，点赞/收藏/举报可正常使用')
+    return false
+  }
+  return true
+}
+
+function goVerify() {
+  emit('update:open', false)
+  router.push('/profile')
+}
+
 function startReply(rootId: number, target: CommentItem) {
-  if (!requireLogin()) return
+  if (!requireVerifiedForComment()) return
   replyTarget.value = {
     rootId,
     parentId: target.id,
@@ -220,7 +238,7 @@ function startReply(rootId: number, target: CommentItem) {
 }
 
 async function submitComment() {
-  if (!props.material || !requireLogin()) return
+  if (!props.material || !requireVerifiedForComment()) return
   const content = draft.value.trim()
   if (!content) return
   submitting.value = true
@@ -236,13 +254,16 @@ async function submitComment() {
       },
     )
     const created = res.item
+    const isHidden = created.status === 'hidden'
     if (!replyTarget.value) {
       comments.value.unshift(created)
       total.value += 1
     } else {
       const root = comments.value.find((c) => c.id === replyTarget.value!.rootId)
       if (root) {
-        root.reply_count += 1
+        if (!isHidden) {
+          root.reply_count += 1
+        }
         if (expandedReplies.value[root.id]) {
           expandedReplies.value[root.id]!.push(created)
         } else if ((root.preview_replies?.length ?? 0) < 2) {
@@ -252,10 +273,12 @@ async function submitComment() {
         }
       }
     }
-    emit('commentCountChanged', props.material.id, 1)
+    if (!isHidden) {
+      emit('commentCountChanged', props.material.id, 1)
+    }
     draft.value = ''
     replyTarget.value = null
-    snackbar.show('评论已发布')
+    snackbar.show(isHidden ? '评论已提交，因审核结果格式异常暂仅自己可见，等待管理员复核' : '评论已发布')
   } catch (e) {
     snackbar.error((e as Error).message || '发表评论失败')
   } finally {
@@ -469,6 +492,7 @@ function visibleReplies(root: CommentItem): CommentItem[] {
                   :role="item.user_role"
                 />
                 <MTag v-if="item.is_uploader" label="作者" tone="primary" />
+                <MTag v-if="item.status === 'hidden'" label="仅自己可见 · 审核中" tone="warning" />
               </div>
               <p class="mt-1.5 whitespace-pre-wrap break-words typescale-body-md text-on-surface">
                 {{ item.content }}
@@ -556,6 +580,7 @@ function visibleReplies(root: CommentItem): CommentItem[] {
                       :role="reply.user_role"
                     />
                     <MTag v-if="reply.is_uploader" label="作者" tone="primary" />
+                    <MTag v-if="reply.status === 'hidden'" label="仅自己可见 · 审核中" tone="warning" />
                     <template v-if="reply.reply_to_nickname">
                       <span class="text-on-surface-variant">回复</span>
                       <span class="text-primary">@{{ reply.reply_to_nickname }}</span>
@@ -635,6 +660,15 @@ function visibleReplies(root: CommentItem): CommentItem[] {
       <!-- 底部输入区（无上方分割线；发送按钮内置于输入框右侧；多行时自动上下换行） -->
       <div class="space-y-2 pt-1 pb-[env(safe-area-inset-bottom)]">
         <div
+          v-if="auth.isLoggedIn && !auth.user?.is_verified"
+          class="flex items-center justify-between gap-2 rounded-2xl border border-outline-variant/70 bg-surface-container px-3.5 py-2.5 typescale-body-sm text-on-surface-variant"
+        >
+          <span>完成校园身份认证后即可发表评论（可正常点赞、收藏和举报）</span>
+          <MButton variant="tonal" size="xs" @click="goVerify">去认证</MButton>
+        </div>
+
+        <template v-else>
+        <div
           v-if="replyTarget"
           class="flex items-center justify-between rounded-xl bg-surface-container px-3 py-1.5 typescale-label-md text-on-surface-variant"
         >
@@ -678,6 +712,7 @@ function visibleReplies(root: CommentItem): CommentItem[] {
             </MButton>
           </div>
         </div>
+        </template>
       </div>
     </div>
 

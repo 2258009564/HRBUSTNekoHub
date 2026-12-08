@@ -1,7 +1,10 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
 import {
+  approveHiddenComment,
   batchResolveReports,
+  deleteComment,
+  listHiddenComments,
   listReports,
   resolveReport,
   resolveReportAppeal,
@@ -22,10 +25,16 @@ import {
   useSnackbar,
   type MDataTableColumn,
 } from '../m3'
-import type { BatchResult, ReportItem } from '../types'
+import type { BatchResult, HiddenCommentItem, ReportItem } from '../types'
 import { formatDateTime } from '../utils/format'
 
 const snackbar = useSnackbar()
+
+const viewMode = ref<'reports' | 'hidden_comments'>('reports')
+const viewModeOptions = [
+  { value: 'reports', label: '举报审核' },
+  { value: 'hidden_comments', label: '自动隐藏评论' },
+]
 
 const targetFilter = ref<'' | 'material' | 'comment'>('')
 const appealFilter = ref<'' | 'has_appeal' | 'pending'>('')
@@ -37,6 +46,51 @@ const list = usePagedList<ReportItem>(listReports, {
   }),
   onError: (error) => snackbar.error((error as Error).message || '加载举报列表失败'),
 })
+
+const hiddenList = usePagedList<HiddenCommentItem>(listHiddenComments, {
+  onError: (error) => snackbar.error((error as Error).message || '加载自动隐藏评论失败'),
+})
+
+const hiddenColumns: MDataTableColumn[] = [
+  { key: 'content', label: '隐藏评论内容' },
+  { key: 'user_nickname', label: '评论作者', width: '180px' },
+  { key: 'moderation_source', label: '隐藏原因', width: '240px' },
+  { key: 'auto_hidden_at', label: '隐藏时间', sortable: true, width: '168px' },
+]
+
+const MODERATION_SOURCE_LABELS: Record<string, string> = {
+  report_threshold: '多人举报触发',
+  auto_api: 'AI 自动审核',
+}
+
+function switchViewMode(next: 'reports' | 'hidden_comments') {
+  viewMode.value = next
+  if (next === 'hidden_comments') {
+    hiddenList.load()
+  } else {
+    list.load()
+  }
+}
+
+async function handleApproveHidden(row: HiddenCommentItem) {
+  try {
+    const res = await approveHiddenComment(row.id)
+    snackbar.show(res.message)
+    await hiddenList.refresh()
+  } catch (error) {
+    snackbar.error((error as Error).message || '放行失败')
+  }
+}
+
+async function handleDeleteHidden(row: HiddenCommentItem) {
+  try {
+    const res = await deleteComment(row.id)
+    snackbar.show(res.message)
+    await hiddenList.refresh()
+  } catch (error) {
+    snackbar.error((error as Error).message || '删除失败')
+  }
+}
 
 const selected = ref<(string | number)[]>([])
 const confirm = ref<{
@@ -217,6 +271,17 @@ onMounted(() => list.load())
 
 <template>
   <div class="space-y-4">
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <MSegmentedButton
+        :model-value="viewMode"
+        :items="viewModeOptions"
+        density="compact"
+        aria-label="审核视图切换"
+        @update:model-value="switchViewMode($event as 'reports' | 'hidden_comments')"
+      />
+    </div>
+
+    <template v-if="viewMode === 'reports'">
     <MDataTableToolbar title="举报审核" :count="list.total.value" :selected-count="selected.length">
       <template #filters>
         <MSegmentedButton
@@ -284,6 +349,16 @@ onMounted(() => list.load())
           />
           <MStatusPill :meta="resolveReportStatus(row.status)" />
           <MTag
+            v-if="row.target_type === 'comment' && row.comment_status === 'hidden'"
+            label="已自动隐藏"
+            tone="warning"
+          />
+          <MTag
+            v-if="row.target_type === 'comment' && row.comment_auto_hide_immune"
+            label="免自动隐藏"
+            tone="primary"
+          />
+          <MTag
             v-if="row.appeal_status && APPEAL_STATUS_META[row.appeal_status]"
             :label="APPEAL_STATUS_META[row.appeal_status]!.label"
             :tone="APPEAL_STATUS_META[row.appeal_status]!.tone"
@@ -298,6 +373,9 @@ onMounted(() => list.load())
           </p>
           <div class="mt-1 typescale-body-sm text-on-surface-variant">
             所属资料：{{ row.material_title || `#${row.material_id}` }} · {{ row.material_course }}
+          </div>
+          <div v-if="row.comment_moderation_reason" class="mt-1 typescale-body-sm text-warning">
+            自动处理说明：{{ row.comment_moderation_reason }}
           </div>
         </template>
         <template v-else>
@@ -372,7 +450,7 @@ onMounted(() => list.load())
             icon="check"
             @click="askResolve([row.id], 'dismiss', row as ReportItem)"
           >
-            驳回
+            {{ row.target_type === 'comment' && row.comment_status === 'hidden' ? '恢复显示并驳回' : '驳回' }}
           </MButton>
         </div>
         <div v-else-if="row.appeal_status === 'pending'" class="flex justify-end gap-1">
@@ -406,6 +484,83 @@ onMounted(() => list.load())
       :page-count="list.pageCount.value"
       @update:page="list.setPage($event)"
     />
+    </template>
+
+    <template v-else>
+      <MDataTableToolbar title="自动隐藏待审评论" :count="hiddenList.total.value" />
+      <MDataTable
+        :rows="hiddenList.items.value"
+        :columns="hiddenColumns"
+        :loading="hiddenList.loading.value"
+        :sort-by="hiddenList.sortBy.value"
+        :sort-order="hiddenList.order.value"
+        empty-title="暂无自动隐藏评论"
+        empty-description="当前没有待人工复核的隐藏评论"
+        aria-label="自动隐藏评论列表"
+        @sort="hiddenList.setSort($event.key, $event.order)"
+      >
+        <template #cell-content="{ row }">
+          <p class="line-clamp-3 rounded-xs bg-surface-container-high px-2.5 py-1.5 typescale-body-md text-on-surface">
+            {{ row.content }}
+          </p>
+          <div class="mt-1 typescale-body-sm text-on-surface-variant">
+            所属资料：{{ row.material_title || `#${row.material_id}` }}
+          </div>
+        </template>
+
+        <template #cell-user_nickname="{ row }">
+          <div class="flex flex-wrap items-center gap-2">
+            <span>{{ row.user_nickname }}</span>
+            <MStatusPill :badge="row.user_badge_kind" :label="row.user_badge" :role="row.user_role" />
+          </div>
+        </template>
+
+        <template #cell-moderation_source="{ row }">
+          <div class="space-y-1">
+            <MTag
+              :label="MODERATION_SOURCE_LABELS[row.moderation_source] ?? (row.moderation_source || '自动隐藏')"
+              tone="warning"
+            />
+            <p v-if="row.moderation_reason" class="typescale-body-sm text-on-surface-variant">
+              {{ row.moderation_reason }}
+            </p>
+          </div>
+        </template>
+
+        <template #cell-auto_hidden_at="{ row }">
+          {{ formatDateTime(row.auto_hidden_at || row.created_at) }}
+        </template>
+
+        <template #row-actions="{ row }">
+          <div class="flex justify-end gap-1">
+            <MButton
+              variant="tonal"
+              size="s"
+              icon="check"
+              @click="handleApproveHidden(row as HiddenCommentItem)"
+            >
+              放行恢复
+            </MButton>
+            <MButton
+              variant="text"
+              size="s"
+              tone="error"
+              icon="delete"
+              @click="handleDeleteHidden(row as HiddenCommentItem)"
+            >
+              确认删除
+            </MButton>
+          </div>
+        </template>
+      </MDataTable>
+
+      <MPagination
+        v-if="hiddenList.pageCount.value > 1"
+        :page="hiddenList.page.value"
+        :page-count="hiddenList.pageCount.value"
+        @update:page="hiddenList.setPage($event)"
+      />
+    </template>
 
     <MDialog
       v-model:open="confirm.open"
