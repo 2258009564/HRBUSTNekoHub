@@ -8,6 +8,7 @@ import (
 	"hrbust-nekohub/internal/pkg/mailer"
 	"hrbust-nekohub/internal/pkg/s3util"
 	"hrbust-nekohub/internal/verification"
+	"log"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
@@ -26,12 +27,19 @@ func New(db *gorm.DB, cfg *config.Config, m *mailer.Mailer, pool *s3util.Pool) *
 		mailSender = m
 	}
 	verifySvc := verification.NewService(db, cfg.StudentIDHashSalt, mailSender)
+	verifySvc.ConfigureSSO(cfg.BetterHRBUSTPublicKey, cfg.BetterHRBUSTExpectedAud)
 	modSvc := moderation.NewService(db, moderation.Config{
 		Enabled: cfg.ModerationAPIEnabled,
 		BaseURL: cfg.ModerationAPIBaseURL,
 		APIKey:  cfg.ModerationAPIKey,
 		Model:   cfg.ModerationAPIModel,
 	})
+	if modSvc.IsEnabled() {
+		log.Printf("AI moderation enabled (model=%s, base_url=%s)", cfg.ModerationAPIModel, cfg.ModerationAPIBaseURL)
+	} else {
+		log.Printf("AI moderation disabled (MODERATION_API_ENABLED=%v, base_url_set=%v, api_key_set=%v)",
+			cfg.ModerationAPIEnabled, cfg.ModerationAPIBaseURL != "", cfg.ModerationAPIKey != "")
+	}
 
 	authH := handler.NewAuthHandler(db, cfg, m, pool)
 	verifyH := handler.NewVerificationHandler(verifySvc)

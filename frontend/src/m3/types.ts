@@ -48,6 +48,7 @@ export interface MTabItem {
   value: string | number
   label: string
   icon?: string
+  iconUrl?: string
   badge?: number | string
   disabled?: boolean
 }

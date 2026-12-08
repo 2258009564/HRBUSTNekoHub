@@ -176,7 +176,10 @@ func writeVerificationError(c *gin.Context, err error) {
 		errors.Is(err, verification.ErrUnknownMethod),
 		errors.Is(err, verification.ErrCodeInvalidOrExpired),
 		errors.Is(err, verification.ErrCodeMismatch),
-		errors.Is(err, verification.ErrEmptyCode):
+		errors.Is(err, verification.ErrEmptyCode),
+		errors.Is(err, verification.ErrSSOTokenMissing),
+		errors.Is(err, verification.ErrSSOTokenInvalid),
+		errors.Is(err, verification.ErrSSOTokenExpired):
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 	case errors.Is(err, verification.ErrUserNotFound):
 		c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
@@ -185,7 +188,8 @@ func writeVerificationError(c *gin.Context, err error) {
 	case errors.Is(err, verification.ErrAlreadyVerified),
 		errors.Is(err, verification.ErrStudentIDAlreadyBound),
 		errors.Is(err, verification.ErrStudentIDLockedByBanned),
-		errors.Is(err, verification.ErrBannedUserLocked):
+		errors.Is(err, verification.ErrBannedUserLocked),
+		errors.Is(err, verification.ErrSSOTokenReplayed):
 		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
 	case errors.Is(err, verification.ErrRateLimited):
 		c.JSON(http.StatusTooManyRequests, gin.H{"error": err.Error()})

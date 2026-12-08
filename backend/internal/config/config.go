@@ -57,6 +57,9 @@ type Config struct {
 	ModerationAPIBaseURL     string
 	ModerationAPIKey         string
 	ModerationAPIModel       string
+
+	BetterHRBUSTPublicKey   string
+	BetterHRBUSTExpectedAud string
 }
 
 // Load reads configuration from environment variables with sensible defaults.
@@ -126,6 +129,8 @@ func Load() (*Config, error) {
 		ModerationAPIBaseURL:     modBaseURL,
 		ModerationAPIKey:         modAPIKey,
 		ModerationAPIModel:       modModel,
+		BetterHRBUSTPublicKey:    strings.TrimSpace(os.Getenv("BETTERHRBUST_SSO_PUBLIC_KEY")),
+		BetterHRBUSTExpectedAud:  strings.TrimSpace(getEnv("BETTERHRBUST_SSO_AUDIENCE", "hrbust-nekohub")),
 	}
 
 	seeds, err := parseBucketSeeds()

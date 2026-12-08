@@ -19,6 +19,7 @@ type Service struct {
 	providers map[string]VerificationProvider
 	order     []string
 	edu       *EduEmailProvider
+	sso       *SSOProvider
 }
 
 func NewService(db *gorm.DB, salt string, mailer MailSender) *Service {
@@ -29,11 +30,20 @@ func NewService(db *gorm.DB, salt string, mailer MailSender) *Service {
 		providers: make(map[string]VerificationProvider),
 	}
 	edu := NewEduEmailProvider(salt, mailer, func() time.Time { return s.now() })
+	sso := NewSSOProvider("", "", func() time.Time { return s.now() })
 	s.edu = edu
+	s.sso = sso
 	s.RegisterProvider(edu)
-	s.RegisterProvider(&SSOProvider{})
+	s.RegisterProvider(sso)
 	s.RegisterProvider(&ManualProvider{})
 	return s
+}
+
+// ConfigureSSO sets the Ed25519 public key and expected audience for BetterHRBUST Desktop SSO tokens.
+func (s *Service) ConfigureSSO(pubKeyB64, expectedAud string) {
+	sso := NewSSOProvider(pubKeyB64, expectedAud, func() time.Time { return s.now() })
+	s.sso = sso
+	s.RegisterProvider(sso)
 }
 
 // SetClock overrides the clock used for timestamps and TTL checks (intended for tests).
@@ -44,6 +54,9 @@ func (s *Service) SetClock(fn func() time.Time) {
 	s.now = fn
 	if s.edu != nil {
 		s.edu.now = fn
+	}
+	if s.sso != nil {
+		s.sso.now = fn
 	}
 }
 

@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { apiRequest } from '../api/client'
 import {
   MBanner,
@@ -16,6 +17,8 @@ import type { User, VerificationMethod, VerificationMethodInfo } from '../types'
 import { formatDateTime } from '../utils/format'
 
 const EDU_EMAIL_RE = /^[a-z0-9]{8,16}@stu\.hrbust\.edu\.cn$/
+const SSO_STATE_STORAGE_KEY = 'nekohub_sso_state'
+const SSO_CHANNEL_NAME = 'nekohub_sso_verify'
 
 const DEFAULT_METHODS: VerificationMethodInfo[] = [
   {
@@ -26,8 +29,8 @@ const DEFAULT_METHODS: VerificationMethodInfo[] = [
   },
   {
     method: 'sso',
-    name: '统一身份认证',
-    description: '通过学校统一身份认证 / 教务系统授权登录核验在校学号',
+    name: 'BetterHRBUST验证',
+    description: '通过 BetterHRBUST 桌面端实时授权登录核验在校学号',
     available: false,
     status_hint: '敬请期待',
   },
@@ -35,6 +38,8 @@ const DEFAULT_METHODS: VerificationMethodInfo[] = [
 
 const auth = useAuthStore()
 const snackbar = useSnackbar()
+const route = useRoute()
+const router = useRouter()
 
 const methods = ref<VerificationMethodInfo[]>(DEFAULT_METHODS)
 const activeMethod = ref<VerificationMethod>('edu_email')
@@ -46,13 +51,18 @@ const cooldown = ref(0)
 const info = ref('')
 const error = ref('')
 let timer: number | undefined
+let ssoChannel: BroadcastChannel | undefined
 
 const methodTabs = computed(() =>
-  methods.value.map((item) => ({
-    value: item.method,
-    label: item.status_hint ? `${item.name}（${item.status_hint}）` : item.name,
-    icon: item.method === 'edu_email' ? 'mail' : 'school',
-  })),
+  methods.value.map((item) => {
+    const displayName = item.method === 'sso' ? 'BetterHRBUST验证' : item.name
+    return {
+      value: item.method,
+      label: item.status_hint ? `${displayName}（${item.status_hint}）` : displayName,
+      icon: item.method === 'edu_email' ? 'mail' : undefined,
+      iconUrl: item.method === 'sso' ? '/BetterHRBUST.png' : undefined,
+    }
+  }),
 )
 
 const currentMethodInfo = computed(() =>
@@ -64,7 +74,7 @@ function methodLabel(method?: VerificationMethod): string {
     case 'edu_email':
       return '校内邮箱认证'
     case 'sso':
-      return '统一身份认证'
+      return 'BetterHRBUST验证'
     case 'manual':
       return '管理员核验'
     default:
@@ -163,6 +173,15 @@ async function submitVerify() {
 }
 
 onMounted(() => {
+  if (typeof BroadcastChannel !== 'undefined') {
+    ssoChannel = new BroadcastChannel(SSO_CHANNEL_NAME)
+    ssoChannel.onmessage = (ev) => {
+      if (ev.data?.type === 'verified' && ev.data?.user) {
+        auth.setUser(ev.data.user as User)
+        snackbar.show('已完成 BetterHRBUST 桌面端校园身份认证')
+      }
+    }
+  }
   if (auth.user && !auth.user.is_verified && !auth.user.is_banned) {
     loadMethods()
   }
@@ -170,7 +189,103 @@ onMounted(() => {
 
 onUnmounted(() => {
   if (timer) clearInterval(timer)
+  ssoChannel?.close()
 })
+
+function generateSSOState(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID()
+  }
+  return Math.random().toString(36).slice(2) + Date.now().toString(36)
+}
+
+function launchDesktopSSO() {
+  error.value = ''
+  info.value = ''
+  const state = generateSSOState()
+  try {
+    localStorage.setItem(
+      SSO_STATE_STORAGE_KEY,
+      JSON.stringify({ state, expiresAt: Date.now() + 5 * 60 * 1000 }),
+    )
+  } catch {
+    // 忽略存储受限异常
+  }
+  const redirectUri = `${window.location.origin}/#/profile?tab=verify`
+  const params = new URLSearchParams({
+    client_id: 'hrbust-nekohub',
+    redirect_uri: redirectUri,
+    scope: 'student_id,college,major',
+    state,
+  })
+  info.value = '正在唤起 BetterHRBUST 桌面端，请在桌面端确认授权…'
+  window.location.href = `betterhrbust://oauth/authorize?${params.toString()}`
+}
+
+function validateAndConsumeSSOState(incomingState: string): boolean {
+  try {
+    const raw = localStorage.getItem(SSO_STATE_STORAGE_KEY)
+    if (!raw) return true
+    localStorage.removeItem(SSO_STATE_STORAGE_KEY)
+    const parsed = JSON.parse(raw) as { state?: string; expiresAt?: number }
+    if (parsed.expiresAt && parsed.expiresAt < Date.now()) {
+      return false
+    }
+    if (parsed.state && incomingState && parsed.state !== incomingState) {
+      return false
+    }
+    return true
+  } catch {
+    return true
+  }
+}
+
+async function submitSSOToken(rawToken: string) {
+  const token = rawToken.trim()
+  if (!token) {
+    error.value = '请先粘贴 BetterHRBUST 授权凭证'
+    return
+  }
+  verifying.value = true
+  error.value = ''
+  info.value = ''
+  try {
+    const res = await apiRequest<{ message: string; user: User }>('/api/auth/verification/verify', {
+      method: 'POST',
+      body: JSON.stringify({
+        method: 'sso',
+        sso_token: token,
+      }),
+    })
+    auth.setUser(res.user)
+    snackbar.show(res.message || '校园身份认证成功，已解锁上传权限')
+    ssoChannel?.postMessage({ type: 'verified', user: res.user })
+  } catch (e) {
+    error.value = (e as Error).message || 'BetterHRBUST 授权凭证核验失败'
+  } finally {
+    verifying.value = false
+  }
+}
+
+watch(
+  () => route.query.sso_token,
+  async (val) => {
+    const token = typeof val === 'string' ? val.trim() : ''
+    if (!token || !auth.user || auth.user.is_verified || auth.user.is_banned) return
+    activeMethod.value = 'sso'
+    const incomingState = typeof route.query.state === 'string' ? route.query.state : ''
+    const nextQuery = { ...route.query }
+    delete nextQuery.sso_token
+    delete nextQuery.state
+    await router.replace({ query: nextQuery })
+    if (!validateAndConsumeSSOState(incomingState)) {
+      error.value = '授权状态校验失败或已过期，请重新点击唤起 BetterHRBUST 桌面端'
+      return
+    }
+    await submitSSOToken(token)
+  },
+  { immediate: true },
+)
 </script>
 
 <template>
@@ -278,11 +393,41 @@ onUnmounted(() => {
         </div>
       </form>
 
+      <div v-else-if="currentMethodInfo?.available" class="space-y-4">
+        <div class="flex items-center gap-3 rounded-xl bg-surface-container-low p-3.5">
+          <img
+            src="/BetterHRBUST.png"
+            alt="BetterHRBUST"
+            class="h-10 w-10 shrink-0 rounded-xl object-contain"
+          />
+          <div class="min-w-0">
+            <div class="typescale-title-sm text-on-surface">BetterHRBUST 桌面端一键学生身份认证</div>
+            <p class="typescale-body-sm text-on-surface-variant">
+              点击下方按钮将自动唤起本机已登录教务系统的 BetterHRBUST 桌面端，实时校验在线会话，仅向本站提供经过签名的非敏感学号摘要，绝不传输教务密码与 Cookie。
+            </p>
+          </div>
+        </div>
+
+        <MBanner v-if="info" tone="success">{{ info }}</MBanner>
+        <MBanner v-if="error" tone="error">{{ error }}</MBanner>
+
+        <div class="flex justify-end">
+          <MButton
+            variant="filled"
+            icon="open_in_new"
+            :loading="verifying"
+            @click="launchDesktopSSO"
+          >
+            启动 BetterHRBUST 桌面端完成认证
+          </MButton>
+        </div>
+      </div>
+
       <MEmptyState
         v-else
         icon="school"
-        :title="`${currentMethodInfo?.name || '统一身份认证'}接入中`"
-        :description="currentMethodInfo?.description || '后续将支持通过学校统一身份认证 / 教务系统自动核验学号，敬请期待。'"
+        :title="`${currentMethodInfo?.name || 'BetterHRBUST验证'}接入中`"
+        :description="currentMethodInfo?.description || '后续将支持通过 BetterHRBUST 桌面端自动核验学号，敬请期待。'"
       />
     </div>
   </MCard>

@@ -2,10 +2,14 @@ package verification
 
 import (
 	"context"
+	"crypto/ed25519"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"hrbust-nekohub/internal/model"
 	"strings"
+	"sync"
 	"time"
 
 	"gorm.io/gorm"
@@ -31,6 +35,10 @@ var (
 	ErrCodeInvalidOrExpired    = errors.New("验证码无效或已过期，请重新获取")
 	ErrCodeMismatch            = errors.New("验证码错误")
 	ErrEmptyCode               = errors.New("请输入 6 位数字验证码")
+	ErrSSOTokenMissing         = errors.New("请提供 BetterHRBUST 授权凭证")
+	ErrSSOTokenInvalid         = errors.New("校园授权凭证无效或签名校验失败")
+	ErrSSOTokenExpired         = errors.New("校园授权凭证已过期，请重新在 BetterHRBUST 桌面端授权")
+	ErrSSOTokenReplayed        = errors.New("该授权凭证已被使用，请重新在 BetterHRBUST 桌面端授权")
 )
 
 // MailSender abstracts email delivery so verification providers can be tested without SMTP.
@@ -208,25 +216,151 @@ func (p *EduEmailProvider) ExtractAndVerify(ctx context.Context, tx *gorm.DB, us
 	return studentID, nil
 }
 
-// SSOProvider reserves the unified campus authentication (CAS / Academic Affairs) channel.
-type SSOProvider struct{}
+// SSOProvider verifies campus identity using Ed25519-signed JWTs issued by BetterHRBUST Desktop.
+type SSOProvider struct {
+	mu          sync.Mutex
+	pubKey      ed25519.PublicKey
+	expectedAud string
+	now         func() time.Time
+	usedJTI     map[string]int64
+}
+
+func NewSSOProvider(pubKeyB64, expectedAud string, now func() time.Time) *SSOProvider {
+	if now == nil {
+		now = time.Now
+	}
+	if strings.TrimSpace(expectedAud) == "" {
+		expectedAud = "hrbust-nekohub"
+	}
+	p := &SSOProvider{
+		expectedAud: strings.TrimSpace(expectedAud),
+		now:         now,
+		usedJTI:     make(map[string]int64),
+	}
+	if trimmed := strings.TrimSpace(pubKeyB64); trimmed != "" {
+		if decoded, err := decodeEd25519PubKey(trimmed); err == nil {
+			p.pubKey = decoded
+		}
+	}
+	return p
+}
+
+func decodeEd25519PubKey(raw string) (ed25519.PublicKey, error) {
+	decoded, err := base64.StdEncoding.DecodeString(raw)
+	if err != nil {
+		decoded, err = base64.RawStdEncoding.DecodeString(raw)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if len(decoded) != ed25519.PublicKeySize {
+		return nil, fmt.Errorf("invalid public key length: %d", len(decoded))
+	}
+	return ed25519.PublicKey(decoded), nil
+}
 
 func (p *SSOProvider) Method() string { return model.VerificationMethodSSO }
 
 func (p *SSOProvider) SelfService() bool { return true }
 
 func (p *SSOProvider) Info() ProviderInfo {
+	if len(p.pubKey) == ed25519.PublicKeySize {
+		return ProviderInfo{
+			Method:      model.VerificationMethodSSO,
+			Name:        "BetterHRBUST验证",
+			Description: "通过 BetterHRBUST 桌面端实时授权核验在校学号（不传输密码与敏感信息）",
+			Available:   true,
+		}
+	}
 	return ProviderInfo{
 		Method:      model.VerificationMethodSSO,
-		Name:        "统一身份认证",
-		Description: "通过学校统一身份认证 / 教务系统授权登录核验在校学号",
+		Name:        "BetterHRBUST验证",
+		Description: "通过 BetterHRBUST 桌面端授权登录核验在校学号",
 		Available:   false,
-		StatusHint:  "敬请期待",
+		StatusHint:  "未配置公钥",
 	}
 }
 
-func (p *SSOProvider) ExtractAndVerify(_ context.Context, _ *gorm.DB, _ *model.User, _ VerifyPayload) (string, error) {
-	return "", ErrProviderUnavailable
+type ssoTokenClaims struct {
+	Issuer    string `json:"iss"`
+	Audience  string `json:"aud"`
+	ExpiresAt int64  `json:"exp"`
+	JWTID     string `json:"jti"`
+	StudentID string `json:"student_id"`
+}
+
+func (p *SSOProvider) ExtractAndVerify(_ context.Context, _ *gorm.DB, _ *model.User, payload VerifyPayload) (string, error) {
+	if len(p.pubKey) != ed25519.PublicKeySize {
+		return "", ErrProviderUnavailable
+	}
+	token := strings.TrimSpace(payload.SSOToken)
+	if token == "" {
+		return "", ErrSSOTokenMissing
+	}
+
+	parts := strings.Split(token, ".")
+	if len(parts) != 3 {
+		return "", ErrSSOTokenInvalid
+	}
+
+	headerBytes, err := base64.RawURLEncoding.DecodeString(parts[0])
+	if err != nil {
+		return "", ErrSSOTokenInvalid
+	}
+	var header struct {
+		Alg string `json:"alg"`
+	}
+	if err := json.Unmarshal(headerBytes, &header); err != nil || header.Alg != "EdDSA" {
+		return "", ErrSSOTokenInvalid
+	}
+
+	sig, err := base64.RawURLEncoding.DecodeString(parts[2])
+	if err != nil {
+		return "", ErrSSOTokenInvalid
+	}
+	if !ed25519.Verify(p.pubKey, []byte(parts[0]+"."+parts[1]), sig) {
+		return "", ErrSSOTokenInvalid
+	}
+
+	claimsBytes, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil {
+		return "", ErrSSOTokenInvalid
+	}
+	var claims ssoTokenClaims
+	if err := json.Unmarshal(claimsBytes, &claims); err != nil {
+		return "", ErrSSOTokenInvalid
+	}
+
+	nowUnix := p.now().Unix()
+	if claims.ExpiresAt <= nowUnix {
+		return "", ErrSSOTokenExpired
+	}
+	if p.expectedAud != "" && claims.Audience != p.expectedAud {
+		return "", ErrSSOTokenInvalid
+	}
+	jti := strings.TrimSpace(claims.JWTID)
+	if jti == "" {
+		return "", ErrSSOTokenInvalid
+	}
+
+	studentID, err := NormalizeStudentID(claims.StudentID)
+	if err != nil {
+		return "", err
+	}
+
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for k, exp := range p.usedJTI {
+		if exp <= nowUnix {
+			delete(p.usedJTI, k)
+		}
+	}
+	if _, used := p.usedJTI[jti]; used {
+		return "", ErrSSOTokenReplayed
+	}
+	p.usedJTI[jti] = claims.ExpiresAt
+
+	return studentID, nil
 }
 
 // ManualProvider handles administrator manual verification bound to a validated student ID.
