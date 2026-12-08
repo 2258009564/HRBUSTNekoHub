@@ -6,6 +6,7 @@ import {
   MBanner,
   MButton,
   MCard,
+  MCheckbox,
   MIconButton,
   MSegmentedButton,
   MSelect,
@@ -13,6 +14,8 @@ import {
   MTextField,
   useSnackbar,
 } from '../m3'
+import LegalDocDialog, { type LegalDocKind } from '../components/LegalDocDialog.vue'
+import { PRIVACY_POLICY_VERSION } from '../data/legal'
 import { useAuthStore } from '../stores/auth'
 import { useCatalogStore } from '../stores/catalog'
 import type { User } from '../types'
@@ -51,6 +54,14 @@ const selectedCollege = ref('')
 const majorId = ref<number | null>(null)
 const grade = ref<number>(1)
 const majorValidationShown = ref(false)
+const agreedPrivacy = ref(false)
+const legalDialogOpen = ref(false)
+const legalDialogKind = ref<LegalDocKind>('privacy')
+
+function openLegalDoc(kind: 'privacy' | 'terms') {
+  legalDialogKind.value = kind
+  legalDialogOpen.value = true
+}
 
 const selectableMajors = computed(() => studentSelectableMajors(catalog.majors))
 const colleges = computed(() => listColleges(selectableMajors.value))
@@ -200,6 +211,10 @@ async function submitRegister() {
     error.value = '两次输入的密码不一致'
     return
   }
+  if (!agreedPrivacy.value) {
+    error.value = '请先阅读并同意《隐私协议》与《用户协议》'
+    return
+  }
   loading.value = true
   error.value = ''
   try {
@@ -213,6 +228,8 @@ async function submitRegister() {
         nickname: nickname.value.trim(),
         major_id: majorId.value,
         grade: grade.value,
+        agree_privacy: true,
+        privacy_version: PRIVACY_POLICY_VERSION,
       }),
       skipUnauthorized: true,
     })
@@ -513,6 +530,29 @@ async function submitResetPassword() {
         <MBanner v-if="info" tone="success">{{ info }}</MBanner>
         <MBanner v-if="error" tone="error">{{ error }}</MBanner>
 
+        <div class="rounded-xl bg-surface-container-low px-3 py-2.5">
+          <MCheckbox v-model="agreedPrivacy">
+            <span class="typescale-body-sm text-on-surface-variant">
+              我已阅读并同意
+              <button
+                type="button"
+                class="cursor-pointer font-medium text-primary hover:underline"
+                @click.stop.prevent="openLegalDoc('privacy')"
+              >
+                《隐私协议》
+              </button>
+              与
+              <button
+                type="button"
+                class="cursor-pointer font-medium text-primary hover:underline"
+                @click.stop.prevent="openLegalDoc('terms')"
+              >
+                《用户协议与版权声明》
+              </button>
+            </span>
+          </MCheckbox>
+        </div>
+
         <MButton type="submit" variant="filled" block :loading="loading">完成注册</MButton>
       </form>
 
@@ -611,14 +651,39 @@ async function submitResetPassword() {
         <MButton type="submit" variant="filled" block :loading="loading">确认重置密码</MButton>
       </form>
 
-      <div class="mt-5 text-center">
+      <div class="mt-5 flex flex-wrap items-center justify-center gap-x-4 gap-y-2 text-center">
         <RouterLink
           to="/"
           class="typescale-label-lg text-primary hover:underline"
         >
           返回资料目录
         </RouterLink>
+        <button
+          type="button"
+          class="cursor-pointer typescale-label-md text-on-surface-variant hover:text-primary hover:underline"
+          @click="openLegalDoc('privacy')"
+        >
+          隐私协议
+        </button>
+        <button
+          type="button"
+          class="cursor-pointer typescale-label-md text-on-surface-variant hover:text-primary hover:underline"
+          @click="openLegalDoc('terms')"
+        >
+          用户协议
+        </button>
+        <RouterLink
+          to="/profile?tab=about"
+          class="typescale-label-md text-on-surface-variant hover:text-primary hover:underline"
+        >
+          关于与开源许可
+        </RouterLink>
       </div>
     </MCard>
+
+    <LegalDocDialog
+      v-model:open="legalDialogOpen"
+      :kind="legalDialogKind"
+    />
   </div>
 </template>

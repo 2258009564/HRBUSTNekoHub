@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
 import { apiRequest } from '../api/client'
+import { PRIVACY_POLICY_VERSION } from '../data/legal'
 import type { User } from '../types'
 
 export const useAuthStore = defineStore('auth', () => {
@@ -11,6 +12,14 @@ export const useAuthStore = defineStore('auth', () => {
   const isLoggedIn = computed(() => !!token.value && !!user.value)
   const isAdmin = computed(() => user.value?.role === 'admin')
   const canUpload = computed(() => !!user.value && user.value.is_verified && !user.value.is_banned)
+  const needsPrivacyConsent = computed(() => {
+    if (!isLoggedIn.value || !user.value) return false
+    if (typeof user.value.needs_privacy_consent === 'boolean') {
+      return user.value.needs_privacy_consent
+    }
+    const required = user.value.privacy_policy_required_version || PRIVACY_POLICY_VERSION
+    return (user.value.privacy_policy_version || '') !== required
+  })
 
   function setSession(newToken: string, newUser: User) {
     token.value = newToken
@@ -43,6 +52,16 @@ export const useAuthStore = defineStore('auth', () => {
     }
   }
 
+  async function agreePrivacy(version?: string) {
+    const targetVersion = version || user.value?.privacy_policy_required_version || PRIVACY_POLICY_VERSION
+    const res = await apiRequest<{ user: User }>('/api/auth/privacy/agree', {
+      method: 'POST',
+      body: JSON.stringify({ version: targetVersion }),
+    })
+    user.value = res.user
+    return res.user
+  }
+
   return {
     user,
     token,
@@ -50,9 +69,11 @@ export const useAuthStore = defineStore('auth', () => {
     isLoggedIn,
     isAdmin,
     canUpload,
+    needsPrivacyConsent,
     setSession,
     setUser,
     logout,
     fetchMe,
+    agreePrivacy,
   }
 })

@@ -28,6 +28,10 @@ export interface User {
   badge?: BadgeKind
   badge_label: string
   avatar_url?: string
+  privacy_policy_version?: string
+  privacy_agreed_at?: string | null
+  privacy_policy_required_version?: string
+  needs_privacy_consent?: boolean
   created_at: string
 }
 

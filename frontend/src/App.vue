@@ -5,6 +5,7 @@ import { resolveApiUrl } from './api/client'
 import AppSidebar from './components/AppSidebar.vue'
 import CommentSheet from './components/CommentSheet.vue'
 import FilePreviewPane from './components/FilePreviewPane.vue'
+import PrivacyConsentDialog from './components/PrivacyConsentDialog.vue'
 import ShareDialog from './components/ShareDialog.vue'
 import UploadDialog from './components/UploadDialog.vue'
 import { downloadMaterialDirect } from './utils/download'
@@ -1079,6 +1080,8 @@ onUnmounted(() => {
       @update:open="previewShareOpen = $event"
       @shared="catalog.previewMaterial.share_count = $event"
     />
+
+    <PrivacyConsentDialog :open="auth.needsPrivacyConsent" />
 
     <MSnackbarHost />
   </div>

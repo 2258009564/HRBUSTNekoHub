@@ -112,6 +112,8 @@ type registerReq struct {
 	Nickname        string `json:"nickname" binding:"required"`
 	MajorID         uint   `json:"major_id" binding:"required"`
 	Grade           int    `json:"grade" binding:"required"`
+	AgreePrivacy    bool   `json:"agree_privacy"`
+	PrivacyVersion  string `json:"privacy_version"`
 }
 
 func validatePasswordPair(password, confirm string) string {
@@ -150,6 +152,14 @@ func (h *AuthHandler) Register(c *gin.Context) {
 	var req registerReq
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "请填写完整的注册信息"})
+		return
+	}
+	if !req.AgreePrivacy {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "请先阅读并同意《隐私协议》与《用户协议》"})
+		return
+	}
+	if ver := strings.TrimSpace(req.PrivacyVersion); ver != "" && ver != model.CurrentPrivacyPolicyVersion {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "隐私协议版本已更新，请刷新页面后重新确认"})
 		return
 	}
 
@@ -198,15 +208,18 @@ func (h *AuthHandler) Register(c *gin.Context) {
 		return
 	}
 
+	agreedAt := time.Now()
 	user := model.User{
-		Email:        email,
-		PasswordHash: string(pwHash),
-		Nickname:     nickname,
-		MajorID:      &major.ID,
-		Grade:        req.Grade,
-		Role:         model.RoleUser,
-		IsVerified:   false,
-		IsBanned:     false,
+		Email:                email,
+		PasswordHash:         string(pwHash),
+		Nickname:             nickname,
+		MajorID:              &major.ID,
+		Grade:                req.Grade,
+		Role:                 model.RoleUser,
+		IsVerified:           false,
+		IsBanned:             false,
+		PrivacyPolicyVersion: model.CurrentPrivacyPolicyVersion,
+		PrivacyAgreedAt:      &agreedAt,
 	}
 
 	if err := h.db.Transaction(func(tx *gorm.DB) error {
@@ -538,6 +551,35 @@ func (h *AuthHandler) Me(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"user": userDTO(user)})
 }
 
+type agreePrivacyReq struct {
+	Version string `json:"version"`
+}
+
+func (h *AuthHandler) AgreePrivacy(c *gin.Context) {
+	user := middleware.CurrentUser(c)
+	var req agreePrivacyReq
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "请求参数格式不正确"})
+		return
+	}
+	ver := strings.TrimSpace(req.Version)
+	if ver != "" && ver != model.CurrentPrivacyPolicyVersion {
+		c.JSON(http.StatusConflict, gin.H{"error": "隐私协议版本已更新，请刷新页面后重新确认"})
+		return
+	}
+	now := time.Now()
+	if err := h.db.Model(user).Updates(map[string]any{
+		"privacy_policy_version": model.CurrentPrivacyPolicyVersion,
+		"privacy_agreed_at":      now,
+	}).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "保存隐私协议同意状态失败"})
+		return
+	}
+	user.PrivacyPolicyVersion = model.CurrentPrivacyPolicyVersion
+	user.PrivacyAgreedAt = &now
+	c.JSON(http.StatusOK, gin.H{"user": userDTO(user)})
+}
+
 type incentiveBadge struct {
 	Level string `json:"level"`
 	Label string `json:"label"`
@@ -860,9 +902,13 @@ func userDTO(u *model.User) gin.H {
 		"verified_at":         u.VerifiedAt,
 		"student_id_bound":    studentIDBound,
 		"is_banned":           u.IsBanned,
-		"badge":               u.BadgeKind(),
-		"badge_label":         u.BadgeLabel(),
-		"avatar_url":          u.AvatarURL(),
-		"created_at":          u.CreatedAt,
+		"badge":                           u.BadgeKind(),
+		"badge_label":                     u.BadgeLabel(),
+		"avatar_url":                      u.AvatarURL(),
+		"privacy_policy_version":          u.PrivacyPolicyVersion,
+		"privacy_agreed_at":               u.PrivacyAgreedAt,
+		"privacy_policy_required_version": model.CurrentPrivacyPolicyVersion,
+		"needs_privacy_consent":           u.PrivacyPolicyVersion != model.CurrentPrivacyPolicyVersion,
+		"created_at":                      u.CreatedAt,
 	}
 }

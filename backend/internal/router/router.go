@@ -72,6 +72,7 @@ func New(db *gorm.DB, cfg *config.Config, m *mailer.Mailer, pool *s3util.Pool) *
 		authed.Use(middleware.AuthRequired(db, cfg.JWTSecret))
 		{
 			authed.GET("/auth/me", authH.Me)
+			authed.POST("/auth/privacy/agree", authH.AgreePrivacy)
 			authed.PATCH("/auth/profile", authH.UpdateProfile)
 			authed.POST("/auth/password/change", authH.ChangePassword)
 			authed.POST("/auth/avatar/presign", authH.PresignAvatarUpload)

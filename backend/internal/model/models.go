@@ -46,6 +46,8 @@ const (
 	CourseShareMajor  = "major"
 	CourseShareShared = "shared"
 	CourseShareAll    = "all"
+
+	CurrentPrivacyPolicyVersion = "1.0.0"
 )
 
 // User represents a registered platform account.
@@ -67,9 +69,11 @@ type User struct {
 	BannedAt           *time.Time `json:"banned_at,omitempty"`
 	AvatarBucketID     string     `gorm:"size:64;not null;default:''" json:"-"`
 	AvatarKey          string     `gorm:"size:512;not null;default:''" json:"-"`
-	AvatarSize         int64      `gorm:"not null;default:0" json:"-"`
-	AvatarUpdatedAt    *time.Time `json:"-"`
-	CreatedAt          time.Time  `json:"created_at"`
+	AvatarSize           int64      `gorm:"not null;default:0" json:"-"`
+	AvatarUpdatedAt      *time.Time `json:"-"`
+	PrivacyPolicyVersion string     `gorm:"size:32;not null;default:''" json:"privacy_policy_version"`
+	PrivacyAgreedAt      *time.Time `json:"privacy_agreed_at,omitempty"`
+	CreatedAt            time.Time  `json:"created_at"`
 	UpdatedAt          time.Time  `json:"updated_at"`
 }
 

@@ -84,6 +84,19 @@ func TestUserDTOIncludesAcademicFields(t *testing.T) {
 	if got := withAvatar.AvatarURL(); got != "/api/users/12/avatar?v=1700000000" {
 		t.Fatalf("got avatar_url=%q", got)
 	}
+	if vDTO["needs_privacy_consent"] != true || vDTO["privacy_policy_required_version"] != model.CurrentPrivacyPolicyVersion {
+		t.Fatalf("expected needs_privacy_consent=true for unset privacy version, got %v", vDTO["needs_privacy_consent"])
+	}
+
+	agreedUser := model.User{
+		ID:                   15,
+		PrivacyPolicyVersion: model.CurrentPrivacyPolicyVersion,
+		PrivacyAgreedAt:      &now,
+	}
+	aDTO := userDTO(&agreedUser)
+	if aDTO["needs_privacy_consent"] != false || aDTO["privacy_policy_version"] != model.CurrentPrivacyPolicyVersion {
+		t.Fatalf("expected needs_privacy_consent=false after consent, got %v", aDTO["needs_privacy_consent"])
+	}
 }
 
 func TestToMaterialPublicDTOIncludesStatus(t *testing.T) {

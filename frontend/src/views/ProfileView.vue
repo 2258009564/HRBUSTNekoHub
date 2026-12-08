@@ -2,6 +2,7 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { apiRequest, resolveApiUrl } from '../api/client'
+import AboutSection from '../components/AboutSection.vue'
 import AvatarCropDialog from '../components/AvatarCropDialog.vue'
 import CampusVerificationCard from '../components/CampusVerificationCard.vue'
 import {
@@ -47,11 +48,18 @@ const catalog = useCatalogStore()
 const snackbar = useSnackbar()
 
 const myStats = ref<UserStats | null>(null)
-type ProfileSection = 'overview' | 'verify' | 'profile' | 'appeals' | 'security'
+type ProfileSection = 'overview' | 'verify' | 'profile' | 'appeals' | 'security' | 'about'
 
 function parseInitialSection(): ProfileSection {
   const s = route.query.tab
-  if (s === 'verify' || s === 'profile' || s === 'appeals' || s === 'security' || s === 'overview') {
+  if (
+    s === 'verify' ||
+    s === 'profile' ||
+    s === 'appeals' ||
+    s === 'security' ||
+    s === 'about' ||
+    s === 'overview'
+  ) {
     return s
   }
   return 'overview'
@@ -120,6 +128,7 @@ const navSections = computed(() => [
     badge: actionableReportsCount.value > 0 ? String(actionableReportsCount.value) : undefined,
   },
   { id: 'security' as const, label: '账号安全与密码', icon: 'lock' },
+  { id: 'about' as const, label: '关于', icon: 'info' },
 ])
 
 // 个人设置表单状态
@@ -543,7 +552,26 @@ onMounted(async () => {
 
 <template>
   <div class="w-full px-4 py-5 sm:px-6 lg:px-8">
-    <MCard v-if="!auth.isLoggedIn" variant="outlined" padding="lg">
+    <template v-if="!auth.isLoggedIn && activeSection === 'about'">
+      <div class="mx-auto max-w-4xl space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <MButton variant="tonal" size="s" icon="arrow_back" @click="activeSection = 'overview'">
+            返回登录提示
+          </MButton>
+          <MButton
+            variant="filled"
+            size="s"
+            icon="login"
+            @click="router.push({ path: '/auth', query: { redirect: '/profile' } })"
+          >
+            前往登录 / 注册
+          </MButton>
+        </div>
+        <AboutSection />
+      </div>
+    </template>
+
+    <MCard v-else-if="!auth.isLoggedIn" variant="outlined" padding="lg">
       <MEmptyState
         icon="person"
         title="登录后查看设置"
@@ -556,6 +584,13 @@ onMounted(async () => {
             @click="router.push({ path: '/auth', query: { redirect: '/profile' } })"
           >
             前往登录 / 注册
+          </MButton>
+          <MButton
+            variant="tonal"
+            icon="info"
+            @click="activeSection = 'about'"
+          >
+            关于与开源许可
           </MButton>
         </template>
       </MEmptyState>
@@ -1047,7 +1082,7 @@ onMounted(async () => {
         </template>
 
         <!-- 5. 账号安全与密码 -->
-        <MCard v-else variant="outlined" padding="lg">
+        <MCard v-else-if="activeSection === 'security'" variant="outlined" padding="lg">
           <div class="flex flex-wrap items-center justify-between gap-3">
             <div class="space-y-1">
               <h2 id="password-settings-heading" class="typescale-title-lg text-on-surface">账号安全 · 修改密码</h2>
@@ -1171,6 +1206,9 @@ onMounted(async () => {
             </div>
           </form>
         </MCard>
+
+        <!-- 6. 关于与开源许可 -->
+        <AboutSection v-else-if="activeSection === 'about'" />
       </section>
     </div>
 
