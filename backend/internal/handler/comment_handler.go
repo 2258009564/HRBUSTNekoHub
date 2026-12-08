@@ -338,7 +338,7 @@ func (h *CommentHandler) Create(c *gin.Context) {
 		Status:     model.CommentStatusActive,
 	}
 
-	if h.modSvc != nil {
+	if user.Role != model.RoleAdmin && h.modSvc != nil {
 		outcome := h.modSvc.EvaluateBeforeCreate(c.Request.Context(), content)
 		switch outcome.Decision {
 		case moderation.DecisionReject:
@@ -566,6 +566,10 @@ func (h *CommentHandler) Report(c *gin.Context) {
 				autoHidden = true
 			}
 		}
+	}
+
+	if h.modSvc != nil {
+		h.modSvc.ReviewReportAsync(report.ID)
 	}
 
 	c.JSON(http.StatusCreated, gin.H{

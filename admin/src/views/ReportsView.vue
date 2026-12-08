@@ -60,7 +60,14 @@ const hiddenColumns: MDataTableColumn[] = [
 
 const MODERATION_SOURCE_LABELS: Record<string, string> = {
   report_threshold: '多人举报触发',
+  report_ai: '举报 AI 判定违规',
   auto_api: 'AI 自动审核',
+}
+
+const AI_REVIEW_META: Record<string, { label: string; tone: 'error' | 'success' | 'warning' }> = {
+  violation: { label: 'AI 建议违规', tone: 'error' },
+  safe: { label: 'AI 未见违规', tone: 'success' },
+  uncertain: { label: 'AI 无法判定', tone: 'warning' },
 }
 
 function switchViewMode(next: 'reports' | 'hidden_comments') {
@@ -359,6 +366,11 @@ onMounted(() => list.load())
             tone="primary"
           />
           <MTag
+            v-if="row.ai_review_status && AI_REVIEW_META[row.ai_review_status]"
+            :label="AI_REVIEW_META[row.ai_review_status]!.label"
+            :tone="AI_REVIEW_META[row.ai_review_status]!.tone"
+          />
+          <MTag
             v-if="row.appeal_status && APPEAL_STATUS_META[row.appeal_status]"
             :label="APPEAL_STATUS_META[row.appeal_status]!.label"
             :tone="APPEAL_STATUS_META[row.appeal_status]!.tone"
@@ -406,6 +418,12 @@ onMounted(() => list.load())
         <div>{{ REASON_LABELS[row.reason_type] ?? row.reason_type }}</div>
         <p v-if="row.detail" class="mt-1 rounded-xs bg-surface-container-high px-2 py-1 typescale-body-sm text-on-surface-variant">
           {{ row.detail }}
+        </p>
+        <p
+          v-if="row.ai_review_reason"
+          class="mt-1 rounded-xs border border-outline-variant/60 bg-surface-container px-2 py-1 typescale-body-sm text-on-surface-variant"
+        >
+          AI 初审：{{ row.ai_review_reason }}
         </p>
         <div
           v-if="row.appeal_tag || row.appeal_detail"

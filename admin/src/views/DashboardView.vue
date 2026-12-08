@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { getDashboard, setMaterialFeatured } from '../api/admin'
+import { getAIUsage, getDashboard, setMaterialFeatured, updateAIPricing } from '../api/admin'
 import {
   MBanner,
   MButton,
@@ -11,29 +11,77 @@ import {
   MProgressLinear,
   MSkeleton,
   MTag,
+  MTextField,
   useSnackbar,
 } from '../m3'
-import type { DashboardData, DashboardTopMaterial } from '../types'
+import type { AIUsageData, DashboardData, DashboardTopMaterial } from '../types'
 import { formatBytes, formatDateTime } from '../utils/format'
 
 const router = useRouter()
 const snackbar = useSnackbar()
 
 const data = ref<DashboardData | null>(null)
+const aiUsage = ref<AIUsageData | null>(null)
 const loading = ref(true)
 const error = ref('')
 const togglingId = ref<number | null>(null)
+
+const pricingForm = ref({
+  input: '0',
+  cached: '0',
+  output: '0',
+})
+const savingPricing = ref(false)
 
 async function load() {
   loading.value = true
   error.value = ''
   try {
-    data.value = await getDashboard()
+    const [dashRes, aiRes] = await Promise.all([getDashboard(), getAIUsage()])
+    data.value = dashRes
+    aiUsage.value = aiRes
+    pricingForm.value = {
+      input: String(aiRes.pricing.input_price_per_million ?? 0),
+      cached: String(aiRes.pricing.cached_input_price_per_million ?? 0),
+      output: String(aiRes.pricing.output_price_per_million ?? 0),
+    }
   } catch (e) {
     error.value = (e as Error).message || '加载运营看板数据失败'
   } finally {
     loading.value = false
   }
+}
+
+async function savePricing() {
+  const input = Number(pricingForm.value.input)
+  const cached = Number(pricingForm.value.cached)
+  const output = Number(pricingForm.value.output)
+  if ([input, cached, output].some((v) => !Number.isFinite(v) || v < 0)) {
+    snackbar.error('请输入有效的非负单价（元 / 百万 Token）')
+    return
+  }
+  savingPricing.value = true
+  try {
+    await updateAIPricing({
+      input_price_per_million: input,
+      cached_input_price_per_million: cached,
+      output_price_per_million: output,
+    })
+    aiUsage.value = await getAIUsage()
+    snackbar.show('AI 计费单价已保存并重新计算费用')
+  } catch (e) {
+    snackbar.error((e as Error).message || '保存单价失败')
+  } finally {
+    savingPricing.value = false
+  }
+}
+
+function formatTokens(n: number): string {
+  return (n ?? 0).toLocaleString('zh-CN')
+}
+
+function formatRMB(n: number): string {
+  return (n ?? 0).toFixed(4)
 }
 
 async function toggleFeatured(item: DashboardTopMaterial) {
@@ -466,6 +514,93 @@ onMounted(load)
               {{ item.is_featured ? '取消精选' : '设为精选' }}
             </MButton>
           </div>
+        </div>
+      </MCard>
+
+      <!-- AI 审核用量与费用统计（人民币） -->
+      <MCard v-if="aiUsage" variant="outlined" class="space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="flex items-center gap-2">
+            <MIcon name="smart_toy" :size="20" class="text-primary" />
+            <div>
+              <h3 class="typescale-title-md text-on-surface">AI 审核用量与费用统计（人民币）</h3>
+              <p class="typescale-body-sm text-on-surface-variant">
+                统计评论发布前审核与举报 AI 初审的 Token 消耗；按百万 Token 单价实时折算费用
+              </p>
+            </div>
+          </div>
+          <MTag
+            :label="`总费用 ¥${formatRMB(aiUsage.cost_rmb.total)}`"
+            tone="primary"
+          />
+        </div>
+
+        <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+          <div class="rounded-xl bg-surface-container px-3.5 py-2.5">
+            <p class="typescale-label-md text-on-surface-variant">总输入 Token</p>
+            <p class="mt-1 typescale-title-md tabular-nums text-on-surface">{{ formatTokens(aiUsage.summary.prompt_tokens) }}</p>
+            <p class="typescale-label-sm text-on-surface-variant">
+              未命中 {{ formatTokens(aiUsage.summary.uncached_input_tokens) }}
+            </p>
+          </div>
+          <div class="rounded-xl bg-surface-container px-3.5 py-2.5">
+            <p class="typescale-label-md text-on-surface-variant">缓存命中输入 Token</p>
+            <p class="mt-1 typescale-title-md tabular-nums text-on-surface">{{ formatTokens(aiUsage.summary.cached_tokens) }}</p>
+            <p class="typescale-label-sm text-on-surface-variant">费用 ¥{{ formatRMB(aiUsage.cost_rmb.cached_input) }}</p>
+          </div>
+          <div class="rounded-xl bg-surface-container px-3.5 py-2.5">
+            <p class="typescale-label-md text-on-surface-variant">输出 Token</p>
+            <p class="mt-1 typescale-title-md tabular-nums text-on-surface">{{ formatTokens(aiUsage.summary.completion_tokens) }}</p>
+            <p class="typescale-label-sm text-on-surface-variant">费用 ¥{{ formatRMB(aiUsage.cost_rmb.output) }}</p>
+          </div>
+          <div class="rounded-xl bg-surface-container px-3.5 py-2.5">
+            <p class="typescale-label-md text-on-surface-variant">调用次数</p>
+            <p class="mt-1 typescale-title-md tabular-nums text-on-surface">{{ formatTokens(aiUsage.summary.call_count) }}</p>
+            <p class="typescale-label-sm text-on-surface-variant">
+              失败 {{ aiUsage.summary.failed_count }} · 评 {{ aiUsage.by_scene.comment_create?.call_count ?? 0 }} / 举 {{ aiUsage.by_scene.report_review?.call_count ?? 0 }}
+            </p>
+          </div>
+          <div class="rounded-xl bg-primary-container/35 px-3.5 py-2.5">
+            <p class="typescale-label-md text-on-surface-variant">合计费用（RMB）</p>
+            <p class="mt-1 typescale-title-md tabular-nums text-primary">¥{{ formatRMB(aiUsage.cost_rmb.total) }}</p>
+            <p class="typescale-label-sm text-on-surface-variant">未命中输入 ¥{{ formatRMB(aiUsage.cost_rmb.input) }}</p>
+          </div>
+        </div>
+
+        <div class="flex flex-wrap items-end gap-3 border-t border-outline-variant/40 pt-3">
+          <MTextField
+            v-model="pricingForm.input"
+            label="输入单价（元/百万Token）"
+            type="number"
+            step="0.0001"
+            min="0"
+            class="w-48"
+          />
+          <MTextField
+            v-model="pricingForm.cached"
+            label="缓存命中单价（元/百万Token）"
+            type="number"
+            step="0.0001"
+            min="0"
+            class="w-52"
+          />
+          <MTextField
+            v-model="pricingForm.output"
+            label="输出单价（元/百万Token）"
+            type="number"
+            step="0.0001"
+            min="0"
+            class="w-48"
+          />
+          <MButton
+            variant="filled"
+            size="s"
+            icon="save"
+            :loading="savingPricing"
+            @click="savePricing"
+          >
+            保存单价
+          </MButton>
         </div>
       </MCard>
     </template>

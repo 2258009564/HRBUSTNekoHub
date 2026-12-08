@@ -5,6 +5,7 @@
 import { apiRequest } from './client'
 import type {
   AdminCourse,
+  AIUsageData,
   BatchResult,
   CourseImportItem,
   CourseShareScope,
@@ -57,6 +58,21 @@ export type ResolveAction = 'delete_material' | 'delete_comment' | 'delete_targe
 /* ------------------------------------------------------------------ 概览看板 */
 export function getDashboard() {
   return apiRequest<DashboardData>('/api/admin/dashboard')
+}
+
+export function getAIUsage() {
+  return apiRequest<AIUsageData>('/api/admin/ai-usage')
+}
+
+export function updateAIPricing(pricing: {
+  input_price_per_million: number
+  cached_input_price_per_million: number
+  output_price_per_million: number
+}) {
+  return apiRequest<{ message: string }>('/api/admin/ai-usage/pricing', {
+    method: 'PUT',
+    body: JSON.stringify(pricing),
+  })
 }
 
 /* ------------------------------------------------------------------ 举报 */

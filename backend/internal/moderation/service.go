@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"hrbust-nekohub/internal/model"
 	"io"
 	"log"
@@ -57,12 +58,36 @@ type chatMessage struct {
 	Content string `json:"content"`
 }
 
+type chatUsage struct {
+	PromptTokens         int64 `json:"prompt_tokens"`
+	CompletionTokens     int64 `json:"completion_tokens"`
+	TotalTokens          int64 `json:"total_tokens"`
+	PromptCacheHitTokens int64 `json:"prompt_cache_hit_tokens"`
+	PromptTokensDetails  *struct {
+		CachedTokens int64 `json:"cached_tokens"`
+	} `json:"prompt_tokens_details"`
+}
+
+func (u *chatUsage) cachedTokens() int64 {
+	if u == nil {
+		return 0
+	}
+	if u.PromptTokensDetails != nil && u.PromptTokensDetails.CachedTokens > 0 {
+		return u.PromptTokensDetails.CachedTokens
+	}
+	if u.PromptCacheHitTokens > 0 {
+		return u.PromptCacheHitTokens
+	}
+	return 0
+}
+
 type chatCompletionResp struct {
 	Choices []struct {
 		Message struct {
 			Content string `json:"content"`
 		} `json:"message"`
 	} `json:"choices"`
+	Usage *chatUsage `json:"usage"`
 }
 
 type Decision string
@@ -84,14 +109,25 @@ type Verdict struct {
 }
 
 const moderationSystemPrompt = `你是高校学习资料分享平台（HRBUSTNekoHub）的评论安全审核助手。
-请判断用户发表的评论是否包含以下违规内容：
-1. 垃圾广告、商业推广、微信号/QQ群/外链二维码引流、刷屏灌水；
-2. 严重人身攻击、恶意辱骂、骚扰或仇恨言论；
-3. 涉政敏感、色情低俗、违法违规内容。
+请严格按以下尺度判断用户发表的评论：
+【允许通过（flagged=false）】：
+- 正常的学习交流、资料勘误、课程讨论；
+- 对资料或课程的客观批评、情绪吐槽，以及非针对他人的轻微/适当口头粗口或感叹（例如“卧槽这题好难”“真坑”等）。
 
-正常的学习讨论、对资料质量的客观批评或吐槽（未包含严重辱骂）属于安全内容，不应拦截。
+【明令禁止（flagged=true）】：
+1. 针对他人或群体的恶意谩骂、人身攻击、侮辱诽谤、骚扰或仇恨言论；
+2. 商业广告、微信号/QQ群/外链二维码引流、刷屏灌水；
+3. 校园灰产与违规服务：代课、代跑、代考、代写论文、代签、买卖答案等；
+4. 涉政敏感、色情低俗、违法违规内容。
+
 请严格仅输出一行 JSON，不要输出其他任何解释文字：
 {"flagged": true或false, "reason": "若flagged为true，用不超过20个字的中文说明原因；否则为空字符串"}`
+
+const reportReviewSystemPrompt = `你是高校学习资料分享平台（HRBUSTNekoHub）的举报初审助手。
+你会收到一条用户举报记录（包含被举报对象信息与举报理由/详情）。请判断被举报内容是否确实违反平台规范（恶意谩骂/人身攻击、广告引流、代课代跑代考代写、涉政色情违法、严重误导或侵权盗版等）。
+注意：正常学习吐槽或轻微非针对性口头粗口不算违规。如果仅凭文本元数据无法确定（如举报资料内容与标题不符但看不到文件内容），请输出 "uncertain"。
+请严格仅输出一行 JSON，不要输出其他任何解释文字：
+{"decision": "violation或safe或uncertain", "reason": "用不超过30个字的中文说明判断依据"}`
 
 func (s *Service) endpointURL() string {
 	base := strings.TrimRight(strings.TrimSpace(s.cfg.BaseURL), "/")
@@ -101,50 +137,88 @@ func (s *Service) endpointURL() string {
 	return base + "/chat/completions"
 }
 
-// Evaluate calls the configured OpenAI-compatible chat completions endpoint to classify a comment.
-func (s *Service) Evaluate(ctx context.Context, content string) (Verdict, error) {
+func (s *Service) recordUsage(scene string, targetID uint, usage *chatUsage, success bool) {
+	if s.db == nil {
+		return
+	}
+	entry := model.AIUsageLog{
+		Scene:    scene,
+		TargetID: targetID,
+		Model:    s.cfg.Model,
+		Success:  success,
+	}
+	if usage != nil {
+		entry.PromptTokens = usage.PromptTokens
+		entry.CachedTokens = usage.cachedTokens()
+		entry.CompletionTokens = usage.CompletionTokens
+		entry.TotalTokens = usage.TotalTokens
+		if entry.TotalTokens == 0 {
+			entry.TotalTokens = entry.PromptTokens + entry.CompletionTokens
+		}
+	}
+	if err := s.db.Create(&entry).Error; err != nil {
+		log.Printf("record AI usage failed (scene=%s target=%d): %v", scene, targetID, err)
+	}
+}
+
+func (s *Service) callChatCompletion(ctx context.Context, systemPrompt, userContent, scene string, targetID uint) (string, error) {
 	reqBody := chatCompletionReq{
 		Model:       s.cfg.Model,
 		Temperature: 0,
 		Messages: []chatMessage{
-			{Role: "system", Content: moderationSystemPrompt},
-			{Role: "user", Content: content},
+			{Role: "system", Content: systemPrompt},
+			{Role: "user", Content: userContent},
 		},
 	}
 	payload, err := json.Marshal(reqBody)
 	if err != nil {
-		return Verdict{}, err
+		return "", err
 	}
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.endpointURL(), bytes.NewReader(payload))
 	if err != nil {
-		return Verdict{}, err
+		return "", err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+s.cfg.APIKey)
 
 	resp, err := s.client.Do(req)
 	if err != nil {
-		return Verdict{}, err
+		s.recordUsage(scene, targetID, nil, false)
+		return "", err
 	}
 	defer resp.Body.Close()
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
-		return Verdict{}, err
+		s.recordUsage(scene, targetID, nil, false)
+		return "", err
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return Verdict{}, &httpStatusError{StatusCode: resp.StatusCode, Body: string(body)}
+		s.recordUsage(scene, targetID, nil, false)
+		return "", &httpStatusError{StatusCode: resp.StatusCode, Body: string(body)}
 	}
 
 	var parsed chatCompletionResp
 	if err := json.Unmarshal(body, &parsed); err != nil {
-		return Verdict{}, &unparseableError{msg: "invalid response envelope", err: err}
+		s.recordUsage(scene, targetID, nil, false)
+		return "", &unparseableError{msg: "invalid response envelope", err: err}
 	}
 	if len(parsed.Choices) == 0 {
-		return Verdict{}, errEmptyChoices
+		s.recordUsage(scene, targetID, parsed.Usage, false)
+		return "", errEmptyChoices
 	}
-	return parseVerdictJSON(parsed.Choices[0].Message.Content)
+	s.recordUsage(scene, targetID, parsed.Usage, true)
+	return parsed.Choices[0].Message.Content, nil
+}
+
+// Evaluate calls the configured OpenAI-compatible chat completions endpoint to classify a comment.
+func (s *Service) Evaluate(ctx context.Context, content string) (Verdict, error) {
+	raw, err := s.callChatCompletion(ctx, moderationSystemPrompt, content, "comment_create", 0)
+	if err != nil {
+		return Verdict{}, err
+	}
+	return parseVerdictJSON(raw)
 }
 
 type httpStatusError struct {
@@ -250,30 +324,120 @@ func isContentPolicyRejection(err error, target **httpStatusError) bool {
 	}
 	return false
 }
-func (s *Service) CheckAsync(commentID uint, content string) {
-	if !s.IsEnabled() || s.db == nil || commentID == 0 {
+type reportReviewVerdict struct {
+	Decision string `json:"decision"`
+	Reason   string `json:"reason"`
+}
+
+func parseReportReviewJSON(raw string) (reportReviewVerdict, error) {
+	s := strings.TrimSpace(raw)
+	s = strings.TrimPrefix(s, "```json")
+	s = strings.TrimPrefix(s, "```")
+	s = strings.TrimSuffix(s, "```")
+	s = strings.TrimSpace(s)
+	if idx := strings.Index(s, "{"); idx >= 0 {
+		if end := strings.LastIndex(s, "}"); end > idx {
+			s = s[idx : end+1]
+		}
+	}
+	var v reportReviewVerdict
+	if err := json.Unmarshal([]byte(s), &v); err != nil {
+		return reportReviewVerdict{}, &unparseableError{msg: "invalid report review json", err: err}
+	}
+	v.Decision = strings.ToLower(strings.TrimSpace(v.Decision))
+	switch v.Decision {
+	case "violation", "safe", "uncertain":
+	default:
+		return reportReviewVerdict{}, &unparseableError{msg: "unknown report review decision: " + v.Decision}
+	}
+	v.Reason = strings.TrimSpace(v.Reason)
+	if len([]rune(v.Reason)) > 180 {
+		v.Reason = string([]rune(v.Reason)[:180])
+	}
+	return v, nil
+}
+
+// ReviewReportAsync runs AI初审 on a newly submitted report in the background.
+func (s *Service) ReviewReportAsync(reportID uint) {
+	if !s.IsEnabled() || s.db == nil || reportID == 0 {
 		return
 	}
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), s.cfg.Timeout)
 		defer cancel()
-
-		verdict, err := s.Evaluate(ctx, content)
-		if err != nil {
-			log.Printf("comment %d AI moderation skipped/failed: %v", commentID, err)
-			return
-		}
-		if !verdict.Flagged {
-			return
-		}
-		reason := verdict.Reason
-		if reason == "" {
-			reason = "AI 自动审核判定存在违规风险"
-		}
-		if err := HideCommentTx(s.db, commentID, "auto_api", reason); err != nil {
-			log.Printf("comment %d AI auto-hide failed: %v", commentID, err)
+		if err := s.ReviewReport(ctx, reportID); err != nil {
+			log.Printf("report %d AI review failed: %v", reportID, err)
 		}
 	}()
+}
+
+// ReviewReport evaluates a report using AI, updates Report.AIReview* fields,
+// and auto-hides non-immune comments when AI confirms a violation.
+func (s *Service) ReviewReport(ctx context.Context, reportID uint) error {
+	if !s.IsEnabled() || s.db == nil || reportID == 0 {
+		return nil
+	}
+	var rep model.Report
+	if err := s.db.WithContext(ctx).Preload("Material").Preload("Comment").First(&rep, reportID).Error; err != nil {
+		return err
+	}
+
+	effTarget := rep.TargetType
+	if effTarget == "" {
+		effTarget = model.ReportTargetMaterial
+	}
+
+	var promptInput strings.Builder
+	fmt.Fprintf(&promptInput, "举报目标类型：%s\n举报原因类型：%s\n举报补充说明：%s\n", effTarget, rep.ReasonType, rep.Detail)
+	if effTarget == model.ReportTargetComment {
+		content := rep.TargetSnippet
+		if rep.Comment != nil && rep.Comment.Content != "" {
+			content = rep.Comment.Content
+		}
+		fmt.Fprintf(&promptInput, "被举报评论内容：%s\n所属资料标题：%s\n", content, rep.Material.Title)
+	} else {
+		fmt.Fprintf(&promptInput, "被举报资料标题：%s\n课程：%s\n简介：%s\n标签：%s\n文件名：%s\n",
+			rep.Material.Title, rep.Material.CourseName, rep.Material.Description, rep.Material.Tags, rep.Material.FileName)
+	}
+
+	raw, err := s.callChatCompletion(ctx, reportReviewSystemPrompt, promptInput.String(), "report_review", rep.ID)
+	now := time.Now()
+	if err != nil {
+		var statusErr *httpStatusError
+		if isContentPolicyRejection(err, &statusErr) {
+			return s.applyReportReviewResult(ctx, &rep, "violation", "内容触发模型安全策略拒绝", now)
+		}
+		if isUnparseableResponse(err) {
+			return s.applyReportReviewResult(ctx, &rep, "uncertain", "AI 返回格式异常，待人工复核", now)
+		}
+		return err
+	}
+
+	verdict, err := parseReportReviewJSON(raw)
+	if err != nil {
+		return s.applyReportReviewResult(ctx, &rep, "uncertain", "AI 返回格式异常，待人工复核", now)
+	}
+	return s.applyReportReviewResult(ctx, &rep, verdict.Decision, verdict.Reason, now)
+}
+
+func (s *Service) applyReportReviewResult(ctx context.Context, rep *model.Report, decision, reason string, now time.Time) error {
+	if err := s.db.WithContext(ctx).Model(&model.Report{}).Where("id = ?", rep.ID).Updates(map[string]any{
+		"ai_review_status": decision,
+		"ai_review_reason": reason,
+		"ai_reviewed_at":   &now,
+	}).Error; err != nil {
+		return err
+	}
+	if decision == "violation" && rep.TargetType == model.ReportTargetComment && rep.CommentID != nil {
+		hideReason := reason
+		if hideReason == "" {
+			hideReason = "举报触发 AI 审核判定违规，已自动隐藏"
+		}
+		if err := HideCommentTx(s.db, *rep.CommentID, "report_ai", hideReason); err != nil {
+			log.Printf("report %d AI auto-hide comment %d failed: %v", rep.ID, *rep.CommentID, err)
+		}
+	}
+	return nil
 }
 
 // HideCommentTx transitions an active, non-immune comment to hidden and decrements public counters.

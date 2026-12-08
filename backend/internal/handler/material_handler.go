@@ -7,6 +7,7 @@ import (
 	"hrbust-nekohub/internal/config"
 	"hrbust-nekohub/internal/middleware"
 	"hrbust-nekohub/internal/model"
+	"hrbust-nekohub/internal/moderation"
 	"hrbust-nekohub/internal/pkg/s3util"
 	"net/http"
 	"path/filepath"
@@ -102,6 +103,7 @@ type MaterialHandler struct {
 	cfg     *config.Config
 	s3Pool  *s3util.Pool
 	limiter *downloadLimiter
+	modSvc  *moderation.Service
 }
 
 func NewMaterialHandler(db *gorm.DB, cfg *config.Config, pool *s3util.Pool) *MaterialHandler {
@@ -111,6 +113,11 @@ func NewMaterialHandler(db *gorm.DB, cfg *config.Config, pool *s3util.Pool) *Mat
 		s3Pool:  pool,
 		limiter: newDownloadLimiter(time.Now),
 	}
+}
+
+func (h *MaterialHandler) WithModeration(modSvc *moderation.Service) *MaterialHandler {
+	h.modSvc = modSvc
+	return h
 }
 
 type downloadPair struct {
@@ -963,6 +970,9 @@ func (h *MaterialHandler) Report(c *gin.Context) {
 	if err := h.db.Create(&report).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "提交举报失败"})
 		return
+	}
+	if h.modSvc != nil {
+		h.modSvc.ReviewReportAsync(report.ID)
 	}
 	c.JSON(http.StatusCreated, gin.H{"message": "举报已提交，感谢反馈", "report_id": report.ID})
 }

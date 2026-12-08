@@ -90,7 +90,37 @@ export interface ReportItem {
   appeal_detail?: string
   appealed_at?: string | null
   appeal_note?: string
+  ai_review_status?: '' | 'violation' | 'safe' | 'uncertain'
+  ai_review_reason?: string
+  ai_reviewed_at?: string | null
   created_at: string
+}
+
+export interface AIUsageSceneStats {
+  call_count: number
+  failed_count: number
+  prompt_tokens: number
+  cached_tokens: number
+  uncached_input_tokens: number
+  completion_tokens: number
+  total_tokens: number
+}
+
+export interface AIUsageData {
+  summary: AIUsageSceneStats
+  by_scene: Record<string, AIUsageSceneStats>
+  pricing: {
+    input_price_per_million: number
+    cached_input_price_per_million: number
+    output_price_per_million: number
+    updated_at?: string
+  }
+  cost_rmb: {
+    input: number
+    cached_input: number
+    output: number
+    total: number
+  }
 }
 
 export interface HiddenCommentItem {

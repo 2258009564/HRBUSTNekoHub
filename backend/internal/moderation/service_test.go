@@ -3,10 +3,14 @@ package moderation
 import (
 	"context"
 	"encoding/json"
+	"hrbust-nekohub/internal/model"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 	"time"
+
+	"github.com/glebarez/sqlite"
+	"gorm.io/gorm"
 )
 
 func TestParseVerdictJSON(t *testing.T) {
@@ -104,5 +108,76 @@ func TestEvaluateBeforeCreateDecisions(t *testing.T) {
 	mode = "server_error"
 	if out := svc.EvaluateBeforeCreate(context.Background(), "test"); out.Decision != DecisionAllow {
 		t.Fatalf("expected DecisionAllow fail-open on 5xx, got %+v", out)
+	}
+}
+
+func TestUsageLoggingAndReportReview(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatalf("open sqlite: %v", err)
+	}
+	if err := db.AutoMigrate(&model.User{}, &model.Major{}, &model.Material{}, &model.Comment{}, &model.Report{}, &model.AIUsageLog{}); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+
+	u := model.User{Email: "u@test.com", PasswordHash: "x", Nickname: "U", IsVerified: true}
+	db.Create(&u)
+	maj := model.Major{College: "C", Code: "C", Name: "N"}
+	db.Create(&maj)
+	mat := model.Material{Title: "高数", MajorID: maj.ID, CourseName: "高数", FileName: "a.pdf", FileExt: "PDF", BucketID: "b", StorageKey: "k", UploaderID: u.ID, Status: model.MaterialStatusActive, CommentCount: 1}
+	db.Create(&mat)
+	cmt := model.Comment{MaterialID: mat.ID, UserID: u.ID, Content: "加微信代考包过", Status: model.CommentStatusActive}
+	db.Create(&cmt)
+	cmtID := cmt.ID
+	rep := model.Report{TargetType: model.ReportTargetComment, MaterialID: mat.ID, CommentID: &cmtID, TargetAuthorID: u.ID, TargetSnippet: cmt.Content, ReporterID: u.ID, ReasonType: "spam", Status: model.ReportStatusPending}
+	db.Create(&rep)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []map[string]any{
+				{"message": map[string]any{"content": `{"decision":"violation","reason":"代考广告引流"}`}},
+			},
+			"usage": map[string]any{
+				"prompt_tokens":     200,
+				"completion_tokens": 20,
+				"total_tokens":      220,
+				"prompt_tokens_details": map[string]any{
+					"cached_tokens": 120,
+				},
+			},
+		})
+	}))
+	defer srv.Close()
+
+	svc := NewService(db, Config{
+		Enabled: true,
+		BaseURL: srv.URL + "/v1",
+		APIKey:  "test-key",
+		Model:   "mimo-v2.6-flash",
+		Timeout: 2 * time.Second,
+	})
+	if err := svc.ReviewReport(context.Background(), rep.ID); err != nil {
+		t.Fatalf("ReviewReport failed: %v", err)
+	}
+
+	var updatedRep model.Report
+	db.First(&updatedRep, rep.ID)
+	if updatedRep.AIReviewStatus != "violation" || updatedRep.AIReviewReason != "代考广告引流" {
+		t.Fatalf("unexpected report AI review fields: %+v", updatedRep)
+	}
+
+	var updatedCmt model.Comment
+	db.First(&updatedCmt, cmt.ID)
+	if updatedCmt.Status != model.CommentStatusHidden {
+		t.Fatalf("expected comment hidden by report AI review, got %s", updatedCmt.Status)
+	}
+
+	var usage model.AIUsageLog
+	if err := db.First(&usage).Error; err != nil {
+		t.Fatalf("expected AIUsageLog recorded: %v", err)
+	}
+	if usage.Scene != "report_review" || usage.PromptTokens != 200 || usage.CachedTokens != 120 || usage.CompletionTokens != 20 || !usage.Success {
+		t.Fatalf("unexpected usage log: %+v", usage)
 	}
 }

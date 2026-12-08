@@ -309,7 +309,33 @@ type Report struct {
 	AppealDetail   string     `gorm:"type:text" json:"appeal_detail"`
 	AppealedAt     *time.Time `json:"appealed_at,omitempty"`
 	AppealNote     string     `gorm:"type:text" json:"appeal_note"`
+	AIReviewStatus string     `gorm:"size:24;not null;default:''" json:"ai_review_status"`
+	AIReviewReason string     `gorm:"size:255;not null;default:''" json:"ai_review_reason"`
+	AIReviewedAt   *time.Time `json:"ai_reviewed_at,omitempty"`
 	CreatedAt      time.Time  `gorm:"index" json:"created_at"`
+}
+
+// AIUsageLog records token usage for each AI moderation/review API invocation.
+type AIUsageLog struct {
+	ID               uint      `gorm:"primaryKey" json:"id"`
+	Scene            string    `gorm:"index;size:32;not null" json:"scene"` // comment_create | report_review
+	TargetID         uint      `gorm:"index;not null;default:0" json:"target_id"`
+	Model            string    `gorm:"size:128;not null;default:''" json:"model"`
+	PromptTokens     int64     `gorm:"not null;default:0" json:"prompt_tokens"`
+	CachedTokens     int64     `gorm:"not null;default:0" json:"cached_tokens"`
+	CompletionTokens int64     `gorm:"not null;default:0" json:"completion_tokens"`
+	TotalTokens      int64     `gorm:"not null;default:0" json:"total_tokens"`
+	Success          bool      `gorm:"not null;default:true" json:"success"`
+	CreatedAt        time.Time `gorm:"index" json:"created_at"`
+}
+
+// AIPricingSetting stores admin-configured RMB unit prices per 1M tokens.
+type AIPricingSetting struct {
+	ID                         uint      `gorm:"primaryKey" json:"id"`
+	InputPricePerMillion       float64   `gorm:"not null;default:0" json:"input_price_per_million"`
+	CachedInputPricePerMillion float64   `gorm:"not null;default:0" json:"cached_input_price_per_million"`
+	OutputPricePerMillion      float64   `gorm:"not null;default:0" json:"output_price_per_million"`
+	UpdatedAt                  time.Time `json:"updated_at"`
 }
 
 // Collection represents a user-created study material collection/series.

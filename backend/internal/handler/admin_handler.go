@@ -711,6 +711,9 @@ func (h *AdminHandler) ListReports(c *gin.Context) {
 			"appeal_detail":             r.AppealDetail,
 			"appealed_at":               r.AppealedAt,
 			"appeal_note":               r.AppealNote,
+			"ai_review_status":          r.AIReviewStatus,
+			"ai_review_reason":          r.AIReviewReason,
+			"ai_reviewed_at":            r.AIReviewedAt,
 			"created_at":                r.CreatedAt,
 		})
 	}
@@ -1824,4 +1827,135 @@ func (h *AdminHandler) ApproveHiddenComment(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, gin.H{"message": "已恢复评论显示并设为免自动隐藏"})
+}
+
+func roundRMB(val float64) float64 {
+	return math.Round(val*1_000_000) / 1_000_000
+}
+
+func loadAIPricing(db *gorm.DB) model.AIPricingSetting {
+	var setting model.AIPricingSetting
+	if err := db.First(&setting, 1).Error; err != nil {
+		setting = model.AIPricingSetting{ID: 1}
+	}
+	return setting
+}
+
+// GetAIUsage returns aggregated AI moderation token usage and RMB cost breakdown.
+func (h *AdminHandler) GetAIUsage(c *gin.Context) {
+	ctx := c.Request.Context()
+
+	type aggRow struct {
+		Scene            string
+		CallCount        int64
+		FailedCount      int64
+		PromptTokens     int64
+		CachedTokens     int64
+		CompletionTokens int64
+		TotalTokens      int64
+	}
+
+	var rows []aggRow
+	if err := h.db.WithContext(ctx).Model(&model.AIUsageLog{}).
+		Select("scene, COUNT(*) AS call_count, SUM(CASE WHEN success = false THEN 1 ELSE 0 END) AS failed_count, COALESCE(SUM(prompt_tokens), 0) AS prompt_tokens, COALESCE(SUM(cached_tokens), 0) AS cached_tokens, COALESCE(SUM(completion_tokens), 0) AS completion_tokens, COALESCE(SUM(total_tokens), 0) AS total_tokens").
+		Group("scene").
+		Scan(&rows).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "查询 AI 用量统计失败"})
+		return
+	}
+
+	var totalCalls, totalFailed, totalPrompt, totalCached, totalCompletion, totalTokens int64
+	byScene := make(map[string]gin.H)
+	for _, r := range rows {
+		totalCalls += r.CallCount
+		totalFailed += r.FailedCount
+		totalPrompt += r.PromptTokens
+		totalCached += r.CachedTokens
+		totalCompletion += r.CompletionTokens
+		totalTokens += r.TotalTokens
+		uncached := r.PromptTokens - r.CachedTokens
+		if uncached < 0 {
+			uncached = 0
+		}
+		byScene[r.Scene] = gin.H{
+			"call_count":            r.CallCount,
+			"failed_count":          r.FailedCount,
+			"prompt_tokens":         r.PromptTokens,
+			"cached_tokens":         r.CachedTokens,
+			"uncached_input_tokens": uncached,
+			"completion_tokens":     r.CompletionTokens,
+			"total_tokens":          r.TotalTokens,
+		}
+	}
+
+	uncachedTotal := totalPrompt - totalCached
+	if uncachedTotal < 0 {
+		uncachedTotal = 0
+	}
+
+	pricing := loadAIPricing(h.db.WithContext(ctx))
+	inputCost := (float64(uncachedTotal) / 1_000_000.0) * pricing.InputPricePerMillion
+	cachedCost := (float64(totalCached) / 1_000_000.0) * pricing.CachedInputPricePerMillion
+	outputCost := (float64(totalCompletion) / 1_000_000.0) * pricing.OutputPricePerMillion
+	totalCost := inputCost + cachedCost + outputCost
+
+	c.JSON(http.StatusOK, gin.H{
+		"summary": gin.H{
+			"call_count":            totalCalls,
+			"failed_count":          totalFailed,
+			"prompt_tokens":         totalPrompt,
+			"cached_tokens":         totalCached,
+			"uncached_input_tokens": uncachedTotal,
+			"completion_tokens":     totalCompletion,
+			"total_tokens":          totalTokens,
+		},
+		"by_scene": byScene,
+		"pricing": gin.H{
+			"input_price_per_million":        pricing.InputPricePerMillion,
+			"cached_input_price_per_million": pricing.CachedInputPricePerMillion,
+			"output_price_per_million":       pricing.OutputPricePerMillion,
+			"updated_at":                     pricing.UpdatedAt,
+		},
+		"cost_rmb": gin.H{
+			"input":        roundRMB(inputCost),
+			"cached_input": roundRMB(cachedCost),
+			"output":       roundRMB(outputCost),
+			"total":        roundRMB(totalCost),
+		},
+	})
+}
+
+type updateAIPricingReq struct {
+	InputPricePerMillion       float64 `json:"input_price_per_million"`
+	CachedInputPricePerMillion float64 `json:"cached_input_price_per_million"`
+	OutputPricePerMillion      float64 `json:"output_price_per_million"`
+}
+
+// UpdateAIPricing updates RMB unit prices per 1M tokens.
+func (h *AdminHandler) UpdateAIPricing(c *gin.Context) {
+	var req updateAIPricingReq
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "无效的单价参数"})
+		return
+	}
+	if req.InputPricePerMillion < 0 || req.CachedInputPricePerMillion < 0 || req.OutputPricePerMillion < 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "单价不能为负数"})
+		return
+	}
+
+	setting := model.AIPricingSetting{
+		ID:                         1,
+		InputPricePerMillion:       req.InputPricePerMillion,
+		CachedInputPricePerMillion: req.CachedInputPricePerMillion,
+		OutputPricePerMillion:      req.OutputPricePerMillion,
+		UpdatedAt:                  time.Now(),
+	}
+	if err := h.db.WithContext(c.Request.Context()).Save(&setting).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "保存单价配置失败"})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"message": "AI 计费单价已保存",
+		"pricing": setting,
+	})
 }

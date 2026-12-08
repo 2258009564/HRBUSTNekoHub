@@ -38,6 +38,8 @@ func main() {
 		&model.CommentLike{},
 		&model.CommentFavorite{},
 		&model.Report{},
+		&model.AIUsageLog{},
+		&model.AIPricingSetting{},
 		&model.Collection{},
 		&model.CollectionItem{},
 	); err != nil {
