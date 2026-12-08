@@ -277,7 +277,7 @@ function visibleReplies(root: CommentItem): CommentItem[] {
               <div class="flex flex-wrap items-center gap-1.5">
                 <span class="typescale-label-lg text-on-surface">{{ item.user_nickname }}</span>
                 <MTag v-if="item.is_uploader" label="作者" tone="primary" />
-                <MStatusPill :badge="item.user_badge_kind" :label="item.user_badge" />
+                <MStatusPill :badge="item.user_badge_kind" :label="item.user_badge" :role="item.user_role" />
               </div>
               <p class="mt-1.5 whitespace-pre-wrap break-words typescale-body-md text-on-surface">
                 {{ item.content }}
@@ -344,6 +344,7 @@ function visibleReplies(root: CommentItem): CommentItem[] {
                     />
                     <span class="text-on-surface">{{ reply.user_nickname }}</span>
                     <MTag v-if="reply.is_uploader" label="作者" tone="primary" />
+                    <MStatusPill v-if="reply.user_role === 'admin'" :role="reply.user_role" />
                     <template v-if="reply.reply_to_nickname">
                       <span class="text-on-surface-variant">回复</span>
                       <span class="text-primary">@{{ reply.reply_to_nickname }}</span>

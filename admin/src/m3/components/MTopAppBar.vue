@@ -68,6 +68,13 @@ const classes = computed(() => [
     </div>
 
     <div
+      v-if="$slots.subbar"
+      :class="['w-full px-3 pb-2.5 sm:px-6', fullWidth ? '' : 'mx-auto max-w-7xl']"
+    >
+      <slot name="subbar" />
+    </div>
+
+    <div
       v-if="variant === 'large'"
       :class="['w-full px-3 pb-4 sm:px-6', fullWidth ? '' : 'mx-auto max-w-7xl']"
     >

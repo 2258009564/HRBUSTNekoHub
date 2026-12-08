@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router'
 import { resolveApiUrl } from './api/client'
 import AppSidebar from './components/AppSidebar.vue'
@@ -7,17 +7,24 @@ import UploadDialog from './components/UploadDialog.vue'
 import {
   MAvatar,
   MButton,
+  MChip,
+  MIcon,
   MIconButton,
   MNavigationDrawer,
+  MSearchBar,
+  MSegmentedButton,
+  MSelect,
   MSnackbarHost,
   MThemeToggle,
   MTooltip,
   MTopAppBar,
+  useDebouncedFn,
   useSnackbar,
 } from './m3'
 import { STATE_LAYER } from './m3/tones'
 import { useAuthStore } from './stores/auth'
 import { useCatalogStore } from './stores/catalog'
+import { MATERIAL_TAGS, SEMESTER_OPTIONS } from './utils/format'
 
 const auth = useAuthStore()
 const catalog = useCatalogStore()
@@ -27,6 +34,137 @@ const route = useRoute()
 
 const showSidebar = computed(() => route.name === 'home')
 const isProfile = computed(() => route.name === 'profile')
+
+/* ------------------------------------------------------ 首页顶栏筛选与搜索 */
+const searchInput = ref('')
+
+function parseOptionalInt(raw: unknown): number | null {
+  if (typeof raw !== 'string' || raw.trim() === '') return null
+  const num = Number(raw)
+  return Number.isInteger(num) ? num : null
+}
+
+const homeCollege = computed(() =>
+  showSidebar.value && typeof route.query.college === 'string' ? route.query.college : '',
+)
+const homeMajorId = computed(() => {
+  if (!showSidebar.value) return null
+  const n = parseOptionalInt(route.query.major)
+  return n !== null && n > 0 ? n : null
+})
+const homeGrade = computed(() => {
+  if (!showSidebar.value) return null
+  const n = parseOptionalInt(route.query.grade)
+  return n !== null && n >= 0 && n <= 4 ? n : null
+})
+const homeKeyword = computed(() =>
+  showSidebar.value && typeof route.query.q === 'string' ? route.query.q : '',
+)
+const homeTag = computed(() =>
+  showSidebar.value && typeof route.query.tag === 'string' ? route.query.tag : '',
+)
+const homeSemester = computed(() =>
+  showSidebar.value && typeof route.query.semester === 'string' ? route.query.semester : '',
+)
+const homeSortBy = computed(() => {
+  const s = showSidebar.value && typeof route.query.sort === 'string' ? route.query.sort : 'latest'
+  return s === 'hot' || s === 'likes' ? s : 'latest'
+})
+
+const activeHomeMajor = computed(() =>
+  homeMajorId.value ? catalog.majors.find((item) => item.id === homeMajorId.value) ?? null : null,
+)
+
+const scopeTitle = computed(() => {
+  if (activeHomeMajor.value) return activeHomeMajor.value.name
+  if (homeCollege.value) return homeCollege.value
+  return '全校学习资料'
+})
+
+const activeFilterCount = computed(() => {
+  let count = 0
+  if (homeGrade.value !== null) count += 1
+  if (homeTag.value) count += 1
+  if (homeSemester.value) count += 1
+  if (homeSortBy.value !== 'latest') count += 1
+  return count
+})
+
+const hasAnyHomeFilter = computed(
+  () =>
+    Boolean(
+      homeMajorId.value ||
+        homeCollege.value ||
+        homeGrade.value !== null ||
+        homeKeyword.value.trim() ||
+        homeTag.value ||
+        homeSemester.value ||
+        homeSortBy.value !== 'latest',
+    ),
+)
+
+const grades = [
+  { value: null, label: '全部年级' },
+  { value: 1, label: '大一' },
+  { value: 2, label: '大二' },
+  { value: 3, label: '大三' },
+  { value: 4, label: '大四' },
+  { value: 0, label: '通用' },
+]
+
+const sortOptions = [
+  { value: 'latest', label: '最新' },
+  { value: 'hot', label: '最热下载' },
+  { value: 'likes', label: '最多点赞' },
+]
+
+const semesterFilterOptions = [
+  { value: '', label: '全部学期' },
+  ...SEMESTER_OPTIONS.filter((s) => s !== '通用').map((s) => ({ value: s, label: s })),
+]
+
+function setHomeQuery(patch: Record<string, string | number | null | undefined>) {
+  const merged: Record<string, unknown> = { ...route.query, ...patch }
+  const next: Record<string, string> = {}
+  for (const [key, value] of Object.entries(merged)) {
+    if (value === null || value === undefined || value === '') continue
+    next[key] = String(value)
+  }
+  router.replace({ query: next })
+}
+
+const debouncedSearch = useDebouncedFn(() => {
+  setHomeQuery({ q: searchInput.value.trim() || null, page: null })
+}, 300)
+
+function onSearchInput(value: string) {
+  searchInput.value = value
+  debouncedSearch.run()
+}
+
+function onSearchSubmit(value: string) {
+  debouncedSearch.cancel()
+  searchInput.value = value
+  setHomeQuery({ q: value.trim() || null, page: null })
+}
+
+function selectHomeGrade(value: number | null) {
+  setHomeQuery({ grade: homeGrade.value === value ? null : value, page: null })
+}
+
+function resetAllHomeFilters() {
+  debouncedSearch.cancel()
+  searchInput.value = ''
+  router.replace({ query: {} })
+}
+
+watch(
+  homeKeyword,
+  (next) => {
+    if (next !== searchInput.value) searchInput.value = next
+  },
+  { immediate: true },
+)
 
 const currentCollege = computed(() => {
   if (route.name === 'home' && typeof route.query.college === 'string' && route.query.college) {
@@ -81,6 +219,12 @@ async function handleOpenUpload() {
   catalog.uploadOpen = true
 }
 
+function handleLogout() {
+  auth.logout()
+  snackbar.show('已退出登录')
+  router.push('/')
+}
+
 watch(
   () => catalog.uploadRequestSeq,
   () => {
@@ -104,11 +248,11 @@ watch(
       :aria-hidden="catalog.sidebarCollapsed || undefined"
       :inert="catalog.sidebarCollapsed || undefined"
       :class="[
-        'sticky top-0 hidden h-dvh shrink-0 overflow-hidden bg-surface-container-low md:block',
+        'sticky top-0 hidden h-dvh shrink-0 overflow-hidden rounded-tr-3xl rounded-br-3xl bg-surface-container-low md:block',
         'transition-[width,opacity,border-color] spring-spatial-default',
         catalog.sidebarCollapsed
           ? 'pointer-events-none w-0 border-r-0 opacity-0'
-          : 'w-72 border-r border-outline-variant/40 opacity-100 xl:w-80',
+          : 'w-72 border-r border-outline-variant/30 opacity-100 xl:w-80',
       ]"
     >
       <div
@@ -122,7 +266,7 @@ watch(
     </aside>
 
     <div class="flex min-h-dvh min-w-0 flex-1 flex-col">
-      <MTopAppBar full-width class="border-b border-outline-variant/40">
+      <MTopAppBar full-width>
         <template #leading>
           <button
             v-if="showSidebar"
@@ -191,33 +335,51 @@ watch(
             </button>
           </span>
 
+          <!-- 个人资料页顶栏左侧：返回按钮 + 页面标题 -->
+          <div v-if="isProfile" class="flex min-w-0 items-center gap-2">
+            <MButton
+              variant="tonal"
+              size="s"
+              icon="arrow_back"
+              @click="router.push('/')"
+            >
+              <span class="hidden sm:inline">返回资料目录</span>
+              <span class="sm:hidden">返回</span>
+            </MButton>
+            <h1 class="truncate typescale-title-md font-medium text-on-surface sm:typescale-title-lg">
+              个人资料
+            </h1>
+          </div>
+
+          <!-- 其他非首页页面顶栏左侧：品牌 -->
           <RouterLink
-            v-if="!showSidebar"
+            v-else-if="!showSidebar"
             to="/"
-            class="flex min-w-0 items-center gap-2 rounded-full sm:gap-2.5 sm:pr-2"
+            class="flex min-w-0 items-end gap-2 rounded-xl sm:gap-2.5 sm:pr-2"
           >
             <img
               src="/hrbustnekohub.png"
               alt="HRBUSTNekoHub"
               class="h-8 w-8 shrink-0 rounded-xl object-cover sm:h-9 sm:w-9"
             />
-            <span class="truncate typescale-title-sm text-on-surface sm:typescale-title-md">
+            <span class="truncate font-neko text-[18px] leading-none pb-0.5 text-primary sm:text-[20px]">
               理工猫娘聚集地
             </span>
           </RouterLink>
 
+          <!-- 首页顶栏左侧：移动端品牌 + 桌面端范围标题与统计 -->
           <template v-else>
             <span class="min-w-0 md:hidden">
               <RouterLink
                 to="/"
-                class="flex min-w-0 items-center gap-2 rounded-full"
+                class="flex min-w-0 items-end gap-2 rounded-xl"
               >
                 <img
                   src="/hrbustnekohub.png"
                   alt="HRBUSTNekoHub"
                   class="h-8 w-8 shrink-0 rounded-xl object-cover"
                 />
-                <span class="truncate typescale-title-sm text-on-surface">
+                <span class="truncate font-neko text-[18px] leading-none pb-0.5 text-primary">
                   理工猫娘聚集地
                 </span>
               </RouterLink>
@@ -235,66 +397,178 @@ watch(
                 <RouterLink
                   v-if="catalog.sidebarCollapsed"
                   to="/"
-                  class="flex min-w-0 items-center gap-2.5 rounded-full pr-2"
+                  class="flex min-w-0 items-end gap-2.5 rounded-xl pr-2"
                 >
                   <img
                     src="/hrbustnekohub.png"
                     alt="HRBUSTNekoHub"
                     class="h-9 w-9 shrink-0 rounded-xl object-cover"
                   />
-                  <span class="truncate typescale-title-md text-on-surface">
+                  <span class="truncate font-neko text-[20px] leading-none pb-0.5 text-primary">
                     理工猫娘聚集地
                   </span>
                 </RouterLink>
               </Transition>
             </span>
+
+            <div class="hidden min-w-0 items-center gap-2 sm:flex">
+              <h1 class="max-w-44 truncate typescale-title-md font-semibold text-on-surface lg:max-w-60">
+                {{ scopeTitle }}
+              </h1>
+              <span class="shrink-0 rounded-full bg-secondary-container/80 px-2.5 py-0.5 typescale-label-sm tabular-nums text-on-secondary-container">
+                共 {{ catalog.materialsTotal }} 份
+              </span>
+            </div>
           </template>
         </template>
 
-        <template #trailing>
-          <span class="hidden sm:inline-flex">
-            <MButton
-              variant="filled"
-              size="s"
-              icon="upload"
-              @click="handleOpenUpload"
-            >
-              上传资料
-            </MButton>
-          </span>
-          <MTooltip text="上传资料" placement="bottom" class="sm:hidden">
-            <MIconButton
-              variant="filled"
-              size="xs"
-              icon="upload"
-              aria-label="上传资料"
-              @click="handleOpenUpload"
+        <!-- 首页顶栏中间区：原生集成搜索框 + 筛选按钮（sm+） -->
+        <template v-if="showSidebar" #title>
+          <div class="mx-auto hidden w-full max-w-xl items-center gap-2 sm:flex">
+            <MSearchBar
+              compact
+              class="min-w-0 flex-1"
+              :model-value="searchInput"
+              placeholder="搜索资料名称、课程名称..."
+              :loading="catalog.materialsLoading"
+              @update:model-value="onSearchInput"
+              @submit="onSearchSubmit"
             />
-          </MTooltip>
+
+            <button
+              type="button"
+              popovertarget="home-filter-popover"
+              :class="[
+                'home-filter-trigger inline-flex h-10 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border px-3.5 typescale-label-lg select-none',
+                'transition-colors spring-effects-fast',
+                STATE_LAYER,
+                'after:rounded-full',
+                activeFilterCount > 0
+                  ? 'border-primary/40 bg-primary-container text-on-primary-container'
+                  : 'border-outline-variant/70 bg-surface-container text-on-surface',
+              ]"
+            >
+              <MIcon name="tune" :size="18" />
+              <span>筛选</span>
+              <span
+                v-if="activeFilterCount > 0"
+                class="inline-flex h-4.5 min-w-4.5 items-center justify-center rounded-full bg-primary px-1 typescale-label-sm tabular-nums text-on-primary"
+              >
+                {{ activeFilterCount }}
+              </span>
+            </button>
+          </div>
+        </template>
+
+        <!-- 移动端首页顶栏第二行：标题计数 + 搜索框 + 筛选按钮 -->
+        <template v-if="showSidebar" #subbar>
+          <div class="flex flex-col gap-2 sm:hidden">
+            <div class="flex items-center justify-between gap-2">
+              <div class="flex min-w-0 items-center gap-2">
+                <h1 class="truncate typescale-title-sm font-semibold text-on-surface">
+                  {{ scopeTitle }}
+                </h1>
+                <span class="shrink-0 rounded-full bg-secondary-container/80 px-2 py-0.5 typescale-label-sm tabular-nums text-on-secondary-container">
+                  共 {{ catalog.materialsTotal }} 份
+                </span>
+              </div>
+              <MButton
+                v-if="hasAnyHomeFilter"
+                variant="text"
+                size="xs"
+                icon="close"
+                @click="resetAllHomeFilters"
+              >
+                清除
+              </MButton>
+            </div>
+
+            <div class="flex items-center gap-2">
+              <MSearchBar
+                compact
+                class="min-w-0 flex-1"
+                :model-value="searchInput"
+                placeholder="搜索资料或课程..."
+                :loading="catalog.materialsLoading"
+                @update:model-value="onSearchInput"
+                @submit="onSearchSubmit"
+              />
+              <button
+                type="button"
+                popovertarget="home-filter-popover"
+                :class="[
+                  'inline-flex h-10 shrink-0 cursor-pointer items-center gap-1 rounded-full border px-3 typescale-label-md select-none',
+                  'transition-colors spring-effects-fast',
+                  activeFilterCount > 0
+                    ? 'border-primary/40 bg-primary-container text-on-primary-container'
+                    : 'border-outline-variant/70 bg-surface-container text-on-surface',
+                ]"
+              >
+                <MIcon name="tune" :size="18" />
+                <span>筛选</span>
+                <span
+                  v-if="activeFilterCount > 0"
+                  class="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-primary px-1 typescale-label-sm tabular-nums text-on-primary"
+                >
+                  {{ activeFilterCount }}
+                </span>
+              </button>
+            </div>
+          </div>
+        </template>
+
+        <template #trailing>
+          <!-- 个人资料页隐藏上传按钮，改为退出登录 -->
+          <template v-if="!isProfile">
+            <span class="hidden sm:inline-flex">
+              <MButton
+                variant="filled"
+                size="s"
+                icon="upload"
+                @click="handleOpenUpload"
+              >
+                上传资料
+              </MButton>
+            </span>
+            <MTooltip text="上传资料" placement="bottom" class="sm:hidden">
+              <MIconButton
+                variant="filled"
+                size="xs"
+                icon="upload"
+                aria-label="上传资料"
+                @click="handleOpenUpload"
+              />
+            </MTooltip>
+          </template>
+
+          <MButton
+            v-if="isProfile && auth.isLoggedIn"
+            variant="outlined"
+            size="s"
+            tone="error"
+            icon="logout"
+            @click="handleLogout"
+          >
+            <span class="hidden sm:inline">退出登录</span>
+            <span class="sm:hidden">退出</span>
+          </MButton>
 
           <RouterLink
-            v-if="auth.isLoggedIn && auth.user"
+            v-if="!isProfile && auth.isLoggedIn && auth.user"
             to="/profile"
-            :aria-current="isProfile ? 'page' : undefined"
             aria-label="个人资料"
-            :class="[
-              'inline-flex h-8 w-8 shrink-0 items-center justify-center gap-2 rounded-full transition-colors spring-effects-fast sm:h-10 sm:w-auto sm:justify-start sm:pr-3.5 sm:pl-1',
-              isProfile
-                ? 'bg-secondary-container text-on-secondary-container'
-                : 'bg-surface-container-high/70 text-on-surface hover:bg-on-surface/8',
-            ]"
+            class="inline-flex h-8 w-8 shrink-0 items-center justify-center gap-2 rounded-full bg-surface-container-high/70 text-on-surface transition-colors spring-effects-fast hover:bg-on-surface/8 sm:h-10 sm:w-auto sm:justify-start sm:pr-3.5 sm:pl-1"
           >
             <MAvatar :src="resolveApiUrl(auth.user.avatar_url)" :name="auth.user.nickname" size="s" />
             <span class="hidden typescale-label-lg sm:inline">个人资料</span>
           </RouterLink>
 
-          <template v-else>
+          <template v-else-if="!isProfile">
             <span class="hidden sm:inline-flex">
               <MButton
-                :variant="isProfile ? 'tonal' : 'outlined'"
+                variant="outlined"
                 size="s"
                 icon="person"
-                :aria-current="isProfile ? 'page' : undefined"
                 @click="router.push('/profile')"
               >
                 个人资料
@@ -302,12 +576,10 @@ watch(
             </span>
             <MTooltip text="个人资料" placement="bottom" class="sm:hidden">
               <MIconButton
-                :variant="isProfile ? 'tonal' : 'outlined'"
+                variant="outlined"
                 size="xs"
                 icon="person"
-                :selected="isProfile"
                 aria-label="个人资料"
-                :aria-current="isProfile ? 'page' : undefined"
                 @click="router.push('/profile')"
               />
             </MTooltip>
@@ -344,17 +616,103 @@ watch(
         </template>
       </MTopAppBar>
 
+      <!-- 首页筛选浮层卡片（原生 Popover + Anchor Positioning） -->
+      <div
+        v-if="showSidebar"
+        id="home-filter-popover"
+        popover="auto"
+        class="home-filter-popover w-[min(92vw,420px)] rounded-3xl border border-outline-variant/60 bg-surface-container p-4 text-on-surface shadow-lg"
+      >
+        <div class="flex items-center justify-between gap-2 pb-3 border-b border-outline-variant/40">
+          <div class="flex items-center gap-2">
+            <MIcon name="tune" :size="18" class="text-primary" />
+            <span class="typescale-title-sm font-semibold text-on-surface">筛选与排序</span>
+          </div>
+          <div class="flex items-center gap-1">
+            <MButton
+              v-if="hasAnyHomeFilter"
+              variant="text"
+              size="xs"
+              icon="close"
+              @click="resetAllHomeFilters"
+            >
+              重置全部
+            </MButton>
+            <MIconButton
+              icon="close"
+              size="xs"
+              aria-label="关闭筛选面板"
+              popovertarget="home-filter-popover"
+              popovertargetaction="hide"
+            />
+          </div>
+        </div>
+
+        <div class="mt-3.5 space-y-4">
+          <div class="space-y-1.5">
+            <span class="block typescale-label-md text-on-surface-variant">排序方式</span>
+            <MSegmentedButton
+              class="w-full"
+              :model-value="homeSortBy"
+              :items="sortOptions"
+              density="compact"
+              @update:model-value="setHomeQuery({ sort: $event === 'latest' ? null : String($event), page: null })"
+            />
+          </div>
+
+          <div class="space-y-1.5">
+            <span class="block typescale-label-md text-on-surface-variant">适用年级</span>
+            <div class="grid grid-cols-3 gap-1.5">
+              <MChip
+                v-for="item in grades"
+                :key="String(item.value)"
+                variant="filter"
+                :label="item.label"
+                :selected="homeGrade === item.value"
+                class="justify-center"
+                @update:selected="selectHomeGrade(item.value)"
+              />
+            </div>
+          </div>
+
+          <div class="space-y-1.5">
+            <span class="block typescale-label-md text-on-surface-variant">资料标签</span>
+            <div class="flex flex-wrap gap-1.5">
+              <MChip
+                v-for="tag in MATERIAL_TAGS"
+                :key="tag"
+                variant="filter"
+                :label="tag"
+                :selected="homeTag === tag"
+                @update:selected="setHomeQuery({ tag: homeTag === tag ? null : tag, page: null })"
+              />
+            </div>
+          </div>
+
+          <div class="space-y-1.5">
+            <span class="block typescale-label-md text-on-surface-variant">学年学期</span>
+            <MSelect
+              :model-value="homeSemester"
+              :options="semesterFilterOptions"
+              aria-label="按学期筛选"
+              @update:model-value="setHomeQuery({ semester: $event ? String($event) : null, page: null })"
+            />
+          </div>
+        </div>
+      </div>
+
       <main id="main-content" tabindex="-1" class="min-w-0 flex-1 outline-none">
         <RouterView />
       </main>
 
       <footer
+        v-if="!isProfile"
         :class="[
-          'border-t border-outline-variant/40 bg-surface-container-low px-4 py-5 text-center typescale-body-sm text-on-surface-variant',
+          'border-t border-outline-variant/30 bg-surface-container-low px-4 py-5 text-center typescale-body-sm text-on-surface-variant',
           showSidebar && !catalog.sidebarCollapsed ? 'md:hidden' : '',
         ]"
       >
-        理工猫娘聚集地 · 哈尔滨理工大学同学互助资料共享平台 · 仅用于学习交流，请勿上传涉密或侵权内容
+        理工猫娘聚集地 · 哈尔滨理工大学同学互助资料共享平台
       </footer>
     </div>
 
@@ -362,7 +720,7 @@ watch(
       <template #header>
         <RouterLink
           to="/"
-          class="flex min-w-0 items-center gap-2.5 rounded-full pr-2"
+          class="flex min-w-0 items-end gap-2.5 rounded-xl pr-2"
           @click="catalog.drawerOpen = false"
         >
           <img
@@ -370,7 +728,9 @@ watch(
             alt="HRBUSTNekoHub"
             class="h-9 w-9 shrink-0 rounded-xl object-cover"
           />
-          <span class="truncate typescale-title-md text-on-surface">理工猫娘聚集地</span>
+          <span class="truncate font-neko text-[20px] leading-none pb-0.5 text-primary">
+            理工猫娘聚集地
+          </span>
         </RouterLink>
       </template>
 
@@ -390,3 +750,72 @@ watch(
     <MSnackbarHost />
   </div>
 </template>
+
+<style scoped>
+.home-filter-trigger {
+  anchor-name: --home-filter-trigger;
+}
+
+.home-filter-popover {
+  opacity: 0;
+  transition-property: opacity, transform, display, overlay;
+  transition-duration: 0.2s;
+  transition-timing-function: ease-out;
+  transition-behavior: allow-discrete;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .home-filter-popover {
+    transform: translateY(-6px) scale(0.97);
+  }
+}
+
+.home-filter-popover:popover-open {
+  opacity: 1;
+}
+
+@starting-style {
+  .home-filter-popover:popover-open {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .home-filter-popover:popover-open {
+    transform: translateY(0) scale(1);
+  }
+
+  @starting-style {
+    .home-filter-popover:popover-open {
+      transform: translateY(-6px) scale(0.97);
+    }
+  }
+}
+
+@supports (position-area: block-end) {
+  .home-filter-popover {
+    position-anchor: --home-filter-trigger;
+    inset: auto;
+    margin: 0;
+    margin-block-start: 8px;
+    position-area: block-end span-inline-start;
+    position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
+  }
+}
+
+@supports not (position-area: block-end) {
+  .home-filter-popover {
+    position: fixed;
+    inset: auto;
+    top: 4.5rem;
+    right: 1rem;
+    margin: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .home-filter-popover {
+    transition-duration: 0.1s;
+  }
+}
+</style>

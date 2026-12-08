@@ -29,6 +29,7 @@ type commentDTO struct {
 	UserAvatarURL   string       `json:"user_avatar_url,omitempty"`
 	UserBadge       string       `json:"user_badge"`
 	UserBadgeKind   string       `json:"user_badge_kind"`
+	UserRole        string       `json:"user_role,omitempty"`
 	IsUploader      bool         `json:"is_uploader"`
 	RootID          *uint        `json:"root_id,omitempty"`
 	ParentID        *uint        `json:"parent_id,omitempty"`
@@ -54,6 +55,7 @@ func toCommentDTO(c *model.Comment, uploaderID uint) commentDTO {
 		UserAvatarURL: c.User.AvatarURL(),
 		UserBadge:     c.User.BadgeLabel(),
 		UserBadgeKind: c.User.BadgeKind(),
+		UserRole:      c.User.Role,
 		IsUploader:    c.UserID == uploaderID,
 		RootID:        c.RootID,
 		ParentID:      c.ParentID,
@@ -535,6 +537,38 @@ func (h *CommentHandler) ListMyFavorites(c *gin.Context) {
 		Order("cf.created_at DESC").
 		Find(&rows).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "获取收藏的评论失败"})
+		return
+	}
+
+	items := make([]gin.H, 0, len(rows))
+	for i := range rows {
+		r := rows[i]
+		items = append(items, gin.H{
+			"id":             r.ID,
+			"material_id":    r.MaterialID,
+			"material_title": r.Material.Title,
+			"user_nickname":  r.User.Nickname,
+			"user_badge":     r.User.BadgeLabel(),
+			"content":        r.Content,
+			"like_count":     r.LikeCount,
+			"favorite_count": r.FavoriteCount,
+			"created_at":     r.CreatedAt,
+		})
+	}
+	c.JSON(http.StatusOK, gin.H{"items": items})
+}
+
+func (h *CommentHandler) ListMyLikes(c *gin.Context) {
+	user := middleware.CurrentUser(c)
+	var rows []model.Comment
+	if err := h.db.Model(&model.Comment{}).
+		Joins("JOIN comment_likes cl ON cl.comment_id = comments.id").
+		Joins("JOIN materials m ON m.id = comments.material_id").
+		Where("cl.user_id = ? AND comments.status = ? AND m.status = ?", user.ID, model.CommentStatusActive, model.MaterialStatusActive).
+		Preload("User").Preload("ReplyToUser").Preload("Material").
+		Order("cl.created_at DESC").
+		Find(&rows).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "获取点赞的评论失败"})
 		return
 	}
 

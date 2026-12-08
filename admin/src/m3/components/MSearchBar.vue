@@ -10,8 +10,9 @@ const props = withDefaults(
     ariaLabel?: string
     loading?: boolean
     disabled?: boolean
+    compact?: boolean
   }>(),
-  { placeholder: '搜索', ariaLabel: '搜索' },
+  { placeholder: '搜索', ariaLabel: '搜索', compact: false },
 )
 
 const emit = defineEmits<{
@@ -27,13 +28,19 @@ function onInput(event: Event) {
 <template>
   <form
     role="search"
-    class="flex h-14 w-full items-center gap-3 rounded-full bg-surface-container-high px-4 transition-colors spring-effects-fast focus-within:bg-surface-container-highest"
+    :class="[
+      'flex w-full items-center rounded-full bg-surface-container-high transition-colors spring-effects-fast focus-within:bg-surface-container-highest',
+      compact ? 'h-10 gap-2 px-3.5' : 'h-14 gap-3 px-4',
+    ]"
     @submit.prevent="emit('submit', props.modelValue)"
   >
-    <MIcon name="search" :size="24" class="text-on-surface-variant" />
+    <MIcon name="search" :size="compact ? 20 : 24" class="shrink-0 text-on-surface-variant" />
     <input
       type="search"
-      class="min-w-0 flex-1 bg-transparent outline-none typescale-body-lg text-on-surface placeholder:text-on-surface-variant/70"
+      :class="[
+        'min-w-0 flex-1 bg-transparent outline-none text-on-surface placeholder:text-on-surface-variant/70',
+        compact ? 'typescale-body-md' : 'typescale-body-lg',
+      ]"
       :value="modelValue"
       :placeholder="placeholder"
       :aria-label="ariaLabel"

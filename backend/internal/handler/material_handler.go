@@ -215,6 +215,7 @@ type materialPublicDTO struct {
 	UploaderBanned    bool      `json:"uploader_banned"`
 	UploaderBadge     string    `json:"uploader_badge"`
 	UploaderBadgeKind string    `json:"uploader_badge_kind"`
+	UploaderRole      string    `json:"uploader_role,omitempty"`
 	DownloadCount     int64     `json:"download_count"`
 	LikeCount         int64     `json:"like_count"`
 	FavoriteCount     int64     `json:"favorite_count"`
@@ -249,6 +250,7 @@ func toMaterialPublicDTO(m *model.Material) materialPublicDTO {
 		UploaderBanned:    m.Uploader.IsBanned,
 		UploaderBadge:     m.Uploader.BadgeLabel(),
 		UploaderBadgeKind: m.Uploader.BadgeKind(),
+		UploaderRole:      m.Uploader.Role,
 		DownloadCount:     m.DownloadCount,
 		LikeCount:         m.LikeCount,
 		FavoriteCount:     m.FavoriteCount,

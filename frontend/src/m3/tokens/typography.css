@@ -8,6 +8,8 @@
     "Microsoft YaHei UI", "Microsoft YaHei", system-ui, -apple-system, "Segoe UI", sans-serif;
   --md-ref-typeface-plain: "Roboto", "Noto Sans SC", "PingFang SC", "HarmonyOS Sans SC",
     "Microsoft YaHei UI", "Microsoft YaHei", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --md-ref-typeface-neko: "ZCOOL KuaiLe", "YouYuan", "幼圆", "PingFang SC", "Hiragino Maru Gothic ProN",
+    "Microsoft YaHei", cursive, sans-serif;
 
   --md-ref-typeface-weight-regular: 400;
   --md-ref-typeface-weight-medium: 500;

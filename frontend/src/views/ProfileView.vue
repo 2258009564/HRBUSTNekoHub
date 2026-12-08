@@ -10,6 +10,7 @@ import {
   MButton,
   MCard,
   MEmptyState,
+  MIcon,
   MIconButton,
   MList,
   MListItem,
@@ -17,7 +18,6 @@ import {
   MSelect,
   MSkeleton,
   MStatusPill,
-  MTabs,
   MTag,
   MTextField,
   useSnackbar,
@@ -41,19 +41,29 @@ const snackbar = useSnackbar()
 
 const myMaterials = ref<Material[]>([])
 const myFavorites = ref<Material[]>([])
-const myFavoriteComments = ref<FavoriteCommentItem[]>([])
+const myLikedComments = ref<FavoriteCommentItem[]>([])
 const myStats = ref<UserStats | null>(null)
-const activeTab = ref<'uploads' | 'favorites' | 'comments'>('uploads')
+type ProfileSection = 'overview' | 'verify' | 'profile' | 'security' | 'uploads' | 'favorites' | 'comments'
+const activeSection = ref<ProfileSection>('overview')
 const loading = ref(false)
 const loadError = ref('')
 const deleteTarget = ref<Material | null>(null)
 const downloadingId = ref<number | null>(null)
 
-const profileTabs = [
-  { value: 'uploads', label: '我上传的资料', icon: 'upload_file' },
-  { value: 'favorites', label: '我收藏的资料', icon: 'bookmark' },
-  { value: 'comments', label: '收藏的评论', icon: 'forum' },
-]
+const navSections = computed(() => [
+  { id: 'overview' as const, label: '账号概览', icon: 'person' },
+  {
+    id: 'verify' as const,
+    label: '校园身份认证',
+    icon: 'verified',
+    badge: auth.user && !auth.user.is_verified ? '待认证' : undefined,
+  },
+  { id: 'profile' as const, label: '个人资料设置', icon: 'edit' },
+  { id: 'security' as const, label: '账号安全与密码', icon: 'lock' },
+  { id: 'uploads' as const, label: '我上传的资料', icon: 'upload_file', count: myMaterials.value.length },
+  { id: 'favorites' as const, label: '我收藏的资料', icon: 'bookmark', count: myFavorites.value.length },
+  { id: 'comments' as const, label: '点赞评论', icon: 'favorite', count: myLikedComments.value.length },
+])
 
 // 个人设置表单状态
 const editNickname = ref('')
@@ -333,7 +343,7 @@ async function loadMyMaterials() {
   if (!auth.isLoggedIn) {
     myMaterials.value = []
     myFavorites.value = []
-    myFavoriteComments.value = []
+    myLikedComments.value = []
     myStats.value = null
     loading.value = false
     loadError.value = ''
@@ -342,15 +352,15 @@ async function loadMyMaterials() {
   loading.value = true
   loadError.value = ''
   try {
-    const [matsRes, favsRes, cmtFavsRes, statsRes] = await Promise.all([
+    const [matsRes, favsRes, cmtLikesRes, statsRes] = await Promise.all([
       apiRequest<{ items: Material[] }>('/api/my/materials'),
       apiRequest<{ items: Material[] }>('/api/my/favorites'),
-      apiRequest<{ items: FavoriteCommentItem[] }>('/api/my/favorite-comments'),
+      apiRequest<{ items: FavoriteCommentItem[] }>('/api/my/liked-comments'),
       apiRequest<UserStats>('/api/my/stats'),
     ])
     myMaterials.value = matsRes.items
     myFavorites.value = favsRes.items
-    myFavoriteComments.value = cmtFavsRes.items
+    myLikedComments.value = cmtLikesRes.items
     myStats.value = statsRes
   } catch (error) {
     loadError.value = (error as Error).message || '加载个人数据失败'
@@ -401,12 +411,6 @@ function onMaterialDeleted(deletedId: number) {
   myMaterials.value = myMaterials.value.filter((item) => item.id !== deletedId)
 }
 
-function handleLogout() {
-  auth.logout()
-  snackbar.show('已退出登录')
-  router.push('/')
-}
-
 watch(
   () => auth.isLoggedIn,
   () => {
@@ -428,32 +432,7 @@ onMounted(async () => {
 </script>
 
 <template>
-  <div class="mx-auto w-full max-w-5xl space-y-6 px-4 py-6 sm:px-6 lg:px-8">
-    <div class="flex flex-wrap items-center justify-between gap-3">
-      <div class="flex items-center gap-3">
-        <MButton
-          variant="tonal"
-          size="s"
-          icon="arrow_back"
-          @click="router.push('/')"
-        >
-          返回资料目录
-        </MButton>
-        <h1 class="typescale-headline-sm text-on-surface">个人资料</h1>
-      </div>
-
-      <MButton
-        v-if="auth.isLoggedIn"
-        variant="outlined"
-        size="s"
-        tone="error"
-        icon="logout"
-        @click="handleLogout"
-      >
-        退出登录
-      </MButton>
-    </div>
-
+  <div class="w-full px-4 py-5 sm:px-6 lg:px-8">
     <MCard v-if="!auth.isLoggedIn" variant="outlined" padding="lg">
       <MEmptyState
         icon="person"
@@ -472,11 +451,15 @@ onMounted(async () => {
       </MEmptyState>
     </MCard>
 
-    <template v-else-if="auth.user">
-      <MCard variant="elevated" padding="lg">
-        <div class="flex flex-col gap-5 sm:flex-row sm:items-center sm:justify-between">
-          <div class="flex min-w-0 items-center gap-4">
-            <div class="flex flex-col items-center gap-1.5">
+    <div
+      v-else-if="auth.user"
+      class="grid grid-cols-1 gap-5 md:grid-cols-[270px_minmax(0,1fr)] lg:grid-cols-[290px_minmax(0,1fr)] md:items-start"
+    >
+      <!-- 左侧：用户摘要 + 分栏导航列表 -->
+      <aside aria-label="个人资料导航" class="space-y-4 md:sticky md:top-20">
+        <MCard variant="elevated" padding="md">
+          <div class="flex items-center gap-3.5">
+            <div class="flex flex-col items-center gap-1">
               <MAvatar
                 :src="resolveApiUrl(auth.user.avatar_url)"
                 :name="auth.user.nickname"
@@ -489,14 +472,14 @@ onMounted(async () => {
                 class="hidden"
                 @change="handleAvatarSelected"
               />
-              <div class="flex items-center gap-1">
+              <div class="flex items-center gap-0.5">
                 <MButton
                   variant="text"
                   size="xs"
                   :loading="uploadingAvatar"
                   @click="triggerAvatarPicker"
                 >
-                  {{ auth.user.avatar_url ? '更换头像' : '上传头像' }}
+                  {{ auth.user.avatar_url ? '换头像' : '设头像' }}
                 </MButton>
                 <MButton
                   v-if="auth.user.avatar_url"
@@ -510,475 +493,529 @@ onMounted(async () => {
                 </MButton>
               </div>
             </div>
-            <div class="min-w-0 space-y-1">
-              <div class="flex flex-wrap items-center gap-2">
-                <h2 class="truncate typescale-headline-sm text-on-surface">
-                  {{ auth.user.nickname }}
-                </h2>
-                <MStatusPill :badge="auth.user.badge" :label="auth.user.badge_label" />
-                <MTag v-if="auth.isAdmin" label="管理员" tone="tertiary" />
+
+            <div class="min-w-0 flex-1 space-y-1">
+              <h2 class="truncate typescale-title-md font-semibold text-on-surface">
+                {{ auth.user.nickname }}
+              </h2>
+              <div class="flex flex-wrap items-center gap-1.5">
+                <MStatusPill
+                  :badge="auth.user.badge"
+                  :label="auth.user.badge_label"
+                  :role="auth.user.role"
+                />
               </div>
-              <p class="truncate typescale-body-md text-on-surface-variant">
+              <p class="truncate typescale-body-sm text-on-surface-variant">
                 {{ auth.user.email }}
               </p>
+            </div>
+          </div>
+        </MCard>
+
+        <nav aria-label="设置与记录分类">
+          <MCard variant="outlined" padding="sm">
+            <div class="flex gap-1 overflow-x-auto pb-1 md:flex-col md:overflow-visible md:pb-0">
+              <button
+                v-for="item in navSections"
+                :key="item.id"
+                type="button"
+                :aria-current="activeSection === item.id ? 'page' : undefined"
+                :class="[
+                  'flex shrink-0 cursor-pointer items-center gap-2.5 rounded-2xl px-3 py-2.5 text-left transition-colors spring-effects-fast',
+                  activeSection === item.id
+                    ? 'bg-secondary-container font-medium text-on-secondary-container'
+                    : 'text-on-surface-variant hover:bg-on-surface/8 hover:text-on-surface',
+                ]"
+                @click="activeSection = item.id"
+              >
+                <MIcon
+                  :name="item.icon"
+                  :size="18"
+                  :filled="activeSection === item.id"
+                  class="shrink-0"
+                />
+                <span class="whitespace-nowrap typescale-label-lg md:min-w-0 md:flex-1 md:truncate">
+                  {{ item.label }}
+                </span>
+                <span
+                  v-if="item.badge"
+                  class="shrink-0 rounded-full bg-warning-container px-2 py-0.5 typescale-label-sm text-on-warning-container"
+                >
+                  {{ item.badge }}
+                </span>
+                <span
+                  v-else-if="item.count !== undefined"
+                  class="shrink-0 rounded-full bg-surface-container-highest px-2 py-0.5 typescale-label-sm tabular-nums text-on-surface-variant"
+                >
+                  {{ item.count }}
+                </span>
+              </button>
+            </div>
+          </MCard>
+        </nav>
+      </aside>
+
+      <!-- 右侧：当前选中的具体设置或记录面板 -->
+      <section class="min-w-0 space-y-4">
+        <!-- 1. 账号概览 -->
+        <template v-if="activeSection === 'overview'">
+          <MCard variant="outlined" padding="lg">
+            <div class="space-y-1">
+              <h2 class="typescale-title-lg text-on-surface">账号概览</h2>
               <p class="typescale-body-sm text-on-surface-variant">
                 {{ userAcademicSummary }} · 注册于 {{ formatDateTime(auth.user.created_at) }}
               </p>
             </div>
-          </div>
 
-          <MButton
-            variant="filled"
-            size="s"
-            icon="upload"
-            class="self-start sm:self-center"
-            @click="catalog.requestUpload()"
-          >
-            上传资料
-          </MButton>
-        </div>
+            <div class="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <div class="rounded-2xl bg-surface-container-low px-4 py-3">
+                <p class="typescale-body-sm text-on-surface-variant">已上传资料</p>
+                <p class="mt-1 typescale-title-lg tabular-nums text-on-surface">
+                  {{ myMaterials.length }} 份
+                </p>
+              </div>
+              <div class="rounded-2xl bg-surface-container-low px-4 py-3">
+                <p class="typescale-body-sm text-on-surface-variant">累计被下载</p>
+                <p class="mt-1 typescale-title-lg tabular-nums text-on-surface">
+                  {{ totalDownloads }} 次
+                </p>
+              </div>
+              <div class="rounded-2xl bg-surface-container-low px-4 py-3">
+                <p class="typescale-body-sm text-on-surface-variant">当前状态</p>
+                <p class="mt-1 typescale-title-lg text-on-surface">
+                  {{ statusLabel }}
+                </p>
+              </div>
+            </div>
 
-        <div class="mt-6 grid grid-cols-1 gap-3 sm:grid-cols-3">
-          <div class="rounded-xl bg-surface-container px-4 py-3">
-            <p class="typescale-body-sm text-on-surface-variant">已上传资料</p>
-            <p class="mt-1 typescale-title-lg tabular-nums text-on-surface">
-              {{ myMaterials.length }} 份
-            </p>
-          </div>
-          <div class="rounded-xl bg-surface-container px-4 py-3">
-            <p class="typescale-body-sm text-on-surface-variant">累计被下载</p>
-            <p class="mt-1 typescale-title-lg tabular-nums text-on-surface">
-              {{ totalDownloads }} 次
-            </p>
-          </div>
-          <div class="rounded-xl bg-surface-container px-4 py-3">
-            <p class="typescale-body-sm text-on-surface-variant">当前状态</p>
-            <p class="mt-1 typescale-title-lg text-on-surface">
-              {{ statusLabel }}
-            </p>
-          </div>
-        </div>
-
-        <MBanner
-          v-if="auth.user.is_banned"
-          tone="error"
-          class="mt-4"
-          title="账号处于禁言状态"
-        >
-          无法上传新资料或新增专业/课程，但仍可正常下载资料，历史上传记录亦会保留。
-        </MBanner>
-
-        <MBanner
-          v-else-if="!auth.user.is_verified"
-          tone="warning"
-          class="mt-4"
-          title="账号尚未完成校园认证"
-        >
-          你可以正常下载全站资料；完成下方「校园身份认证」或联系管理员核验后即可上传分享资料。
-        </MBanner>
-      </MCard>
-
-      <CampusVerificationCard />
-
-      <MCard variant="outlined" padding="lg">
-        <div class="space-y-1">
-          <h2 id="profile-settings-heading" class="typescale-title-lg text-on-surface">个人设置</h2>
-          <p class="typescale-body-sm text-on-surface-variant">
-            设置的学院、专业与年级将自动用于上传表单默认值，并在首页侧栏目录自动展开对应专业。
-          </p>
-        </div>
-
-        <MBanner
-          v-if="!auth.user.major_id"
-          tone="warning"
-          class="mt-4"
-          title="尚未绑定专业与年级"
-        >
-          请补充你所在的学院、专业和年级，方便快速上传与浏览资料。
-        </MBanner>
-
-        <form aria-labelledby="profile-settings-heading" class="mt-5 space-y-4" @submit.prevent="saveProfile">
-          <MTextField
-            v-model="editNickname"
-            label="展示昵称"
-            name="nickname"
-            autocomplete="name"
-            required
-            :minlength="2"
-            :maxlength="24"
-            placeholder="2 到 24 个字符"
-          />
-
-          <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <MSelect
-              v-model="selectedCollege"
-              label="所在学院"
-              name="college"
-              required
-              :options="collegeOptions"
-              :empty-text="catalog.majorsLoading ? '加载学院中...' : '暂无学院数据'"
-            />
-            <MSelect
-              v-model="editMajorId"
-              label="所属专业"
-              name="major_id"
-              required
-              :options="majorOptions"
-              :empty-text="catalog.majorsLoading ? '加载专业中...' : '暂无专业数据'"
-            />
-          </div>
-
-          <div class="space-y-2">
-            <span class="typescale-label-lg text-on-surface">
-              当前年级<span class="ml-0.5 text-error" aria-hidden="true">*</span>
-            </span>
-            <MSegmentedButton
-              v-model="editGrade"
-              :items="[...ACADEMIC_GRADES]"
-              density="compact"
-              aria-label="当前年级"
-            />
-          </div>
-
-          <MBanner v-if="profileError" tone="error">{{ profileError }}</MBanner>
-
-          <div class="flex flex-wrap items-center justify-end gap-2 pt-1">
-            <MButton
-              v-if="isProfileDirty"
-              variant="text"
-              :disabled="savingProfile"
-              @click="syncSettingsFromUser"
+            <MBanner
+              v-if="auth.user.is_banned"
+              tone="error"
+              class="mt-4"
+              title="账号处于禁言状态"
             >
-              还原修改
-            </MButton>
-            <MButton
-              type="submit"
-              variant="filled"
-              icon="save"
-              :loading="savingProfile"
+              无法上传新资料或新增专业/课程，但仍可正常下载资料，历史上传记录亦会保留。
+            </MBanner>
+
+            <MBanner
+              v-else-if="!auth.user.is_verified"
+              tone="warning"
+              class="mt-4"
+              title="账号尚未完成校园认证"
             >
-              保存个人设置
-            </MButton>
-          </div>
-        </form>
-      </MCard>
-
-      <MCard variant="outlined" padding="lg">
-        <div class="flex flex-wrap items-center justify-between gap-3">
-          <div class="space-y-1">
-            <h2 id="password-settings-heading" class="typescale-title-lg text-on-surface">账号安全 · 修改密码</h2>
-            <p class="typescale-body-sm text-on-surface-variant">
-              支持通过原密码修改，或使用当前绑定邮箱验证码直接重置密码。
-            </p>
-          </div>
-          <MSegmentedButton
-            v-model="passwordMode"
-            :items="passwordModeOptions"
-            density="compact"
-            aria-label="修改密码方式"
-          />
-        </div>
-
-        <form aria-labelledby="password-settings-heading" class="mt-5 space-y-4" @submit.prevent="submitPasswordUpdate">
-          <MTextField
-            v-if="passwordMode === 'change'"
-            v-model="currentPassword"
-            label="当前密码"
-            :type="showCurrentPw ? 'text' : 'password'"
-            name="current-password"
-            autocomplete="current-password"
-            required
-          >
-            <template #trailing>
-              <MIconButton
-                :icon="showCurrentPw ? 'visibility_off' : 'visibility'"
-                size="s"
-                :aria-label="showCurrentPw ? '隐藏密码' : '显示密码'"
-                @click="showCurrentPw = !showCurrentPw"
-              />
-            </template>
-          </MTextField>
-
-          <div v-else class="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <MTextField
-              :model-value="auth.user.email"
-              label="绑定邮箱"
-              type="email"
-              disabled
-            >
-              <template #trailing>
-                <MButton
-                  variant="tonal"
-                  size="s"
-                  :disabled="sendingResetCode || resetCooldown > 0"
-                  @click="sendProfileResetCode"
-                >
-                  {{ resetCooldown > 0 ? `${resetCooldown}s` : sendingResetCode ? '发送中' : '发验证码' }}
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <span>你可以正常下载全站资料；完成校园身份认证后即可上传分享资料。</span>
+                <MButton variant="tonal" size="xs" @click="activeSection = 'verify'">
+                  去认证
                 </MButton>
-              </template>
-            </MTextField>
+              </div>
+            </MBanner>
+          </MCard>
 
-            <MTextField
-              v-model="resetCode"
-              label="邮箱验证码"
-              name="profile-reset-code"
-              inputmode="numeric"
-              autocomplete="one-time-code"
-              required
-              :maxlength="6"
-              placeholder="6 位数字验证码"
-            />
-          </div>
-
-          <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <MTextField
-              v-model="newPassword"
-              label="新密码"
-              :type="showNewPw ? 'text' : 'password'"
-              name="profile-new-password"
-              autocomplete="new-password"
-              required
-              :minlength="6"
-              supporting-text="至少 6 位"
-            >
-              <template #trailing>
-                <MIconButton
-                  :icon="showNewPw ? 'visibility_off' : 'visibility'"
-                  size="s"
-                  :aria-label="showNewPw ? '隐藏密码' : '显示密码'"
-                  @click="showNewPw = !showNewPw"
-                />
-              </template>
-            </MTextField>
-
-            <MTextField
-              v-model="confirmNewPassword"
-              label="确认新密码"
-              :type="showConfirmNewPw ? 'text' : 'password'"
-              name="profile-confirm-new-password"
-              autocomplete="new-password"
-              required
-              :minlength="6"
-              placeholder="请再次输入新密码"
-            >
-              <template #trailing>
-                <MIconButton
-                  :icon="showConfirmNewPw ? 'visibility_off' : 'visibility'"
-                  size="s"
-                  :aria-label="showConfirmNewPw ? '隐藏密码' : '显示密码'"
-                  @click="showConfirmNewPw = !showConfirmNewPw"
-                />
-              </template>
-            </MTextField>
-          </div>
-
-          <MBanner v-if="passwordInfo" tone="success">{{ passwordInfo }}</MBanner>
-          <MBanner v-if="passwordError" tone="error">{{ passwordError }}</MBanner>
-
-          <div class="flex justify-end">
-            <MButton
-              type="submit"
-              variant="filled"
-              icon="lock_reset"
-              :loading="savingPassword"
-            >
-              {{ passwordMode === 'change' ? '更新密码' : '重置密码' }}
-            </MButton>
-          </div>
-        </form>
-      </MCard>
-
-      <MCard v-if="myStats" variant="outlined">
-        <div class="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <div class="flex items-center gap-2">
-              <h2 class="typescale-title-lg text-on-surface">个人贡献与激励徽章</h2>
-              <MTag :label="myStats.badge.label" tone="primary" />
-            </div>
-            <p class="mt-1 typescale-body-sm text-on-surface-variant">{{ myStats.badge.hint }}</p>
-          </div>
-          <div class="grid grid-cols-2 gap-4 sm:grid-cols-4 text-center">
-            <div class="rounded-xl bg-surface-container-low px-3 py-2">
-              <div class="typescale-title-lg tabular-nums text-on-surface">{{ myStats.upload_count }}</div>
-              <div class="typescale-label-sm text-on-surface-variant">累计上传</div>
-            </div>
-            <div class="rounded-xl bg-surface-container-low px-3 py-2">
-              <div class="typescale-title-lg tabular-nums text-on-surface">{{ myStats.total_downloads }}</div>
-              <div class="typescale-label-sm text-on-surface-variant">总下载量</div>
-            </div>
-            <div class="rounded-xl bg-surface-container-low px-3 py-2">
-              <div class="typescale-title-lg tabular-nums text-on-surface">{{ myStats.total_likes }}</div>
-              <div class="typescale-label-sm text-on-surface-variant">累计获赞</div>
-            </div>
-            <div class="rounded-xl bg-surface-container-low px-3 py-2">
-              <div class="typescale-title-lg tabular-nums text-on-surface">{{ myStats.total_favorites }}</div>
-              <div class="typescale-label-sm text-on-surface-variant">被收藏数</div>
-            </div>
-          </div>
-        </div>
-      </MCard>
-
-      <MCard variant="outlined" padding="none">
-        <div class="border-b border-outline-variant px-4 pt-3">
-          <MTabs v-model="activeTab" :items="profileTabs" />
-        </div>
-
-        <div v-if="loading" class="space-y-3 p-5">
-          <MSkeleton variant="text" :lines="2" />
-          <MSkeleton variant="text" :lines="2" />
-        </div>
-
-        <div v-else-if="loadError" class="p-5">
-          <MBanner tone="error" title="加载失败">
+          <MCard v-if="myStats" variant="outlined" padding="lg">
             <div class="flex flex-wrap items-center justify-between gap-3">
-              <span>{{ loadError }}</span>
-              <MButton variant="tonal" size="xs" @click="loadMyMaterials">重新加载</MButton>
-            </div>
-          </MBanner>
-        </div>
-
-        <template v-else-if="activeTab === 'uploads'">
-          <MEmptyState
-            v-if="myMaterials.length === 0"
-            icon="upload_file"
-            title="暂无上传记录"
-            description="点击顶栏「上传资料」即可分享你的学习资料"
-          >
-            <template #actions>
-              <MButton variant="filled" icon="upload" @click="catalog.requestUpload()">
-                上传资料
-              </MButton>
-            </template>
-          </MEmptyState>
-
-          <MList v-else divided class="mt-2">
-            <MListItem
-              v-for="item in myMaterials"
-              :key="item.id"
-              :lines="2"
-              leading-icon="description"
-            >
-              <span class="inline-flex max-w-full items-center gap-2">
-                <span class="truncate">{{ item.title }}</span>
-                <MTag v-if="item.status === 'pending'" label="未完成上传" tone="warning" />
-              </span>
-
-              <template #supporting>
-                {{ item.major_name }} · {{ gradeLabel(item.grade) }} · {{ item.course_name }} ·
-                {{ formatBytes(item.file_size) }} · {{ item.download_count }} 次下载 ·
-                {{ item.like_count }} 赞 · {{ formatDateTime(item.created_at) }}
-              </template>
-
-              <template #trailing>
-                <div class="flex shrink-0 items-center gap-1.5">
-                  <MButton
-                    v-if="item.status !== 'pending'"
-                    variant="tonal"
-                    size="xs"
-                    icon="download"
-                    :loading="downloadingId === item.id"
-                    @click="handleDownload(item)"
-                  >
-                    下载
-                  </MButton>
-                  <MButton
-                    variant="text"
-                    size="xs"
-                    tone="error"
-                    icon="delete"
-                    @click="deleteTarget = item"
-                  >
-                    删除
-                  </MButton>
+              <div>
+                <div class="flex items-center gap-2">
+                  <h3 class="typescale-title-md text-on-surface">个人贡献与激励徽章</h3>
+                  <MTag :label="myStats.badge.label" tone="primary" />
                 </div>
-              </template>
-            </MListItem>
-          </MList>
+                <p class="mt-1 typescale-body-sm text-on-surface-variant">{{ myStats.badge.hint }}</p>
+              </div>
+            </div>
+
+            <div class="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4 text-center">
+              <div class="rounded-2xl bg-surface-container-low px-3 py-2.5">
+                <div class="typescale-title-lg tabular-nums text-on-surface">{{ myStats.upload_count }}</div>
+                <div class="typescale-label-sm text-on-surface-variant">累计上传</div>
+              </div>
+              <div class="rounded-2xl bg-surface-container-low px-3 py-2.5">
+                <div class="typescale-title-lg tabular-nums text-on-surface">{{ myStats.total_downloads }}</div>
+                <div class="typescale-label-sm text-on-surface-variant">总下载量</div>
+              </div>
+              <div class="rounded-2xl bg-surface-container-low px-3 py-2.5">
+                <div class="typescale-title-lg tabular-nums text-on-surface">{{ myStats.total_likes }}</div>
+                <div class="typescale-label-sm text-on-surface-variant">累计获赞</div>
+              </div>
+              <div class="rounded-2xl bg-surface-container-low px-3 py-2.5">
+                <div class="typescale-title-lg tabular-nums text-on-surface">{{ myStats.total_favorites }}</div>
+                <div class="typescale-label-sm text-on-surface-variant">被收藏数</div>
+              </div>
+            </div>
+          </MCard>
         </template>
 
-        <template v-else-if="activeTab === 'favorites'">
-          <MEmptyState
-            v-if="myFavorites.length === 0"
-            icon="bookmark_border"
-            title="暂无收藏的资料"
-            description="在资料目录中点击收藏按钮，即可将常用资料保存到这里"
-          />
+        <!-- 2. 校园身份认证 -->
+        <CampusVerificationCard v-else-if="activeSection === 'verify'" />
 
-          <MList v-else divided class="mt-2">
-            <MListItem
-              v-for="item in myFavorites"
-              :key="item.id"
-              :lines="2"
-              leading-icon="bookmark"
+        <!-- 3. 个人资料设置 -->
+        <MCard v-else-if="activeSection === 'profile'" variant="outlined" padding="lg">
+          <div class="space-y-1">
+            <h2 id="profile-settings-heading" class="typescale-title-lg text-on-surface">个人设置</h2>
+            <p class="typescale-body-sm text-on-surface-variant">
+              设置的学院、专业与年级将自动用于上传表单默认值，并在首页侧栏目录自动展开对应专业。
+            </p>
+          </div>
+
+          <MBanner
+            v-if="!auth.user.major_id"
+            tone="warning"
+            class="mt-4"
+            title="尚未绑定专业与年级"
+          >
+            请补充你所在的学院、专业和年级，方便快速上传与浏览资料。
+          </MBanner>
+
+          <form aria-labelledby="profile-settings-heading" class="mt-5 space-y-4" @submit.prevent="saveProfile">
+            <MTextField
+              v-model="editNickname"
+              label="展示昵称"
+              name="nickname"
+              autocomplete="name"
+              required
+              :minlength="2"
+              :maxlength="24"
+              placeholder="2 到 24 个字符"
+            />
+
+            <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <MSelect
+                v-model="selectedCollege"
+                label="所在学院"
+                name="college"
+                required
+                :options="collegeOptions"
+                :empty-text="catalog.majorsLoading ? '加载学院中...' : '暂无学院数据'"
+              />
+              <MSelect
+                v-model="editMajorId"
+                label="所属专业"
+                name="major_id"
+                required
+                :options="majorOptions"
+                :empty-text="catalog.majorsLoading ? '加载专业中...' : '暂无专业数据'"
+              />
+            </div>
+
+            <div class="space-y-2">
+              <span class="typescale-label-lg text-on-surface">
+                当前年级<span class="ml-0.5 text-error" aria-hidden="true">*</span>
+              </span>
+              <MSegmentedButton
+                v-model="editGrade"
+                :items="[...ACADEMIC_GRADES]"
+                density="compact"
+                aria-label="当前年级"
+              />
+            </div>
+
+            <MBanner v-if="profileError" tone="error">{{ profileError }}</MBanner>
+
+            <div class="flex flex-wrap items-center justify-end gap-2 pt-1">
+              <MButton
+                v-if="isProfileDirty"
+                variant="text"
+                :disabled="savingProfile"
+                @click="syncSettingsFromUser"
+              >
+                还原修改
+              </MButton>
+              <MButton
+                type="submit"
+                variant="filled"
+                icon="save"
+                :loading="savingProfile"
+              >
+                保存个人设置
+              </MButton>
+            </div>
+          </form>
+        </MCard>
+
+        <!-- 4. 账号安全与密码 -->
+        <MCard v-else-if="activeSection === 'security'" variant="outlined" padding="lg">
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <div class="space-y-1">
+              <h2 id="password-settings-heading" class="typescale-title-lg text-on-surface">账号安全 · 修改密码</h2>
+              <p class="typescale-body-sm text-on-surface-variant">
+                支持通过原密码修改，或使用当前绑定邮箱验证码直接重置密码。
+              </p>
+            </div>
+            <MSegmentedButton
+              v-model="passwordMode"
+              :items="passwordModeOptions"
+              density="compact"
+              aria-label="修改密码方式"
+            />
+          </div>
+
+          <form aria-labelledby="password-settings-heading" class="mt-5 space-y-4" @submit.prevent="submitPasswordUpdate">
+            <MTextField
+              v-if="passwordMode === 'change'"
+              v-model="currentPassword"
+              label="当前密码"
+              :type="showCurrentPw ? 'text' : 'password'"
+              name="current-password"
+              autocomplete="current-password"
+              required
             >
-              <span class="truncate">{{ item.title }}</span>
-
-              <template #supporting>
-                {{ item.major_name }} · {{ gradeLabel(item.grade) }} · {{ item.course_name }} ·
-                {{ formatBytes(item.file_size) }} · {{ item.download_count }} 次下载
-              </template>
-
               <template #trailing>
-                <div class="flex shrink-0 items-center gap-1.5">
+                <MIconButton
+                  :icon="showCurrentPw ? 'visibility_off' : 'visibility'"
+                  size="s"
+                  :aria-label="showCurrentPw ? '隐藏密码' : '显示密码'"
+                  @click="showCurrentPw = !showCurrentPw"
+                />
+              </template>
+            </MTextField>
+
+            <div v-else class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <MTextField
+                :model-value="auth.user.email"
+                label="绑定邮箱"
+                type="email"
+                disabled
+              >
+                <template #trailing>
                   <MButton
-                    variant="text"
+                    variant="tonal"
+                    size="s"
+                    :disabled="sendingResetCode || resetCooldown > 0"
+                    @click="sendProfileResetCode"
+                  >
+                    {{ resetCooldown > 0 ? `${resetCooldown}s` : sendingResetCode ? '发送中' : '发验证码' }}
+                  </MButton>
+                </template>
+              </MTextField>
+
+              <MTextField
+                v-model="resetCode"
+                label="邮箱验证码"
+                name="profile-reset-code"
+                inputmode="numeric"
+                autocomplete="one-time-code"
+                required
+                :maxlength="6"
+                placeholder="6 位数字验证码"
+              />
+            </div>
+
+            <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <MTextField
+                v-model="newPassword"
+                label="新密码"
+                :type="showNewPw ? 'text' : 'password'"
+                name="profile-new-password"
+                autocomplete="new-password"
+                required
+                :minlength="6"
+                supporting-text="至少 6 位"
+              >
+                <template #trailing>
+                  <MIconButton
+                    :icon="showNewPw ? 'visibility_off' : 'visibility'"
+                    size="s"
+                    :aria-label="showNewPw ? '隐藏密码' : '显示密码'"
+                    @click="showNewPw = !showNewPw"
+                  />
+                </template>
+              </MTextField>
+
+              <MTextField
+                v-model="confirmNewPassword"
+                label="确认新密码"
+                :type="showConfirmNewPw ? 'text' : 'password'"
+                name="profile-confirm-new-password"
+                autocomplete="new-password"
+                required
+                :minlength="6"
+                placeholder="请再次输入新密码"
+              >
+                <template #trailing>
+                  <MIconButton
+                    :icon="showConfirmNewPw ? 'visibility_off' : 'visibility'"
+                    size="s"
+                    :aria-label="showConfirmNewPw ? '隐藏密码' : '显示密码'"
+                    @click="showConfirmNewPw = !showConfirmNewPw"
+                  />
+                </template>
+              </MTextField>
+            </div>
+
+            <MBanner v-if="passwordInfo" tone="success">{{ passwordInfo }}</MBanner>
+            <MBanner v-if="passwordError" tone="error">{{ passwordError }}</MBanner>
+
+            <div class="flex justify-end">
+              <MButton
+                type="submit"
+                variant="filled"
+                icon="lock_reset"
+                :loading="savingPassword"
+              >
+                {{ passwordMode === 'change' ? '更新密码' : '重置密码' }}
+              </MButton>
+            </div>
+          </form>
+        </MCard>
+
+        <!-- 5/6/7. 上传与收藏记录 -->
+        <MCard v-else variant="outlined" padding="none">
+          <div class="border-b border-outline-variant/50 px-5 py-3.5">
+            <h2 class="typescale-title-md font-medium text-on-surface">
+              {{ navSections.find((s) => s.id === activeSection)?.label }}
+            </h2>
+          </div>
+
+          <div v-if="loading" class="space-y-3 p-5">
+            <MSkeleton variant="text" :lines="2" />
+            <MSkeleton variant="text" :lines="2" />
+          </div>
+
+          <div v-else-if="loadError" class="p-5">
+            <MBanner tone="error" title="加载失败">
+              <div class="flex flex-wrap items-center justify-between gap-3">
+                <span>{{ loadError }}</span>
+                <MButton variant="tonal" size="xs" @click="loadMyMaterials">重新加载</MButton>
+              </div>
+            </MBanner>
+          </div>
+
+          <div v-else-if="activeSection === 'uploads'" class="max-h-[65dvh] overflow-y-auto overscroll-contain">
+            <MEmptyState
+              v-if="myMaterials.length === 0"
+              icon="upload_file"
+              title="暂无上传记录"
+              description="返回资料目录后点击顶栏「上传资料」即可分享你的学习资料"
+            />
+
+            <MList v-else divided>
+              <MListItem
+                v-for="item in myMaterials"
+                :key="item.id"
+                :lines="2"
+                leading-icon="description"
+              >
+                <span class="inline-flex max-w-full items-center gap-2">
+                  <span class="truncate">{{ item.title }}</span>
+                  <MTag v-if="item.status === 'pending'" label="未完成上传" tone="warning" />
+                </span>
+
+                <template #supporting>
+                  {{ item.major_name }} · {{ gradeLabel(item.grade) }} · {{ item.course_name }} ·
+                  {{ formatBytes(item.file_size) }} · {{ item.download_count }} 次下载 ·
+                  {{ item.like_count }} 赞 · {{ formatDateTime(item.created_at) }}
+                </template>
+
+                <template #trailing>
+                  <div class="flex shrink-0 items-center gap-1.5">
+                    <MButton
+                      v-if="item.status !== 'pending'"
+                      variant="tonal"
+                      size="xs"
+                      icon="download"
+                      :loading="downloadingId === item.id"
+                      @click="handleDownload(item)"
+                    >
+                      下载
+                    </MButton>
+                    <MButton
+                      variant="text"
+                      size="xs"
+                      tone="error"
+                      icon="delete"
+                      @click="deleteTarget = item"
+                    >
+                      删除
+                    </MButton>
+                  </div>
+                </template>
+              </MListItem>
+            </MList>
+          </div>
+
+          <div v-else-if="activeSection === 'favorites'" class="max-h-[65dvh] overflow-y-auto overscroll-contain">
+            <MEmptyState
+              v-if="myFavorites.length === 0"
+              icon="bookmark_border"
+              title="暂无收藏的资料"
+              description="在资料目录中点击收藏按钮，即可将常用资料保存到这里"
+            />
+
+            <MList v-else divided>
+              <MListItem
+                v-for="item in myFavorites"
+                :key="item.id"
+                :lines="2"
+                leading-icon="bookmark"
+              >
+                <span class="truncate">{{ item.title }}</span>
+
+                <template #supporting>
+                  {{ item.major_name }} · {{ gradeLabel(item.grade) }} · {{ item.course_name }} ·
+                  {{ formatBytes(item.file_size) }} · {{ item.download_count }} 次下载
+                </template>
+
+                <template #trailing>
+                  <div class="flex shrink-0 items-center gap-1.5">
+                    <MButton
+                      variant="text"
+                      size="xs"
+                      icon="open_in_new"
+                      @click="router.push({ path: '/', query: { material: String(item.id) } })"
+                    >
+                      查看评论
+                    </MButton>
+                    <MButton
+                      variant="tonal"
+                      size="xs"
+                      icon="download"
+                      :loading="downloadingId === item.id"
+                      @click="handleDownload(item)"
+                    >
+                      下载
+                    </MButton>
+                  </div>
+                </template>
+              </MListItem>
+            </MList>
+          </div>
+
+          <div v-else class="max-h-[65dvh] overflow-y-auto overscroll-contain">
+            <MEmptyState
+              v-if="myLikedComments.length === 0"
+              icon="favorite"
+              title="暂无点赞的评论"
+              description="在资料评论区点击点赞图标，即可在这里查看你赞过的评论"
+            />
+
+            <MList v-else divided>
+              <MListItem
+                v-for="cmt in myLikedComments"
+                :key="cmt.id"
+                :lines="3"
+                leading-icon="chat_bubble_outline"
+              >
+                <span class="truncate">{{ cmt.content }}</span>
+
+                <template #supporting>
+                  来自《{{ cmt.material_title }}》 · {{ cmt.user_nickname }} · {{ cmt.like_count }} 赞 · {{ formatDateTime(cmt.created_at) }}
+                </template>
+
+                <template #trailing>
+                  <MButton
+                    variant="tonal"
                     size="xs"
                     icon="open_in_new"
-                    @click="router.push({ path: '/', query: { material: String(item.id) } })"
+                    @click="router.push({ path: '/', query: { material: String(cmt.material_id), comment: String(cmt.id) } })"
                   >
-                    查看评论
+                    跳转定位
                   </MButton>
-                  <MButton
-                    variant="tonal"
-                    size="xs"
-                    icon="download"
-                    :loading="downloadingId === item.id"
-                    @click="handleDownload(item)"
-                  >
-                    下载
-                  </MButton>
-                </div>
-              </template>
-            </MListItem>
-          </MList>
-        </template>
-
-        <template v-else>
-          <MEmptyState
-            v-if="myFavoriteComments.length === 0"
-            icon="forum"
-            title="暂无收藏的评论"
-            description="在资料评论区点击收藏图标，即可保存高价值经验或勘误评论"
-          />
-
-          <MList v-else divided class="mt-2">
-            <MListItem
-              v-for="cmt in myFavoriteComments"
-              :key="cmt.id"
-              :lines="3"
-              leading-icon="chat_bubble_outline"
-            >
-              <span class="truncate">{{ cmt.content }}</span>
-
-              <template #supporting>
-                来自《{{ cmt.material_title }}》 · {{ cmt.user_nickname }} · {{ cmt.like_count }} 赞 · {{ formatDateTime(cmt.created_at) }}
-              </template>
-
-              <template #trailing>
-                <MButton
-                  variant="tonal"
-                  size="xs"
-                  icon="open_in_new"
-                  @click="router.push({ path: '/', query: { material: String(cmt.material_id), comment: String(cmt.id) } })"
-                >
-                  跳转定位
-                </MButton>
-              </template>
-            </MListItem>
-          </MList>
-        </template>
-      </MCard>
-    </template>
+                </template>
+              </MListItem>
+            </MList>
+          </div>
+        </MCard>
+      </section>
+    </div>
 
     <DeleteMaterialDialog
       :material="deleteTarget"

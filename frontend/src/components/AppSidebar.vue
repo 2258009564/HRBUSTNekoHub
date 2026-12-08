@@ -70,18 +70,20 @@ onMounted(() => {
   <div class="flex min-h-0 flex-1 flex-col">
     <div
       v-if="!inDrawer"
-      class="flex h-16 shrink-0 items-center border-b border-outline-variant/40 px-4"
+      class="flex h-16 shrink-0 items-center px-4"
     >
       <RouterLink
         to="/"
-        class="flex min-w-0 items-center gap-2.5 rounded-full pr-2"
+        class="flex min-w-0 items-end gap-2.5 rounded-xl pr-2"
       >
         <img
           src="/hrbustnekohub.png"
           alt="HRBUSTNekoHub"
           class="h-9 w-9 shrink-0 rounded-xl object-cover"
         />
-        <span class="truncate typescale-title-md text-on-surface">理工猫娘聚集地</span>
+        <span class="truncate font-neko text-[20px] leading-none pb-0.5 text-primary">
+          理工猫娘聚集地
+        </span>
       </RouterLink>
     </div>
 
@@ -97,13 +99,6 @@ onMounted(() => {
         @select-major="selectMajor"
         @toggle-college="catalog.toggleCollege"
       />
-
-      <div
-        v-if="!inDrawer"
-        class="border-t border-outline-variant/40 px-4 py-3 typescale-body-sm text-on-surface-variant"
-      >
-        仅用于学习交流 · 请勿上传涉密或侵权内容
-      </div>
     </div>
   </div>
 </template>

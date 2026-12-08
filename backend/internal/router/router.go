@@ -81,6 +81,7 @@ func New(db *gorm.DB, cfg *config.Config, m *mailer.Mailer, pool *s3util.Pool) *
 			authed.GET("/my/materials", matH.ListMine)
 			authed.GET("/my/favorites", matH.ListFavorites)
 			authed.GET("/my/favorite-comments", cmtH.ListMyFavorites)
+			authed.GET("/my/liked-comments", cmtH.ListMyLikes)
 			authed.DELETE("/materials/:id", matH.DeleteMine)
 			authed.POST("/materials/:id/download", matH.Download)
 			authed.POST("/materials/:id/preview", matH.Preview)

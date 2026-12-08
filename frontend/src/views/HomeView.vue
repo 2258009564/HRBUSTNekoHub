@@ -12,17 +12,12 @@ import {
   MBanner,
   MButton,
   MCard,
-  MChip,
   MEmptyState,
   MIconButton,
   MPagination,
-  MSearchBar,
-  MSegmentedButton,
-  MSelect,
   MSkeleton,
   MStatusPill,
   MTag,
-  useDebouncedFn,
   useLatestRequest,
   useSnackbar,
 } from '../m3'
@@ -30,7 +25,7 @@ import { useAuthStore } from '../stores/auth'
 import { useCatalogStore } from '../stores/catalog'
 import type { CommentItem, Material, MaterialPage } from '../types'
 import { downloadMaterialDirect } from '../utils/download'
-import { canPreviewExt, formatBytes, gradeLabel, MATERIAL_TAGS, SEMESTER_OPTIONS } from '../utils/format'
+import { canPreviewExt, formatBytes, gradeLabel } from '../utils/format'
 
 const route = useRoute()
 const router = useRouter()
@@ -57,7 +52,6 @@ const shareTarget = ref<{
   shareApiPath: string
   onShared: (count: number) => void
 } | null>(null)
-const searchInput = ref('')
 
 function parseOptionalInt(raw: unknown): number | null {
   if (typeof raw !== 'string' || raw.trim() === '') return null
@@ -88,39 +82,9 @@ const page = computed(() => {
 })
 const pageCount = computed(() => Math.max(1, Math.ceil(total.value / pageSize)))
 
-const sortOptions = [
-  { value: 'latest', label: '最新' },
-  { value: 'hot', label: '最热下载' },
-  { value: 'likes', label: '最多点赞' },
-]
-
-const semesterFilterOptions = [
-  { value: '', label: '全部学期' },
-  ...SEMESTER_OPTIONS.filter((s) => s !== '通用').map((s) => ({ value: s, label: s })),
-]
-
-const activeMajor = computed(() =>
-  majorId.value ? catalog.majors.find((item) => item.id === majorId.value) ?? null : null,
-)
-
-const scopeTitle = computed(() => {
-  if (activeMajor.value) return activeMajor.value.name
-  if (college.value) return college.value
-  return '全校学习资料'
-})
-
 const hasActiveFilters = computed(
   () => Boolean(majorId.value || college.value || grade.value !== null || keyword.value.trim() || activeTag.value || activeSemester.value),
 )
-
-const grades = [
-  { value: null, label: '全部年级' },
-  { value: 1, label: '大一' },
-  { value: 2, label: '大二' },
-  { value: 3, label: '大三' },
-  { value: 4, label: '大四' },
-  { value: 0, label: '通用' },
-]
 
 function setQuery(patch: Record<string, string | number | null | undefined>) {
   const merged: Record<string, unknown> = { ...route.query, ...patch }
@@ -137,6 +101,7 @@ const latest = useLatestRequest()
 
 async function loadMaterials() {
   loading.value = true
+  catalog.materialsLoading = true
   loadError.value = ''
   const params = new URLSearchParams({ page: String(page.value), page_size: String(pageSize) })
   if (majorId.value) params.set('major_id', String(majorId.value))
@@ -154,49 +119,23 @@ async function loadMaterials() {
     if (res === undefined) return
     materials.value = res.items
     total.value = res.total
+    catalog.materialsTotal = res.total
     loading.value = false
+    catalog.materialsLoading = false
   } catch (error) {
     loading.value = false
+    catalog.materialsLoading = false
     loadError.value = (error as Error).message || '加载资料失败'
   }
 }
 
 /* ------------------------------------------------------------------ 交互 */
-const debouncedSearch = useDebouncedFn(() => {
-  setQuery({ q: searchInput.value.trim() || null, page: null })
-}, 300)
-
-function onSearchInput(value: string) {
-  searchInput.value = value
-  debouncedSearch.run()
-}
-
-function onSearchSubmit(value: string) {
-  debouncedSearch.cancel()
-  searchInput.value = value
-  setQuery({ q: value.trim() || null, page: null })
-}
-
 function resetAllFilters() {
-  debouncedSearch.cancel()
-  searchInput.value = ''
   router.replace({ query: {} })
-}
-
-function selectGrade(value: number | null) {
-  setQuery({ grade: grade.value === value ? null : value, page: null })
 }
 
 function goPage(next: number) {
   setQuery({ page: next > 1 ? next : null })
-}
-
-function openCatalogNav() {
-  if (window.matchMedia('(min-width: 840px)').matches) {
-    catalog.sidebarCollapsed = false
-  } else {
-    catalog.drawerOpen = true
-  }
 }
 
 async function handleDownload(item: Material) {
@@ -333,13 +272,6 @@ async function syncDeepLinkComment() {
 }
 
 watch(
-  () => keyword.value,
-  (next) => {
-    if (next !== searchInput.value) searchInput.value = next
-  },
-)
-
-watch(
   () => route.fullPath,
   () => {
     loadMaterials()
@@ -354,103 +286,13 @@ watch(
 )
 
 onMounted(async () => {
-  searchInput.value = keyword.value
   await Promise.all([catalog.loadMajors(), loadMaterials()])
   await syncDeepLinkComment()
 })
 </script>
 
 <template>
-  <div class="w-full space-y-5 px-4 py-5 sm:px-6 lg:px-8">
-    <div class="space-y-4">
-      <div class="flex flex-wrap items-center justify-between gap-2">
-        <div class="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1">
-          <h1 class="typescale-headline-sm text-on-surface">{{ scopeTitle }}</h1>
-          <span
-            v-if="activeMajor"
-            class="typescale-body-sm text-on-surface-variant"
-          >
-            {{ activeMajor.college }}
-          </span>
-          <MButton
-            v-if="hasActiveFilters"
-            variant="text"
-            size="xs"
-            icon="close"
-            @click="resetAllFilters"
-          >
-            清除筛选
-          </MButton>
-        </div>
-
-        <p class="typescale-body-sm tabular-nums text-on-surface-variant">
-          共 {{ total }} 份资料
-        </p>
-      </div>
-
-      <div class="flex flex-col gap-3 xl:flex-row xl:items-center">
-        <MSearchBar
-          class="min-w-0 flex-1"
-          :model-value="searchInput"
-          placeholder="搜索资料名称、课程名称（如：高数、数据结构）..."
-          :loading="loading"
-          @update:model-value="onSearchInput"
-          @submit="onSearchSubmit"
-        />
-
-        <div class="flex flex-wrap items-center gap-2">
-          <MButton
-            variant="tonal"
-            size="s"
-            icon="filter_list"
-            :class="catalog.sidebarCollapsed ? '' : 'md:hidden'"
-            @click="openCatalogNav"
-          >
-            专业目录
-          </MButton>
-
-          <MChip
-            v-for="item in grades"
-            :key="String(item.value)"
-            variant="filter"
-            :label="item.label"
-            :selected="grade === item.value"
-            @update:selected="selectGrade(item.value)"
-          />
-        </div>
-      </div>
-
-      <div class="flex flex-wrap items-center justify-between gap-3">
-        <div class="flex flex-wrap items-center gap-1.5">
-          <MChip
-            v-for="tag in MATERIAL_TAGS"
-            :key="tag"
-            variant="filter"
-            :label="tag"
-            :selected="activeTag === tag"
-            @update:selected="setQuery({ tag: activeTag === tag ? null : tag, page: null })"
-          />
-        </div>
-
-        <div class="flex flex-wrap items-center gap-2">
-          <div class="w-36">
-            <MSelect
-              :model-value="activeSemester"
-              :options="semesterFilterOptions"
-              aria-label="按学期筛选"
-              @update:model-value="setQuery({ semester: $event ? String($event) : null, page: null })"
-            />
-          </div>
-          <MSegmentedButton
-            :model-value="sortBy"
-            :items="sortOptions"
-            density="compact"
-            @update:model-value="setQuery({ sort: $event === 'latest' ? null : String($event), page: null })"
-          />
-        </div>
-      </div>
-    </div>
-
+  <div class="w-full space-y-5 px-4 py-4 sm:px-6 lg:px-8">
     <MBanner v-if="loadError" tone="error" title="加载资料失败">
       <div class="flex flex-wrap items-center justify-between gap-3">
         <span>{{ loadError }}</span>
@@ -585,7 +427,11 @@ onMounted(async () => {
                 class="!h-6 !w-6 !typescale-label-sm"
               />
               <span class="truncate">{{ item.uploader_nickname }}</span>
-              <MStatusPill :badge="item.uploader_badge_kind" :label="item.uploader_badge" />
+              <MStatusPill
+                :badge="item.uploader_badge_kind"
+                :label="item.uploader_badge"
+                :role="item.uploader_role"
+              />
             </div>
 
             <div class="flex shrink-0 items-center gap-1.5">

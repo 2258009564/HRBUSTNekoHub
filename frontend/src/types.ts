@@ -69,6 +69,7 @@ export interface Material {
   uploader_banned: boolean
   uploader_badge: string
   uploader_badge_kind?: BadgeKind
+  uploader_role?: 'user' | 'admin'
   download_count: number
   like_count: number
   favorite_count: number
@@ -96,6 +97,7 @@ export interface CommentItem {
   user_avatar_url?: string
   user_badge: string
   user_badge_kind?: BadgeKind
+  user_role?: 'user' | 'admin'
   is_uploader: boolean
   root_id?: number
   parent_id?: number

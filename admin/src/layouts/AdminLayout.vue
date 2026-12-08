@@ -8,6 +8,7 @@ import {
   MMenu,
   MMenuItem,
   MNavigationDrawer,
+  MStatusPill,
   MThemeToggle,
   MTopAppBar,
 } from '../m3'
@@ -39,11 +40,11 @@ function handleLogout() {
       :aria-hidden="sidebarCollapsed || undefined"
       :inert="sidebarCollapsed || undefined"
       :class="[
-        'sticky top-0 hidden h-dvh shrink-0 overflow-hidden bg-surface-container-low md:block',
+        'sticky top-0 hidden h-dvh shrink-0 overflow-hidden rounded-tr-3xl rounded-br-3xl bg-surface-container-low md:block',
         'transition-[width,opacity,border-color] spring-spatial-default',
         sidebarCollapsed
           ? 'pointer-events-none w-0 border-r-0 opacity-0'
-          : 'w-64 border-r border-outline-variant/40 opacity-100 xl:w-72',
+          : 'w-64 border-r border-outline-variant/30 opacity-100 xl:w-72',
       ]"
     >
       <div
@@ -60,7 +61,6 @@ function handleLogout() {
       <MTopAppBar
         full-width
         :title="(route.meta.title as string) ?? '管理控制台'"
-        class="border-b border-outline-variant/40"
       >
         <template #leading>
           <button
@@ -132,14 +132,14 @@ function handleLogout() {
           <span class="min-w-0 md:hidden">
             <RouterLink
               to="/reports"
-              class="flex min-w-0 items-center gap-2 rounded-full"
+              class="flex min-w-0 items-end gap-2 rounded-xl"
             >
               <img
                 src="/hrbustnekohub.png"
                 alt="HRBUSTNekoHub Admin"
                 class="h-8 w-8 shrink-0 rounded-xl object-cover"
               />
-              <span class="truncate typescale-title-sm text-on-surface">
+              <span class="truncate font-neko text-[18px] leading-none pb-0.5 text-primary">
                 管理员
               </span>
             </RouterLink>
@@ -157,14 +157,14 @@ function handleLogout() {
               <RouterLink
                 v-if="sidebarCollapsed"
                 to="/reports"
-                class="flex min-w-0 items-center gap-2.5 rounded-full pr-2"
+                class="flex min-w-0 items-end gap-2.5 rounded-xl pr-2"
               >
                 <img
                   src="/hrbustnekohub.png"
                   alt="HRBUSTNekoHub Admin"
                   class="h-9 w-9 shrink-0 rounded-xl object-cover"
                 />
-                <span class="truncate typescale-title-md text-on-surface">
+                <span class="truncate font-neko text-[20px] leading-none pb-0.5 text-primary">
                   管理员
                 </span>
               </RouterLink>
@@ -179,6 +179,10 @@ function handleLogout() {
         </template>
 
         <template #trailing>
+          <span class="hidden sm:inline-flex">
+            <MStatusPill is-admin />
+          </span>
+
           <span class="sm:hidden">
             <MThemeToggle size="xs" />
           </span>
@@ -221,7 +225,7 @@ function handleLogout() {
       <template #header>
         <RouterLink
           to="/reports"
-          class="flex min-w-0 items-center gap-2.5 rounded-full pr-2"
+          class="flex min-w-0 items-end gap-2.5 rounded-xl pr-2"
           @click="drawerOpen = false"
         >
           <img
@@ -229,7 +233,7 @@ function handleLogout() {
             alt="HRBUSTNekoHub Admin"
             class="h-9 w-9 shrink-0 rounded-xl object-cover"
           />
-          <span class="truncate typescale-title-md text-on-surface">管理员</span>
+          <span class="truncate font-neko text-[20px] leading-none pb-0.5 text-primary">管理员</span>
         </RouterLink>
       </template>
 

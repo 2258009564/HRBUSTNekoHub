@@ -371,6 +371,10 @@ async function submitUpload() {
       </div>
 
       <MProgressLinear :value="(step / steps.length) * 100" aria-label="上传步骤" />
+
+      <MBanner v-if="step < 3" tone="info">
+        仅用于学习交流 · 请勿上传涉密或侵权内容
+      </MBanner>
     </div>
 
     <!-- 步骤 1：选择归属目录 -->

@@ -17,6 +17,9 @@ export const useCatalogStore = defineStore('catalog', () => {
   const drawerOpen = ref(false)
   const sidebarCollapsed = ref(false)
 
+  const materialsTotal = ref(0)
+  const materialsLoading = ref(false)
+
   const uploadOpen = ref(false)
   const uploadRequestSeq = ref(0)
   const uploadSeq = ref(0)
@@ -92,6 +95,8 @@ export const useCatalogStore = defineStore('catalog', () => {
     expanded,
     drawerOpen,
     sidebarCollapsed,
+    materialsTotal,
+    materialsLoading,
     uploadOpen,
     uploadRequestSeq,
     uploadSeq,

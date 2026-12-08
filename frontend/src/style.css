@@ -5,3 +5,9 @@
 @import './m3/base.css';
 @import './m3/animations.css';
 @import './m3/controls.css';
+
+@utility font-neko {
+  font-family: var(--md-ref-typeface-neko);
+  letter-spacing: 0.03em;
+  -webkit-font-smoothing: antialiased;
+}
