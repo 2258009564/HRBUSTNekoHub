@@ -296,63 +296,94 @@ watch(
   },
 )
 
-/* -------------------------------------------------- 卡片换位平滑 FLIP 动画 */
-const prevCardOffsets = new Map<HTMLElement, { left: number; top: number }>()
+/* -------------------------------------------------- 卡片换位与宽变一次到位 FLIP 动画 */
+const prevCardRects = new Map<HTMLElement, { left: number; top: number; width: number }>()
 const activeFlipAnimations = new WeakMap<HTMLElement, Animation>()
 let gridResizeObserver: ResizeObserver | null = null
+let lastObservedGridWidth = 0
+let layoutFlipPending = false
 
 function snapshotCardOffsets() {
-  prevCardOffsets.clear()
+  prevCardRects.clear()
   const grid = cardGridRef.value
   if (!grid) return
+  lastObservedGridWidth = grid.clientWidth
   for (const child of Array.from(grid.children)) {
     if (child instanceof HTMLElement) {
-      prevCardOffsets.set(child, {
-        left: child.offsetLeft,
-        top: child.offsetTop,
+      const rect = child.getBoundingClientRect()
+      prevCardRects.set(child, {
+        left: rect.left,
+        top: rect.top,
+        width: rect.width,
       })
     }
   }
 }
 
-function animateCardReposition() {
+function animateCardReposition(animateWidth = false) {
   const grid = cardGridRef.value
   if (!grid) return
   const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
 
   for (const child of Array.from(grid.children)) {
     if (!(child instanceof HTMLElement)) continue
-    const currLeft = child.offsetLeft
-    const currTop = child.offsetTop
-    const prev = prevCardOffsets.get(child)
-    prevCardOffsets.set(child, { left: currLeft, top: currTop })
-
-    if (!prev || reduceMotion) continue
-    const dx = prev.left - currLeft
-    const dy = prev.top - currTop
-    // 仅在换行或跨列换位时触发纯 GPU transform 动画，不触碰 width 以避免与 ResizeObserver 产生抖动反馈
-    if (Math.abs(dy) <= 4 && Math.abs(dx) <= 40) continue
-
+    // 先暂时取消旧动画以读取真实最终布局位置
     activeFlipAnimations.get(child)?.cancel()
-    const anim = child.animate(
-      [
-        { transform: `translate(${dx}px, ${dy}px)` },
-        { transform: 'translate(0, 0)' },
-      ],
-      {
-        duration: 320,
-        easing: 'cubic-bezier(0.2, 0, 0, 1)',
-      },
-    )
+    const rect = child.getBoundingClientRect()
+    const prev = prevCardRects.get(child)
+    prevCardRects.set(child, { left: rect.left, top: rect.top, width: rect.width })
+
+    if (!prev || reduceMotion || rect.width <= 0) continue
+    const dx = prev.left - rect.left
+    const dy = prev.top - rect.top
+    const dw = Math.abs(prev.width - rect.width)
+    if (Math.abs(dx) < 1 && Math.abs(dy) < 1 && (!animateWidth || dw < 1)) continue
+
+    const keyframes: Keyframe[] = animateWidth
+      ? [
+          {
+            width: `${prev.width}px`,
+            transform: `translate(${dx}px, ${dy}px)`,
+          },
+          {
+            width: `${rect.width}px`,
+            transform: 'translate(0, 0)',
+          },
+        ]
+      : [
+          { transform: `translate(${dx}px, ${dy}px)` },
+          { transform: 'translate(0, 0)' },
+        ]
+
+    const anim = child.animate(keyframes, {
+      duration: 300,
+      easing: 'cubic-bezier(0.2, 0, 0, 1)',
+    })
     activeFlipAnimations.set(child, anim)
   }
 }
 
 watch(
+  [() => !!catalog.commentTarget, () => catalog.sidebarCollapsed],
+  async () => {
+    if (loading.value || !cardGridRef.value) return
+    layoutFlipPending = true
+    snapshotCardOffsets()
+    await nextTick()
+    if (cardGridRef.value) {
+      lastObservedGridWidth = cardGridRef.value.clientWidth
+      animateCardReposition(true)
+    }
+    layoutFlipPending = false
+  },
+  { flush: 'sync' },
+)
+
+watch(
   () => [materials.value, loading.value] as const,
   async ([, isLoading]) => {
     if (isLoading) {
-      prevCardOffsets.clear()
+      prevCardRects.clear()
       return
     }
     await nextTick()
@@ -366,7 +397,11 @@ watch(
 
 onMounted(async () => {
   gridResizeObserver = new ResizeObserver(() => {
-    animateCardReposition()
+    const grid = cardGridRef.value
+    if (!grid || layoutFlipPending) return
+    if (Math.abs(grid.clientWidth - lastObservedGridWidth) < 2) return
+    lastObservedGridWidth = grid.clientWidth
+    animateCardReposition(false)
   })
   await Promise.all([catalog.loadMajors(), loadMaterials()])
   await syncDeepLinkComment()

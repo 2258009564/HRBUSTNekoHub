@@ -247,13 +247,48 @@ const topbarWrapRef = ref<HTMLElement | null>(null)
 const topbarHeight = ref(64)
 let topbarObserver: ResizeObserver | null = null
 
+const leftClosing = ref(false)
+const rightClosing = ref(false)
+const rightMaterialCache = ref(catalog.commentTarget)
+let leftCloseTimer: number | undefined
+let rightCloseTimer: number | undefined
+
 watch(
-  () => catalog.commentTarget?.id,
-  () => {
-    commentSheetDragY.value = 0
-    commentSheetDragging.value = false
+  () => catalog.sidebarCollapsed,
+  (collapsed, prev) => {
+    if (prev === undefined) return
+    if (leftCloseTimer) clearTimeout(leftCloseTimer)
+    if (collapsed) {
+      leftClosing.value = true
+      leftCloseTimer = window.setTimeout(() => {
+        leftClosing.value = false
+      }, 300)
+    } else {
+      leftClosing.value = false
+    }
   },
 )
+
+watch(
+  () => catalog.commentTarget,
+  (target, prev) => {
+    commentSheetDragY.value = 0
+    commentSheetDragging.value = false
+    if (rightCloseTimer) clearTimeout(rightCloseTimer)
+    if (target) {
+      rightMaterialCache.value = target
+      rightClosing.value = false
+    } else if (prev) {
+      rightClosing.value = true
+      rightCloseTimer = window.setTimeout(() => {
+        rightClosing.value = false
+        if (!catalog.commentTarget) rightMaterialCache.value = null
+      }, 300)
+    }
+  },
+)
+
+const activeCommentMaterial = computed(() => catalog.commentTarget ?? rightMaterialCache.value)
 
 const commentSheetStyle = computed(() => {
   if (!catalog.commentTarget) return undefined
@@ -283,6 +318,8 @@ onMounted(async () => {
 onUnmounted(() => {
   topbarObserver?.disconnect()
   topbarObserver = null
+  if (leftCloseTimer) clearTimeout(leftCloseTimer)
+  if (rightCloseTimer) clearTimeout(rightCloseTimer)
 })
 </script>
 
@@ -301,17 +338,22 @@ onUnmounted(() => {
       :aria-hidden="catalog.sidebarCollapsed || undefined"
       :inert="catalog.sidebarCollapsed || undefined"
       :class="[
-        'hidden h-dvh shrink-0 overflow-hidden rounded-tr-3xl rounded-br-3xl bg-surface-container-low md:block',
-        'transition-[width,opacity,border-color] duration-300 ease-emphasized',
+        'hidden h-dvh shrink-0 rounded-tr-3xl rounded-br-3xl bg-surface-container-low md:block',
         catalog.sidebarCollapsed
-          ? 'pointer-events-none w-0 border-r-0 opacity-0'
-          : 'w-64 border-r border-outline-variant/30 opacity-100 lg:w-72 xl:w-80',
+          ? leftClosing
+            ? 'pointer-events-none relative w-0 overflow-visible border-r-0'
+            : 'pointer-events-none w-0 overflow-hidden border-r-0'
+          : 'w-64 overflow-hidden border-r border-outline-variant/30 lg:w-72 xl:w-80',
       ]"
     >
       <div
         :class="[
-          'flex h-full w-64 flex-col transition-transform duration-300 ease-emphasized lg:w-72 xl:w-80',
-          catalog.sidebarCollapsed ? '-translate-x-4' : 'translate-x-0',
+          'flex h-full w-64 flex-col rounded-tr-3xl rounded-br-3xl bg-surface-container-low transition-[transform,opacity] duration-300 ease-emphasized lg:w-72 xl:w-80',
+          catalog.sidebarCollapsed
+            ? leftClosing
+              ? 'fixed inset-y-0 left-0 z-30 -translate-x-full border-r border-outline-variant/30 opacity-0'
+              : '-translate-x-full opacity-0'
+            : 'drawer-enter-left translate-x-0 opacity-100',
         ]"
       >
         <AppSidebar />
@@ -755,7 +797,7 @@ onUnmounted(() => {
       </main>
     </div>
 
-    <!-- 评论区：桌面端右侧停靠抽屉；移动端响应式 Bottom Sheet（初始即最高，带把手与跟手拖拽） -->
+    <!-- 评论区：桌面端右侧停靠抽屉（布局宽度一步到位避免三变二先窄后宽）；移动端响应式 Bottom Sheet -->
     <aside
       v-if="showSidebar"
       aria-label="评论区侧栏"
@@ -763,24 +805,38 @@ onUnmounted(() => {
       :inert="!catalog.commentTarget || undefined"
       :style="commentSheetStyle"
       :class="[
-        'fixed inset-x-0 bottom-0 z-40 overflow-hidden bg-surface-container-low',
+        'fixed inset-x-0 bottom-0 z-40 bg-surface-container-low',
         'rounded-t-3xl md:inset-x-auto md:inset-y-0 md:right-0 md:rounded-t-none md:rounded-tl-3xl md:rounded-bl-3xl',
         'md:static md:z-auto md:h-dvh md:shrink-0 md:!translate-y-0',
         commentSheetDragging
           ? ''
-          : 'transition-[width,height,opacity,transform,border-color] duration-300 ease-emphasized',
+          : 'transition-[height,opacity,transform] duration-300 ease-emphasized md:transition-none',
         !catalog.commentTarget
-          ? 'pointer-events-none h-0 translate-y-full border-t-0 opacity-0 md:h-dvh md:w-0 md:translate-y-0 md:border-l-0'
+          ? [
+              'pointer-events-none h-0 translate-y-full overflow-hidden border-t-0 opacity-0',
+              rightClosing
+                ? 'md:relative md:h-dvh md:w-0 md:translate-y-0 md:overflow-visible md:border-l-0 md:opacity-100'
+                : 'md:h-dvh md:w-0 md:translate-y-0 md:overflow-hidden md:border-l-0 md:opacity-0',
+            ]
           : [
-              'h-[88dvh] translate-y-0 opacity-100 shadow-xl border-t border-outline-variant/40',
+              'h-[88dvh] translate-y-0 overflow-hidden opacity-100 shadow-xl border-t border-outline-variant/40',
               'md:h-dvh md:w-[340px] md:border-t-0 md:border-l md:border-outline-variant/30 md:shadow-none xl:w-[360px]',
             ],
       ]"
     >
-      <div class="flex h-full w-full flex-col md:w-[340px] xl:w-[360px]">
+      <div
+        :class="[
+          'flex h-full w-full flex-col rounded-tl-3xl rounded-bl-3xl bg-surface-container-low md:w-[340px] md:transition-[transform,opacity] md:duration-300 md:ease-emphasized xl:w-[360px]',
+          !catalog.commentTarget
+            ? rightClosing
+              ? 'md:fixed md:inset-y-0 md:right-0 md:z-40 md:translate-x-full md:border-l md:border-outline-variant/30 md:opacity-0'
+              : 'md:translate-x-full md:opacity-0'
+            : 'md:drawer-enter-right md:translate-x-0 md:opacity-100',
+        ]"
+      >
         <CommentSheet
           :open="!!catalog.commentTarget"
-          :material="catalog.commentTarget"
+          :material="activeCommentMaterial"
           :highlight-comment-id="catalog.highlightCommentId"
           @update:open="!$event && catalog.closeComments()"
           @update:drag-y="commentSheetDragY = $event"
@@ -827,6 +883,24 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
+@media (prefers-reduced-motion: no-preference) {
+  .drawer-enter-left {
+    @starting-style {
+      transform: translateX(-100%);
+      opacity: 0;
+    }
+  }
+
+  @media (min-width: 840px) {
+    .md\:drawer-enter-right {
+      @starting-style {
+        transform: translateX(100%);
+        opacity: 0;
+      }
+    }
+  }
+}
+
 .home-filter-trigger {
   anchor-name: --home-filter-trigger;
 }
