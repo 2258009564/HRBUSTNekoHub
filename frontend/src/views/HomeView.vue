@@ -2,7 +2,6 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { apiRequest, resolveApiUrl } from '../api/client'
-import CommentSheet from '../components/CommentSheet.vue'
 import DeleteMaterialDialog from '../components/DeleteMaterialDialog.vue'
 import PreviewDialog from '../components/PreviewDialog.vue'
 import ReportDialog from '../components/ReportDialog.vue'
@@ -45,8 +44,6 @@ const reporting = ref<Material | null>(null)
 const deleting = ref<Material | null>(null)
 const downloadingId = ref<number | null>(null)
 const previewTarget = ref<Material | null>(null)
-const commentTarget = ref<Material | null>(null)
-const highlightCommentId = ref<number | null>(null)
 const shareTarget = ref<{
   title: string
   subtitle?: string
@@ -218,8 +215,7 @@ async function handleToggleFavorite(item: Material) {
 }
 
 function openComments(item: Material, commentId: number | null = null) {
-  highlightCommentId.value = commentId
-  commentTarget.value = item
+  catalog.openComments(item, commentId)
 }
 
 function openMaterialShare(item: Material) {
@@ -248,12 +244,25 @@ function openCommentShare(comment: CommentItem) {
   }
 }
 
-function onCommentCountChanged(materialId: number, delta: number) {
-  const target = materials.value.find((m) => m.id === materialId)
-  if (target) {
-    target.comment_count = Math.max(0, target.comment_count + delta)
-  }
-}
+watch(
+  () => catalog.lastCommentDelta.seq,
+  () => {
+    const { materialId, delta } = catalog.lastCommentDelta
+    const target = materials.value.find((m) => m.id === materialId)
+    if (target && (!catalog.commentTarget || catalog.commentTarget.id !== materialId)) {
+      target.comment_count = Math.max(0, target.comment_count + delta)
+    }
+  },
+)
+
+watch(
+  () => catalog.shareCommentSeq,
+  () => {
+    if (catalog.shareCommentTarget) {
+      openCommentShare(catalog.shareCommentTarget)
+    }
+  },
+)
 
 async function syncDeepLinkComment() {
   const matId = parseOptionalInt(route.query.material)
@@ -507,53 +516,46 @@ onUnmounted(() => {
                   @click="openMaterialShare(item)"
                 />
               </MTooltip>
+              <MTooltip v-if="isOwner(item)" text="删除资料" placement="top">
+                <MIconButton
+                  icon="delete_outline"
+                  size="xs"
+                  tone="error"
+                  aria-label="删除资料"
+                  @click="deleting = item"
+                />
+              </MTooltip>
+              <MTooltip v-else text="举报资料" placement="top">
+                <MIconButton
+                  icon="flag"
+                  size="xs"
+                  tone="error"
+                  aria-label="举报资料"
+                  @click="handleReport(item)"
+                />
+              </MTooltip>
             </div>
           </div>
 
-          <div class="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <MButton
-                v-if="isOwner(item)"
-                variant="text"
-                size="xs"
-                icon="delete"
-                tone="error"
-                @click="deleting = item"
-              >
-                删除
-              </MButton>
-              <MButton
-                v-else
-                variant="text"
-                size="xs"
-                icon="flag"
-                tone="error"
-                @click="handleReport(item)"
-              >
-                举报
-              </MButton>
-            </div>
-
-            <div class="flex shrink-0 items-center gap-1.5">
-              <MButton
-                v-if="canPreviewExt(item.file_ext)"
-                variant="tonal"
-                size="s"
-                icon="visibility"
-                @click="handlePreview(item)"
-              >
-                预览
-              </MButton>
-              <MButton
-                variant="filled"
-                size="s"
-                icon="download"
-                :loading="downloadingId === item.id"
-                @click="handleDownload(item)"
-              >
-                {{ auth.isLoggedIn ? '下载资料' : '登录后下载' }}
-              </MButton>
-            </div>
+          <div class="flex flex-wrap items-center justify-end gap-1.5">
+            <MButton
+              v-if="canPreviewExt(item.file_ext)"
+              variant="tonal"
+              size="s"
+              icon="visibility"
+              @click="handlePreview(item)"
+            >
+              预览
+            </MButton>
+            <MButton
+              variant="filled"
+              size="s"
+              icon="download"
+              :loading="downloadingId === item.id"
+              @click="handleDownload(item)"
+            >
+              {{ auth.isLoggedIn ? '下载资料' : '登录后下载' }}
+            </MButton>
           </div>
         </div>
       </MCard>
@@ -582,15 +584,6 @@ onUnmounted(() => {
       :material="previewTarget"
       @update:open="!$event && (previewTarget = null)"
       @download="handleDownload($event)"
-    />
-
-    <CommentSheet
-      :open="!!commentTarget"
-      :material="commentTarget"
-      :highlight-comment-id="highlightCommentId"
-      @update:open="!$event && (commentTarget = null)"
-      @comment-count-changed="onCommentCountChanged"
-      @share-comment="openCommentShare"
     />
 
     <ShareDialog

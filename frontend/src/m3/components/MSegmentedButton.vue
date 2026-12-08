@@ -29,7 +29,7 @@ const emit = defineEmits<{ 'update:modelValue': [value: string | number] }>()
       :aria-pressed="item.value === modelValue"
       :disabled="item.disabled"
       :class="[
-        'flex min-w-0 flex-1 items-center justify-center gap-1.5 whitespace-nowrap transition-colors spring-effects-fast sm:gap-2',
+        'flex min-w-max flex-1 items-center justify-center gap-1.5 whitespace-nowrap transition-colors spring-effects-fast sm:gap-2',
         density === 'compact' ? 'h-9 px-2.5 typescale-label-md sm:px-3' : 'h-10 px-3 typescale-label-md sm:px-4 sm:typescale-label-lg',
         item.disabled ? 'cursor-not-allowed opacity-38' : 'cursor-pointer',
         item.value === modelValue

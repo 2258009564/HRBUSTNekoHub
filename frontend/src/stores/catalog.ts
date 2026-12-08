@@ -1,7 +1,7 @@
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
 import { apiRequest } from '../api/client'
-import type { Major } from '../types'
+import type { CommentItem, Major, Material } from '../types'
 
 /**
  * 共享专业目录与侧栏/上传浮层状态：
@@ -23,6 +23,16 @@ export const useCatalogStore = defineStore('catalog', () => {
   const uploadOpen = ref(false)
   const uploadRequestSeq = ref(0)
   const uploadSeq = ref(0)
+
+  const commentTarget = ref<Material | null>(null)
+  const highlightCommentId = ref<number | null>(null)
+  const lastCommentDelta = ref<{ materialId: number; delta: number; seq: number }>({
+    materialId: 0,
+    delta: 0,
+    seq: 0,
+  })
+  const shareCommentTarget = ref<CommentItem | null>(null)
+  const shareCommentSeq = ref(0)
 
   let pendingLoad: Promise<void> | null = null
 
@@ -88,6 +98,32 @@ export const useCatalogStore = defineStore('catalog', () => {
     uploadSeq.value += 1
   }
 
+  function openComments(material: Material, commentId: number | null = null) {
+    highlightCommentId.value = commentId
+    commentTarget.value = material
+  }
+
+  function closeComments() {
+    commentTarget.value = null
+    highlightCommentId.value = null
+  }
+
+  function applyCommentCountDelta(materialId: number, delta: number) {
+    if (commentTarget.value && commentTarget.value.id === materialId) {
+      commentTarget.value.comment_count = Math.max(0, commentTarget.value.comment_count + delta)
+    }
+    lastCommentDelta.value = {
+      materialId,
+      delta,
+      seq: lastCommentDelta.value.seq + 1,
+    }
+  }
+
+  function requestShareComment(comment: CommentItem) {
+    shareCommentTarget.value = comment
+    shareCommentSeq.value += 1
+  }
+
   return {
     majors,
     majorsLoaded,
@@ -100,6 +136,11 @@ export const useCatalogStore = defineStore('catalog', () => {
     uploadOpen,
     uploadRequestSeq,
     uploadSeq,
+    commentTarget,
+    highlightCommentId,
+    lastCommentDelta,
+    shareCommentTarget,
+    shareCommentSeq,
     loadMajors,
     addMajor,
     toggleCollege,
@@ -107,5 +148,9 @@ export const useCatalogStore = defineStore('catalog', () => {
     syncUserCollege,
     requestUpload,
     notifyUploaded,
+    openComments,
+    closeComments,
+    applyCommentCountDelta,
+    requestShareComment,
   }
 })

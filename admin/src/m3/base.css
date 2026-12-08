@@ -4,6 +4,8 @@
 @layer base {
   :root {
     color-scheme: light;
+    --scrollbar-thumb: var(--md-sys-color-outline);
+    --scrollbar-track: transparent;
   }
 
   :root[data-theme='dark'] {
@@ -14,10 +16,12 @@
     -webkit-text-size-adjust: 100%;
     text-size-adjust: 100%;
     scroll-padding-bottom: calc(5rem + env(safe-area-inset-bottom, 0px));
+    overscroll-behavior-y: none;
   }
 
   body {
     min-height: 100dvh;
+    overscroll-behavior-y: none;
     overflow-wrap: break-word;
     background-color: var(--md-sys-color-surface);
     color: var(--md-sys-color-on-surface);
@@ -48,10 +52,72 @@
     color: var(--md-sys-color-on-primary-container);
   }
 
-  /* 细滚动条，跟随 outline-variant */
+  /* 细滚动条与稳定滚动槽，避免出现或隐藏时页面/容器宽度突变 */
   * {
     scrollbar-width: thin;
-    scrollbar-color: var(--md-sys-color-outline-variant) transparent;
+    scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+  }
+
+  .overflow-y-auto,
+  .overflow-auto {
+    scrollbar-gutter: stable;
+  }
+
+  @supports selector(::-webkit-scrollbar) {
+    html,
+    body,
+    .overflow-y-auto,
+    .overflow-auto {
+      scrollbar-width: auto;
+      scrollbar-color: auto;
+    }
+
+    *::-webkit-scrollbar {
+      width: 8px;
+      height: 8px;
+    }
+
+    *::-webkit-scrollbar-thumb {
+      background: var(--scrollbar-thumb);
+      border-radius: 9999px;
+      border: 2px solid transparent;
+      background-clip: content-box;
+    }
+
+    *::-webkit-scrollbar-track {
+      background: var(--scrollbar-track);
+    }
+
+    .scrollbar-inset-rounded::-webkit-scrollbar-track {
+      margin-top: var(
+        --scrollbar-inset-top,
+        max(24px, calc(1.5rem + env(safe-area-inset-top, 0px)))
+      );
+      margin-bottom: var(
+        --scrollbar-inset-bottom,
+        max(24px, calc(1.5rem + env(safe-area-inset-bottom, 0px)))
+      );
+    }
+  }
+
+  @supports not (scrollbar-color: auto) {
+    * {
+      scrollbar-width: auto;
+    }
+
+    *::-webkit-scrollbar {
+      width: 8px;
+      height: 8px;
+    }
+
+    *::-webkit-scrollbar-thumb {
+      background: var(--scrollbar-thumb);
+      border-radius: 9999px;
+    }
+
+    *::-webkit-scrollbar-track {
+      background: var(--scrollbar-track);
+    }
   }
 
   @media (prefers-reduced-motion: reduce) {

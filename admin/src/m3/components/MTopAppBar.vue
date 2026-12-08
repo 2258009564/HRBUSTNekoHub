@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed } from 'vue'
 
 /**
- * M3 top app bar：small / center / large 三种变体，滚动后从 surface 变为 surface-container 并加阴影。
+ * M3 top app bar：small / center / large 三种变体，扁平无阴影，支持穿透毛玻璃顶栏。
  */
 const props = withDefaults(
   defineProps<{
@@ -10,28 +10,18 @@ const props = withDefaults(
     title?: string
     sticky?: boolean
     fullWidth?: boolean
+    translucent?: boolean
   }>(),
-  { variant: 'small', sticky: true, fullWidth: false },
+  { variant: 'small', sticky: true, fullWidth: false, translucent: false },
 )
 
-const scrolled = ref(false)
-
-function onScroll() {
-  scrolled.value = window.scrollY > 8
-}
-
-onMounted(() => {
-  onScroll()
-  window.addEventListener('scroll', onScroll, { passive: true })
-})
-
-onUnmounted(() => window.removeEventListener('scroll', onScroll))
-
 const classes = computed(() => [
-  'z-30 w-full pt-[env(safe-area-inset-top)] transition-[background-color,box-shadow] spring-effects-fast',
+  'relative z-30 w-full shrink-0 pt-[env(safe-area-inset-top)]',
+  props.translucent
+    ? 'topbar-translucent pointer-events-none'
+    : 'bg-surface',
   props.variant !== 'large' ? 'min-h-16' : '',
   props.sticky ? 'sticky top-0' : '',
-  scrolled.value ? 'bg-surface-container shadow-xs' : 'bg-surface',
 ])
 </script>
 
@@ -44,14 +34,14 @@ const classes = computed(() => [
         fullWidth ? '' : 'mx-auto max-w-7xl',
       ]"
     >
-      <div class="flex min-w-0 items-center gap-1.5 sm:gap-2">
+      <div class="pointer-events-auto flex min-w-0 items-center gap-1.5 sm:gap-2">
         <slot name="leading" />
       </div>
 
       <div
         v-if="$slots.title || (variant !== 'large' && title)"
         :class="[
-          'min-w-0 flex-1',
+          'pointer-events-auto min-w-0 flex-1',
           variant === 'center' ? 'text-center' : '',
         ]"
       >
@@ -62,14 +52,14 @@ const classes = computed(() => [
         </slot>
       </div>
 
-      <div class="flex shrink-0 items-center gap-1 sm:gap-2">
+      <div class="pointer-events-auto flex shrink-0 items-center gap-1 sm:gap-2">
         <slot name="trailing" />
       </div>
     </div>
 
     <div
       v-if="$slots.subbar"
-      :class="['w-full px-3 pb-2.5 sm:px-6', fullWidth ? '' : 'mx-auto max-w-7xl']"
+      :class="['pointer-events-auto w-full px-3 pb-2.5 sm:px-6', fullWidth ? '' : 'mx-auto max-w-7xl']"
     >
       <slot name="subbar" />
     </div>
@@ -82,5 +72,40 @@ const classes = computed(() => [
         <h1 class="typescale-headline-md text-on-surface">{{ title }}</h1>
       </slot>
     </div>
+
+    <div v-if="translucent" aria-hidden="true" class="topbar-feather" />
   </header>
 </template>
+
+<style scoped>
+.topbar-translucent {
+  background: rgb(255 248 250 / 0.86);
+  background: linear-gradient(
+    to bottom,
+    color-mix(in oklab, var(--md-sys-color-surface) 72%, transparent) 0%,
+    color-mix(in oklab, var(--md-sys-color-surface) 88%, transparent) 58%,
+    color-mix(in oklab, var(--md-sys-color-surface) 96%, transparent) 100%
+  );
+  -webkit-backdrop-filter: blur(14px) saturate(1.12);
+  backdrop-filter: blur(14px) saturate(1.12);
+}
+
+.topbar-feather {
+  position: absolute;
+  inset-inline: 0;
+  top: 100%;
+  height: 22px;
+  pointer-events: none;
+  background: linear-gradient(
+    to bottom,
+    color-mix(in oklab, var(--md-sys-color-surface) 96%, transparent) 0%,
+    color-mix(in oklab, var(--md-sys-color-surface) 58%, transparent) 42%,
+    color-mix(in oklab, var(--md-sys-color-surface) 18%, transparent) 76%,
+    transparent 100%
+  );
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+  -webkit-mask-image: linear-gradient(to bottom, #000 0%, rgb(0 0 0 / 0.55) 45%, transparent 100%);
+  mask-image: linear-gradient(to bottom, #000 0%, rgb(0 0 0 / 0.55) 45%, transparent 100%);
+}
+</style>

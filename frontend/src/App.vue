@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router'
 import { resolveApiUrl } from './api/client'
 import AppSidebar from './components/AppSidebar.vue'
+import CommentSheet from './components/CommentSheet.vue'
 import UploadDialog from './components/UploadDialog.vue'
 import { loadUploadSession } from './utils/uploadSession'
 import {
@@ -233,7 +234,44 @@ watch(
   },
 )
 
+watch(
+  () => route.name,
+  (name) => {
+    if (name !== 'home') catalog.closeComments()
+  },
+)
+
+const commentSheetDragY = ref(0)
+const commentSheetDragging = ref(false)
+const topbarWrapRef = ref<HTMLElement | null>(null)
+const topbarHeight = ref(64)
+let topbarObserver: ResizeObserver | null = null
+
+watch(
+  () => catalog.commentTarget?.id,
+  () => {
+    commentSheetDragY.value = 0
+    commentSheetDragging.value = false
+  },
+)
+
+const commentSheetStyle = computed(() => {
+  if (!catalog.commentTarget) return undefined
+  if (!commentSheetDragging.value && commentSheetDragY.value === 0) return undefined
+  return {
+    transform: `translateY(${commentSheetDragY.value}px)`,
+  }
+})
+
 onMounted(async () => {
+  if (topbarWrapRef.value) {
+    topbarHeight.value = topbarWrapRef.value.offsetHeight || 64
+    topbarObserver = new ResizeObserver((entries) => {
+      const h = entries[0]?.target instanceof HTMLElement ? entries[0].target.offsetHeight : 64
+      if (h > 0) topbarHeight.value = h
+    })
+    topbarObserver.observe(topbarWrapRef.value)
+  }
   if (!auth.canUpload) return
   const pending = await loadUploadSession()
   if (pending) {
@@ -241,10 +279,15 @@ onMounted(async () => {
     catalog.uploadOpen = true
   }
 })
+
+onUnmounted(() => {
+  topbarObserver?.disconnect()
+  topbarObserver = null
+})
 </script>
 
 <template>
-  <div class="flex min-h-dvh w-full bg-surface text-on-surface">
+  <div class="flex h-dvh w-full overflow-hidden bg-surface text-on-surface">
     <a
       href="#main-content"
       class="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:rounded-full focus:bg-primary focus:px-4 focus:py-2 focus:typescale-label-lg focus:text-on-primary"
@@ -258,7 +301,7 @@ onMounted(async () => {
       :aria-hidden="catalog.sidebarCollapsed || undefined"
       :inert="catalog.sidebarCollapsed || undefined"
       :class="[
-        'sticky top-0 hidden h-dvh shrink-0 overflow-hidden rounded-tr-3xl rounded-br-3xl bg-surface-container-low md:block',
+        'hidden h-dvh shrink-0 overflow-hidden rounded-tr-3xl rounded-br-3xl bg-surface-container-low md:block',
         'transition-[width,opacity,border-color] spring-spatial-default',
         catalog.sidebarCollapsed
           ? 'pointer-events-none w-0 border-r-0 opacity-0'
@@ -275,8 +318,9 @@ onMounted(async () => {
       </div>
     </aside>
 
-    <div class="flex min-h-dvh min-w-0 flex-1 flex-col">
-      <MTopAppBar full-width>
+    <div class="relative flex h-dvh min-w-0 flex-1 flex-col">
+      <div ref="topbarWrapRef" class="pointer-events-none absolute inset-x-0 top-0 z-30">
+        <MTopAppBar full-width translucent :sticky="false">
         <template #leading>
           <button
             v-if="showSidebar"
@@ -372,7 +416,7 @@ onMounted(async () => {
               alt="HRBUSTNekoHub"
               class="h-8 w-8 shrink-0 rounded-xl object-cover sm:h-9 sm:w-9"
             />
-            <span class="truncate font-neko text-[18px] leading-none pb-0.5 text-primary sm:text-[20px]">
+            <span class="truncate font-neko text-[26px] leading-none text-primary sm:text-[32px]">
               喵喵枢纽
             </span>
           </RouterLink>
@@ -389,7 +433,7 @@ onMounted(async () => {
                   alt="HRBUSTNekoHub"
                   class="h-8 w-8 shrink-0 rounded-xl object-cover"
                 />
-                <span class="truncate font-neko text-[15px] leading-none pb-0.5 text-primary sm:text-[18px]">
+                <span class="truncate font-neko text-[24px] leading-none text-primary sm:text-[28px]">
                   喵喵枢纽
                 </span>
               </RouterLink>
@@ -599,6 +643,7 @@ onMounted(async () => {
           </template>
         </template>
       </MTopAppBar>
+      </div>
 
       <!-- 首页筛选浮层卡片（原生 Popover + Anchor Positioning） -->
       <div
@@ -685,20 +730,66 @@ onMounted(async () => {
         </div>
       </div>
 
-      <main id="main-content" tabindex="-1" class="min-w-0 flex-1 outline-none">
-        <RouterView />
-      </main>
-
-      <footer
-        v-if="!isProfile"
-        :class="[
-          'border-t border-outline-variant/30 bg-surface-container-low px-4 py-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] text-center typescale-body-sm text-on-surface-variant',
-          showSidebar && !catalog.sidebarCollapsed ? 'md:hidden' : '',
-        ]"
+      <main
+        id="main-content"
+        tabindex="-1"
+        class="scrollbar-inset-rounded flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-y-auto overscroll-contain outline-none"
+        :style="{ '--scrollbar-inset-top': `${topbarHeight + 12}px` }"
       >
-        喵喵枢纽 · 哈尔滨理工大学同学互助资料共享平台
-      </footer>
+        <div
+          class="flex-1 pb-[env(safe-area-inset-bottom)]"
+          :style="{ paddingTop: `${topbarHeight}px` }"
+        >
+          <RouterView />
+        </div>
+
+        <footer
+          v-if="!isProfile"
+          :class="[
+            'border-t border-outline-variant/30 bg-surface-container-low px-4 py-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] text-center typescale-body-sm text-on-surface-variant',
+            showSidebar && !catalog.sidebarCollapsed ? 'md:hidden' : '',
+          ]"
+        >
+          喵喵枢纽 · 哈尔滨理工大学同学互助资料共享平台
+        </footer>
+      </main>
     </div>
+
+    <!-- 评论区：桌面端右侧停靠抽屉；移动端响应式 Bottom Sheet（初始即最高，带把手与跟手拖拽） -->
+    <aside
+      v-if="showSidebar"
+      aria-label="评论区侧栏"
+      :aria-hidden="!catalog.commentTarget || undefined"
+      :inert="!catalog.commentTarget || undefined"
+      :style="commentSheetStyle"
+      :class="[
+        'fixed inset-x-0 bottom-0 z-40 overflow-hidden bg-surface-container-low',
+        'rounded-t-3xl md:inset-x-auto md:inset-y-0 md:right-0 md:rounded-t-none md:rounded-tl-3xl md:rounded-bl-3xl',
+        'md:static md:z-auto md:h-dvh md:shrink-0 md:!translate-y-0',
+        commentSheetDragging
+          ? ''
+          : 'transition-[width,height,opacity,transform,border-color] spring-spatial-default',
+        !catalog.commentTarget
+          ? 'pointer-events-none h-0 translate-y-full border-t-0 opacity-0 md:h-dvh md:w-0 md:translate-y-0 md:border-l-0'
+          : [
+              'h-[88dvh] translate-y-0 opacity-100 shadow-xl border-t border-outline-variant/40',
+              'md:h-dvh md:w-[340px] md:border-t-0 md:border-l md:border-outline-variant/30 md:shadow-none xl:w-[360px]',
+            ],
+      ]"
+    >
+      <div class="flex h-full w-full flex-col md:w-[340px] xl:w-[360px]">
+        <CommentSheet
+          :open="!!catalog.commentTarget"
+          :material="catalog.commentTarget"
+          :highlight-comment-id="catalog.highlightCommentId"
+          @update:open="!$event && catalog.closeComments()"
+          @update:drag-y="commentSheetDragY = $event"
+          @update:dragging="commentSheetDragging = $event"
+          @comment-count-changed="catalog.applyCommentCountDelta"
+          @share-comment="catalog.requestShareComment($event)"
+        />
+      </div>
+    </aside>
 
     <MNavigationDrawer v-if="showSidebar" v-model:open="catalog.drawerOpen" aria-label="专业目录">
       <template #header>
@@ -712,7 +803,7 @@ onMounted(async () => {
             alt="HRBUSTNekoHub"
             class="h-9 w-9 shrink-0 rounded-xl object-cover"
           />
-          <span class="truncate font-neko text-[20px] leading-none pb-0.5 text-primary">
+          <span class="truncate font-neko text-[32px] leading-none text-primary">
             喵喵枢纽
           </span>
         </RouterLink>

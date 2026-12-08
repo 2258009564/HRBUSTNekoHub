@@ -114,7 +114,7 @@ onMounted(() => {
 
     <div
       ref="scrollContainer"
-      class="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-3 [scrollbar-gutter:stable]"
+      class="scrollbar-inset-rounded min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-3"
     >
       <div v-if="loading && majors.length === 0" class="space-y-2 px-2 py-2">
         <MSkeleton v-for="n in 6" :key="n" variant="text" :lines="1" />

@@ -81,7 +81,7 @@ onMounted(() => {
           alt="HRBUSTNekoHub"
           class="h-9 w-9 shrink-0 rounded-xl object-cover"
         />
-        <span class="truncate font-neko text-[20px] leading-none pb-0.5 text-primary">
+        <span class="truncate font-neko text-[32px] leading-none text-primary">
           喵喵枢纽
         </span>
       </RouterLink>

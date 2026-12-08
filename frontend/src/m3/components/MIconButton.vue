@@ -9,6 +9,7 @@ const props = withDefaults(
     icon: string
     variant?: MIconButtonVariant
     size?: MIconButtonSize
+    tone?: 'default' | 'error'
     /** toggle 模式下选中态；非 toggle 时仅影响图标填充 */
     selected?: boolean
     toggle?: boolean
@@ -17,7 +18,7 @@ const props = withDefaults(
     href?: string
     ariaLabel?: string
   }>(),
-  { variant: 'standard', size: 'm', type: 'button' },
+  { variant: 'standard', size: 'm', tone: 'default', type: 'button' },
 )
 
 const emit = defineEmits<{ 'update:selected': [value: boolean] }>()
@@ -39,6 +40,13 @@ const VARIANT: Record<MIconButtonVariant, string> = {
   outlined: 'border border-outline bg-transparent text-on-surface-variant',
 }
 
+const ERROR_VARIANT: Record<MIconButtonVariant, string> = {
+  standard: 'bg-transparent text-error',
+  filled: 'bg-error text-on-error',
+  tonal: 'bg-error-container text-on-error-container',
+  outlined: 'border border-error bg-transparent text-error',
+}
+
 const SELECTED: Record<MIconButtonVariant, string> = {
   standard: 'bg-secondary-container text-on-secondary-container',
   filled: 'bg-primary text-on-primary',
@@ -54,7 +62,9 @@ const classes = computed(() => [
   SIZE[props.size],
   props.disabled ? 'cursor-not-allowed bg-on-surface/12 text-on-surface/38 border-transparent' : 'cursor-pointer',
   !props.disabled && props.selected ? SELECTED[props.variant] : '',
-  !props.disabled && !props.selected ? VARIANT[props.variant] : '',
+  !props.disabled && !props.selected
+    ? (props.tone === 'error' ? ERROR_VARIANT[props.variant] : VARIANT[props.variant])
+    : '',
   // M3E：toggle 图标按钮选中时从圆角方变形为圆
   props.toggle ? (props.selected ? 'rounded-full' : 'rounded-md') : 'rounded-full',
 ])

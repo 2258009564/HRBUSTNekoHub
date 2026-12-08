@@ -30,7 +30,7 @@ const SIDE: Record<MSheetSide, { wrapper: string; panel: string }> = {
   },
   end: {
     wrapper: 'items-stretch justify-end',
-    panel: 'h-full w-96 max-w-[85dvw] rounded-l-xl pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]',
+    panel: 'h-full w-[500px] max-w-[92dvw] rounded-l-xl pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]',
   },
 }
 

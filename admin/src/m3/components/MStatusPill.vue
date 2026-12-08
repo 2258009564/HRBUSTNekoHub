@@ -27,22 +27,23 @@ const resolved = computed(() => props.meta ?? resolveBadge(props.badge, props.la
 
 <template>
   <span
-    v-if="iconOnly"
-    :title="isGoldAdmin ? '金标管理员' : resolved.label"
-    :aria-label="isGoldAdmin ? '金标管理员' : resolved.label"
-    :class="[
-      'inline-flex shrink-0 items-center justify-center',
-      isGoldAdmin ? 'text-[#D99B1E] dark:text-[#FFD24C]' : TONE_ACCENT[resolved.tone],
-    ]"
+    v-if="isGoldAdmin"
+    title="金标管理员"
+    aria-label="金标管理员"
+    class="inline-flex shrink-0 items-center justify-center text-[#D99B1E] dark:text-[#FFD24C]"
   >
-    <MIcon :name="isGoldAdmin ? 'verified' : resolved.icon" :size="18" :filled="true" />
+    <MIcon name="verified" :size="18" :filled="true" />
   </span>
   <span
-    v-else-if="isGoldAdmin"
-    class="gold-admin-badge inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 typescale-emphasized-label-md whitespace-nowrap"
+    v-else-if="iconOnly"
+    :title="resolved.label"
+    :aria-label="resolved.label"
+    :class="[
+      'inline-flex shrink-0 items-center justify-center',
+      TONE_ACCENT[resolved.tone],
+    ]"
   >
-    <MIcon name="verified" :size="16" :filled="true" />
-    <span>金标管理员</span>
+    <MIcon :name="resolved.icon" :size="18" :filled="true" />
   </span>
   <span
     v-else

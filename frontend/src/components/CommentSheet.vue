@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { apiRequest, resolveApiUrl } from '../api/client'
 import {
@@ -9,13 +9,11 @@ import {
   MIcon,
   MIconButton,
   MProgressCircular,
-  MSegmentedButton,
-  MSideSheet,
   MStatusPill,
   MTag,
-  MTextarea,
   useSnackbar,
 } from '../m3'
+import { STATE_LAYER } from '../m3/tones'
 import { useAuthStore } from '../stores/auth'
 import type { CommentItem, Material } from '../types'
 import { formatDateTime } from '../utils/format'
@@ -28,6 +26,8 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   'update:open': [value: boolean]
+  'update:dragY': [value: number]
+  'update:dragging': [value: boolean]
   commentCountChanged: [materialId: number, delta: number]
   shareComment: [comment: CommentItem]
 }>()
@@ -38,6 +38,7 @@ const route = useRoute()
 const snackbar = useSnackbar()
 
 const sort = ref<'hot' | 'latest'>('hot')
+const sortPopoverRef = ref<HTMLElement | null>(null)
 const comments = ref<CommentItem[]>([])
 const total = ref(0)
 const loading = ref(false)
@@ -47,17 +48,110 @@ const replyTarget = ref<{ rootId: number; parentId: number; nickname: string } |
 const draft = ref('')
 const submitting = ref(false)
 
+const composerRef = ref<HTMLElement | null>(null)
+const textareaRef = ref<HTMLTextAreaElement | null>(null)
+const sendWrapRef = ref<HTMLElement | null>(null)
+const isMultiline = ref(false)
+let measureCanvas: CanvasRenderingContext2D | null = null
+
 const expandedReplies = ref<Record<number, CommentItem[]>>({})
 const loadingReplies = ref<Record<number, boolean>>({})
 
 const sortOptions = [
-  { value: 'hot', label: '按热度' },
-  { value: 'latest', label: '按最新' },
+  { value: 'hot' as const, label: '按热度', desc: '点赞与回复多的评论优先' },
+  { value: 'latest' as const, label: '按时间', desc: '最新发表的评论优先' },
 ]
+
+const currentSortLabel = computed(() =>
+  sort.value === 'hot' ? '按热度' : '按时间',
+)
 
 const sheetTitle = computed(() =>
   props.material ? `评论区 (${props.material.comment_count})` : '评论区',
 )
+
+function selectSort(value: 'hot' | 'latest') {
+  sort.value = value
+  sortPopoverRef.value?.hidePopover?.()
+}
+
+/* -------------------------------------------------- 移动端 Bottom Sheet 跟手拖拽 */
+let dragStartY = 0
+let dragStartTime = 0
+let activeDragY = 0
+let isDragging = false
+
+function onHandlePointerDown(event: PointerEvent) {
+  if (window.matchMedia('(min-width: 840px)').matches) return
+  if (event.button !== 0 && event.pointerType === 'mouse') return
+  const target = event.currentTarget as HTMLElement | null
+  target?.setPointerCapture?.(event.pointerId)
+  isDragging = true
+  dragStartY = event.clientY
+  dragStartTime = performance.now()
+  activeDragY = 0
+  emit('update:dragging', true)
+}
+
+function onHandlePointerMove(event: PointerEvent) {
+  if (!isDragging) return
+  const raw = event.clientY - dragStartY
+  // 初始即最高，向上拉给轻微阻尼，向下拉 1:1 实时跟手
+  activeDragY = raw < 0 ? raw * 0.15 : raw
+  emit('update:dragY', activeDragY)
+}
+
+function onHandlePointerEnd(event: PointerEvent) {
+  if (!isDragging) return
+  isDragging = false
+  emit('update:dragging', false)
+
+  const elapsed = Math.max(1, performance.now() - dragStartTime)
+  const rawDelta = event.clientY - dragStartY
+  const velocity = rawDelta / elapsed
+
+  if (rawDelta > 110 || velocity > 0.55) {
+    emit('update:dragY', 0)
+    emit('update:open', false)
+    return
+  }
+
+  emit('update:dragY', 0)
+}
+
+async function syncComposerLayout() {
+  const val = draft.value
+  if (!val) {
+    isMultiline.value = false
+    await nextTick()
+    if (textareaRef.value) textareaRef.value.style.height = '32px'
+    return
+  }
+
+  if (val.includes('\n')) {
+    isMultiline.value = true
+  } else if (composerRef.value && textareaRef.value) {
+    const style = getComputedStyle(textareaRef.value)
+    const ctx = (measureCanvas ??= document.createElement('canvas').getContext('2d'))
+    if (ctx) {
+      ctx.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`
+      const textWidth = ctx.measureText(val).width
+      const sendWidth = sendWrapRef.value?.offsetWidth ?? 76
+      const singleLineMax = Math.max(80, composerRef.value.clientWidth - sendWidth - 36)
+      isMultiline.value = textWidth > singleLineMax
+    }
+  }
+
+  await nextTick()
+  const el = textareaRef.value
+  if (!el) return
+  el.style.height = 'auto'
+  el.style.height = `${Math.min(Math.max(el.scrollHeight, 32), 160)}px`
+}
+
+watch(draft, () => {
+  syncComposerLayout()
+})
 
 async function loadComments() {
   if (!props.material) return
@@ -70,6 +164,19 @@ async function loadComments() {
     comments.value = res.items
     total.value = res.total
     expandedReplies.value = {}
+    if (props.highlightCommentId) {
+      const visible = comments.value.some(
+        (c) =>
+          c.id === props.highlightCommentId ||
+          c.preview_replies?.some((r) => r.id === props.highlightCommentId),
+      )
+      if (!visible) {
+        const candidates = comments.value.filter(
+          (c) => c.reply_count > (c.preview_replies?.length ?? 0),
+        )
+        await Promise.all(candidates.map((c) => loadAllReplies(c)))
+      }
+    }
   } catch (e) {
     error.value = (e as Error).message || '加载评论失败'
   } finally {
@@ -83,6 +190,7 @@ watch(
     if (props.open && props.material) {
       replyTarget.value = null
       loadComments()
+      nextTick(() => syncComposerLayout())
     }
   },
 )
@@ -102,6 +210,7 @@ function startReply(rootId: number, target: CommentItem) {
     parentId: target.id,
     nickname: target.user_nickname,
   }
+  nextTick(() => textareaRef.value?.focus())
 }
 
 async function submitComment() {
@@ -130,8 +239,10 @@ async function submitComment() {
         root.reply_count += 1
         if (expandedReplies.value[root.id]) {
           expandedReplies.value[root.id]!.push(created)
-        } else {
+        } else if ((root.preview_replies?.length ?? 0) < 2) {
           root.preview_replies = [...(root.preview_replies || []), created]
+        } else {
+          await loadAllReplies(root)
         }
       }
     }
@@ -223,28 +334,86 @@ function visibleReplies(root: CommentItem): CommentItem[] {
 </script>
 
 <template>
-  <MSideSheet
-    :open="open"
-    :title="sheetTitle"
-    show-close
-    aria-label="资料评论区"
-    @update:open="emit('update:open', $event)"
-  >
-    <div v-if="material" class="flex h-full flex-col gap-4">
-      <div class="flex flex-wrap items-center justify-between gap-2 border-b border-outline-variant pb-3">
-        <p class="min-w-0 flex-1 truncate typescale-body-md font-medium text-on-surface">
-          {{ material.title }}
-        </p>
-        <MSegmentedButton
-          class="w-full sm:w-auto shrink-0"
-          :model-value="sort"
-          :items="sortOptions"
-          density="compact"
-          @update:model-value="sort = $event as 'hot' | 'latest'"
+  <div class="flex h-full flex-col">
+    <!-- 移动端 Bottom Sheet 拖拽把手（跟手交互） -->
+    <div
+      class="flex shrink-0 cursor-grab touch-none items-center justify-center pt-2.5 pb-1 select-none active:cursor-grabbing md:hidden"
+      aria-label="拖动调整或关闭评论区"
+      @pointerdown="onHandlePointerDown"
+      @pointermove="onHandlePointerMove"
+      @pointerup="onHandlePointerEnd"
+      @pointercancel="onHandlePointerEnd"
+    >
+      <span class="h-1.5 w-10 rounded-full bg-on-surface-variant/35" />
+    </div>
+
+    <!-- 顶部栏：居左关闭按钮 + 标题 + 排序浮层选择卡片触发器 -->
+    <div class="flex h-12 shrink-0 items-center justify-between gap-2 px-3 md:h-16">
+      <div class="flex min-w-0 items-center gap-1.5">
+        <MIconButton
+          icon="close"
+          size="s"
+          aria-label="关闭评论区"
+          @click="emit('update:open', false)"
         />
+        <h2 class="min-w-0 truncate typescale-title-md font-medium text-on-surface">
+          {{ sheetTitle }}
+        </h2>
       </div>
 
-      <div class="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain pr-1">
+      <button
+        type="button"
+        popovertarget="comment-sort-popover"
+        :class="[
+          'comment-sort-trigger inline-flex h-8 shrink-0 cursor-pointer items-center gap-1 rounded-full border border-outline-variant/70 bg-surface-container px-2.5 typescale-label-md text-on-surface select-none',
+          'transition-colors spring-effects-fast',
+          STATE_LAYER,
+          'after:rounded-full',
+        ]"
+      >
+        <MIcon name="filter_list" :size="16" class="text-primary" />
+        <span>{{ currentSortLabel }}</span>
+        <MIcon name="expand_more" :size="16" class="text-on-surface-variant" />
+      </button>
+    </div>
+
+    <!-- 排序选择浮层卡片 -->
+    <div
+      id="comment-sort-popover"
+      ref="sortPopoverRef"
+      popover="auto"
+      class="comment-sort-popover w-52 rounded-2xl border border-outline-variant/60 bg-surface-container p-1.5 text-on-surface shadow-lg"
+    >
+      <button
+        v-for="opt in sortOptions"
+        :key="opt.value"
+        type="button"
+        :class="[
+          'flex w-full cursor-pointer items-center gap-2.5 rounded-xl px-3 py-2 text-left transition-colors spring-effects-fast',
+          sort === opt.value
+            ? 'bg-secondary-container text-on-secondary-container'
+            : 'text-on-surface hover:bg-on-surface/8',
+        ]"
+        @click="selectSort(opt.value)"
+      >
+        <MIcon
+          :name="sort === opt.value ? 'check' : 'schedule'"
+          :size="16"
+          :class="sort === opt.value ? 'text-primary' : 'opacity-0'"
+        />
+        <div class="min-w-0 flex-1">
+          <p class="typescale-label-lg font-medium">{{ opt.label }}</p>
+          <p class="typescale-label-sm text-on-surface-variant">{{ opt.desc }}</p>
+        </div>
+      </button>
+    </div>
+
+    <div v-if="material" class="flex min-h-0 flex-1 flex-col gap-2.5 px-3 pb-3">
+      <p class="truncate px-1 typescale-body-sm font-medium text-on-surface-variant">
+        {{ material.title }}
+      </p>
+
+      <div class="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain pr-1">
         <div v-if="loading" class="flex justify-center py-10">
           <MProgressCircular indeterminate />
         </div>
@@ -266,10 +435,10 @@ function visibleReplies(root: CommentItem): CommentItem[] {
           v-for="item in comments"
           :key="item.id"
           :class="[
-            'rounded-xl border p-3.5 transition-colors',
+            'rounded-2xl border p-3 transition-colors',
             highlightCommentId === item.id
               ? 'border-primary bg-primary-container/20'
-              : 'border-outline-variant bg-surface-container-lowest',
+              : 'border-outline-variant/70 bg-surface-container-lowest',
           ]"
         >
           <div class="flex items-start gap-2.5">
@@ -284,58 +453,58 @@ function visibleReplies(root: CommentItem): CommentItem[] {
                 {{ item.content }}
               </p>
 
-              <div class="mt-2 flex flex-wrap items-center justify-between gap-2 text-on-surface-variant">
-                <span class="typescale-label-sm">{{ formatDateTime(item.created_at) }}</span>
-                <div class="flex flex-wrap items-center gap-1">
-                  <MButton
-                    variant="text"
-                    size="xs"
-                    :icon="item.liked_by_me ? 'favorite' : 'favorite_border'"
-                    :class="item.liked_by_me ? 'text-error' : ''"
-                    @click="toggleLike(item)"
-                  >
-                    {{ item.like_count || '赞' }}
-                  </MButton>
-                  <MButton variant="text" size="xs" icon="reply" @click="startReply(item.id, item)">
-                    回复
-                  </MButton>
-                  <MIconButton
-                    :icon="item.favorited_by_me ? 'bookmark' : 'bookmark_border'"
-                    size="s"
-                    :aria-label="item.favorited_by_me ? '取消收藏评论' : '收藏评论'"
-                    :class="item.favorited_by_me ? 'text-primary' : ''"
-                    @click="toggleFavorite(item)"
-                  />
-                  <MIconButton
-                    icon="share"
-                    size="s"
-                    aria-label="分享评论"
-                    @click="emit('shareComment', item)"
-                  />
-                  <MIconButton
-                    v-if="canDelete(item)"
-                    icon="delete_outline"
-                    size="s"
-                    aria-label="删除评论"
-                    @click="deleteComment(item)"
-                  />
-                </div>
+              <p class="mt-1.5 typescale-label-sm text-on-surface-variant">
+                {{ formatDateTime(item.created_at) }}
+              </p>
+              <div class="mt-1 flex flex-nowrap items-center justify-end gap-0.5 text-on-surface-variant">
+                <MButton
+                  variant="text"
+                  size="xs"
+                  :icon="item.liked_by_me ? 'favorite' : 'favorite_border'"
+                  :class="item.liked_by_me ? 'text-error' : ''"
+                  @click="toggleLike(item)"
+                >
+                  {{ item.like_count || '赞' }}
+                </MButton>
+                <MButton variant="text" size="xs" icon="reply" @click="startReply(item.id, item)">
+                  回复
+                </MButton>
+                <MIconButton
+                  :icon="item.favorited_by_me ? 'bookmark' : 'bookmark_border'"
+                  size="xs"
+                  :aria-label="item.favorited_by_me ? '取消收藏评论' : '收藏评论'"
+                  :class="item.favorited_by_me ? 'text-primary' : ''"
+                  @click="toggleFavorite(item)"
+                />
+                <MIconButton
+                  icon="share"
+                  size="xs"
+                  aria-label="分享评论"
+                  @click="emit('shareComment', item)"
+                />
+                <MIconButton
+                  v-if="canDelete(item)"
+                  icon="delete_outline"
+                  size="xs"
+                  aria-label="删除评论"
+                  @click="deleteComment(item)"
+                />
               </div>
 
               <!-- 楼中楼回复 -->
               <div
                 v-if="visibleReplies(item).length > 0"
-                class="mt-3 space-y-2.5 rounded-lg bg-surface-container-low p-3"
+                class="mt-2.5 space-y-2 rounded-xl bg-surface-container-low p-2.5"
               >
                 <div
                   v-for="reply in visibleReplies(item)"
                   :key="reply.id"
                   :class="[
-                    'rounded-md p-1.5',
+                    'rounded-lg p-1.5',
                     highlightCommentId === reply.id ? 'bg-primary-container/30' : '',
                   ]"
                 >
-                  <div class="flex flex-wrap items-center gap-1.5 typescale-label-md">
+                  <div class="flex flex-wrap items-center gap-1 typescale-label-md">
                     <MAvatar
                       v-if="reply.user_avatar_url"
                       :src="resolveApiUrl(reply.user_avatar_url)"
@@ -354,42 +523,42 @@ function visibleReplies(root: CommentItem): CommentItem[] {
                   <p class="mt-1 whitespace-pre-wrap break-words typescale-body-sm text-on-surface">
                     {{ reply.content }}
                   </p>
-                  <div class="mt-1 flex flex-wrap items-center justify-between gap-1 text-on-surface-variant">
-                    <span class="typescale-label-sm">{{ formatDateTime(reply.created_at) }}</span>
-                    <div class="flex flex-wrap items-center gap-0.5">
-                      <MButton
-                        variant="text"
-                        size="xs"
-                        :icon="reply.liked_by_me ? 'favorite' : 'favorite_border'"
-                        :class="reply.liked_by_me ? 'text-error' : ''"
-                        @click="toggleLike(reply)"
-                      >
-                        {{ reply.like_count || '赞' }}
-                      </MButton>
-                      <MButton variant="text" size="xs" @click="startReply(item.id, reply)">
-                        回复
-                      </MButton>
-                      <MIconButton
-                        :icon="reply.favorited_by_me ? 'bookmark' : 'bookmark_border'"
-                        size="s"
-                        aria-label="收藏回复"
-                        :class="reply.favorited_by_me ? 'text-primary' : ''"
-                        @click="toggleFavorite(reply)"
-                      />
-                      <MIconButton
-                        icon="share"
-                        size="s"
-                        aria-label="分享回复"
-                        @click="emit('shareComment', reply)"
-                      />
-                      <MIconButton
-                        v-if="canDelete(reply)"
-                        icon="delete_outline"
-                        size="s"
-                        aria-label="删除回复"
-                        @click="deleteComment(reply, item)"
-                      />
-                    </div>
+                  <p class="mt-1 typescale-label-sm text-on-surface-variant">
+                    {{ formatDateTime(reply.created_at) }}
+                  </p>
+                  <div class="mt-0.5 flex flex-nowrap items-center justify-end gap-0.5 text-on-surface-variant">
+                    <MButton
+                      variant="text"
+                      size="xs"
+                      :icon="reply.liked_by_me ? 'favorite' : 'favorite_border'"
+                      :class="reply.liked_by_me ? 'text-error' : ''"
+                      @click="toggleLike(reply)"
+                    >
+                      {{ reply.like_count || '赞' }}
+                    </MButton>
+                    <MButton variant="text" size="xs" @click="startReply(item.id, reply)">
+                      回复
+                    </MButton>
+                    <MIconButton
+                      :icon="reply.favorited_by_me ? 'bookmark' : 'bookmark_border'"
+                      size="xs"
+                      aria-label="收藏回复"
+                      :class="reply.favorited_by_me ? 'text-primary' : ''"
+                      @click="toggleFavorite(reply)"
+                    />
+                    <MIconButton
+                      icon="share"
+                      size="xs"
+                      aria-label="分享回复"
+                      @click="emit('shareComment', reply)"
+                    />
+                    <MIconButton
+                      v-if="canDelete(reply)"
+                      icon="delete_outline"
+                      size="xs"
+                      aria-label="删除回复"
+                      @click="deleteComment(reply, item)"
+                    />
                   </div>
                 </div>
 
@@ -408,35 +577,122 @@ function visibleReplies(root: CommentItem): CommentItem[] {
         </div>
       </div>
 
-      <!-- 底部输入区 -->
-      <div class="border-t border-outline-variant pt-3 space-y-2">
+      <!-- 底部输入区（无上方分割线；发送按钮内置于输入框右侧；多行时自动上下换行） -->
+      <div class="space-y-2 pt-1 pb-[env(safe-area-inset-bottom)]">
         <div
           v-if="replyTarget"
-          class="flex items-center justify-between rounded-lg bg-surface-container px-3 py-1.5 typescale-label-md text-on-surface-variant"
+          class="flex items-center justify-between rounded-xl bg-surface-container px-3 py-1.5 typescale-label-md text-on-surface-variant"
         >
           <span>正在回复 <strong class="text-primary">@{{ replyTarget.nickname }}</strong></span>
           <MButton variant="text" size="xs" @click="replyTarget = null">取消</MButton>
         </div>
 
-        <div class="flex items-end gap-2">
-          <MTextarea
+        <div
+          ref="composerRef"
+          :class="[
+            'flex gap-2 rounded-2xl border border-outline-variant bg-surface-container px-3 py-1.5 transition-[border-color,box-shadow] spring-effects-fast focus-within:border-primary focus-within:shadow-[inset_0_0_0_1px_var(--md-sys-color-primary)]',
+            isMultiline ? 'flex-col' : 'items-center',
+          ]"
+        >
+          <textarea
+            ref="textareaRef"
             v-model="draft"
-            class="min-w-0 flex-1"
-            :rows="2"
+            rows="1"
             :placeholder="auth.isLoggedIn ? (replyTarget ? `回复 @${replyTarget.nickname}...` : '发一条友善的评论吧...') : '登录后即可发表评论...'"
+            aria-label="评论输入框"
+            :class="[
+              'resize-none bg-transparent py-1 typescale-body-md leading-6 text-on-surface outline-none placeholder:text-on-surface-variant/65',
+              isMultiline ? 'w-full overflow-y-auto' : 'min-w-0 flex-1 overflow-y-hidden',
+            ]"
+            style="height: 32px"
             @keydown.ctrl.enter.prevent="submitComment"
           />
-          <MButton
-            variant="filled"
-            icon="send"
-            :loading="submitting"
-            :disabled="!draft.trim()"
-            @click="submitComment"
+          <div
+            ref="sendWrapRef"
+            :class="['shrink-0', isMultiline ? 'flex justify-end' : '']"
           >
-            发送
-          </MButton>
+            <MButton
+              variant="filled"
+              size="xs"
+              icon="send"
+              :loading="submitting"
+              :disabled="!draft.trim()"
+              @click="submitComment"
+            >
+              发送
+            </MButton>
+          </div>
         </div>
       </div>
     </div>
-  </MSideSheet>
+  </div>
 </template>
+
+<style scoped>
+.comment-sort-trigger {
+  anchor-name: --comment-sort-trigger;
+}
+
+.comment-sort-popover {
+  opacity: 0;
+  transition-property: opacity, transform, display, overlay;
+  transition-duration: 0.18s;
+  transition-timing-function: ease-out;
+  transition-behavior: allow-discrete;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .comment-sort-popover {
+    transform: translateY(-4px) scale(0.97);
+  }
+}
+
+.comment-sort-popover:popover-open {
+  opacity: 1;
+}
+
+@starting-style {
+  .comment-sort-popover:popover-open {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .comment-sort-popover:popover-open {
+    transform: translateY(0) scale(1);
+  }
+
+  @starting-style {
+    .comment-sort-popover:popover-open {
+      transform: translateY(-4px) scale(0.97);
+    }
+  }
+}
+
+@supports (position-area: block-end) {
+  .comment-sort-popover {
+    position-anchor: --comment-sort-trigger;
+    inset: auto;
+    margin: 0;
+    margin-block-start: 6px;
+    position-area: block-end span-inline-start;
+    position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
+  }
+}
+
+@supports not (position-area: block-end) {
+  .comment-sort-popover {
+    position: fixed;
+    inset: auto;
+    top: 4rem;
+    right: 1rem;
+    margin: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .comment-sort-popover {
+    transition-duration: 0.1s;
+  }
+}
+</style>
