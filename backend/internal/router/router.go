@@ -26,7 +26,7 @@ func New(db *gorm.DB, cfg *config.Config, m *mailer.Mailer, pool *s3util.Pool) *
 	}
 	verifySvc := verification.NewService(db, cfg.StudentIDHashSalt, mailSender)
 
-	authH := handler.NewAuthHandler(db, cfg, m)
+	authH := handler.NewAuthHandler(db, cfg, m, pool)
 	verifyH := handler.NewVerificationHandler(verifySvc)
 	catalogH := handler.NewCatalogHandler(db)
 	matH := handler.NewMaterialHandler(db, cfg, pool)
@@ -58,6 +58,11 @@ func New(db *gorm.DB, cfg *config.Config, m *mailer.Mailer, pool *s3util.Pool) *
 		api.POST("/auth/send-code", authH.SendCode)
 		api.POST("/auth/register", authH.Register)
 		api.POST("/auth/login", authH.Login)
+		api.POST("/auth/login/send-code", authH.SendLoginCode)
+		api.POST("/auth/login/code", authH.LoginWithCode)
+		api.POST("/auth/password/send-reset-code", authH.SendResetPasswordCode)
+		api.POST("/auth/password/reset", authH.ResetPassword)
+		api.GET("/users/:id/avatar", authH.GetUserAvatar)
 
 		// Authenticated (banned users retain download & report permissions)
 		authed := api.Group("")
@@ -65,6 +70,10 @@ func New(db *gorm.DB, cfg *config.Config, m *mailer.Mailer, pool *s3util.Pool) *
 		{
 			authed.GET("/auth/me", authH.Me)
 			authed.PATCH("/auth/profile", authH.UpdateProfile)
+			authed.POST("/auth/password/change", authH.ChangePassword)
+			authed.POST("/auth/avatar/presign", authH.PresignAvatarUpload)
+			authed.POST("/auth/avatar/confirm", authH.ConfirmAvatarUpload)
+			authed.DELETE("/auth/avatar", authH.DeleteAvatar)
 			authed.GET("/auth/verification/methods", verifyH.ListMethods)
 			authed.POST("/auth/verification/edu/send-code", verifyH.SendEduCode)
 			authed.POST("/auth/verification/verify", verifyH.Verify)

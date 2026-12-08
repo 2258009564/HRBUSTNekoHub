@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { apiRequest } from '../api/client'
+import { apiRequest, resolveApiUrl } from '../api/client'
 import CampusVerificationCard from '../components/CampusVerificationCard.vue'
 import DeleteMaterialDialog from '../components/DeleteMaterialDialog.vue'
 import {
@@ -10,6 +10,7 @@ import {
   MButton,
   MCard,
   MEmptyState,
+  MIconButton,
   MList,
   MListItem,
   MSegmentedButton,
@@ -61,6 +62,189 @@ const editMajorId = ref<number>(0)
 const editGrade = ref<number>(1)
 const savingProfile = ref(false)
 const profileError = ref('')
+
+// 头像上传状态
+const avatarInput = ref<HTMLInputElement | null>(null)
+const uploadingAvatar = ref(false)
+const removingAvatar = ref(false)
+
+// 安全设置 / 重置密码状态
+const passwordMode = ref<'change' | 'reset'>('change')
+const passwordModeOptions = [
+  { value: 'change', label: '原密码修改' },
+  { value: 'reset', label: '邮箱验证码重置' },
+]
+const currentPassword = ref('')
+const newPassword = ref('')
+const confirmNewPassword = ref('')
+const resetCode = ref('')
+const showCurrentPw = ref(false)
+const showNewPw = ref(false)
+const showConfirmNewPw = ref(false)
+const savingPassword = ref(false)
+const sendingResetCode = ref(false)
+const resetCooldown = ref(0)
+const passwordError = ref('')
+const passwordInfo = ref('')
+let resetTimer: number | undefined
+
+onUnmounted(() => {
+  if (resetTimer) clearInterval(resetTimer)
+})
+
+function triggerAvatarPicker() {
+  avatarInput.value?.click()
+}
+
+async function handleAvatarSelected(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file) return
+
+  const allowedTypes = ['image/png', 'image/jpeg', 'image/webp']
+  if (!allowedTypes.includes(file.type)) {
+    snackbar.error('仅支持 PNG、JPG 或 WebP 格式图片')
+    return
+  }
+  if (file.size <= 0 || file.size > 5 * 1024 * 1024) {
+    snackbar.error('头像文件大小需在 5MB 以内')
+    return
+  }
+
+  uploadingAvatar.value = true
+  try {
+    const presign = await apiRequest<{
+      upload_url: string
+      bucket_id: string
+      storage_key: string
+    }>('/api/auth/avatar/presign', {
+      method: 'POST',
+      body: JSON.stringify({
+        file_name: file.name,
+        file_size: file.size,
+        content_type: file.type,
+      }),
+    })
+
+    const putRes = await fetch(presign.upload_url, {
+      method: 'PUT',
+      headers: { 'Content-Type': file.type },
+      body: file,
+    })
+    if (!putRes.ok) {
+      throw new Error(`上传头像至存储失败 (${putRes.status})`)
+    }
+
+    const confirmed = await apiRequest<{ message: string; user: User }>('/api/auth/avatar/confirm', {
+      method: 'POST',
+      body: JSON.stringify({
+        bucket_id: presign.bucket_id,
+        storage_key: presign.storage_key,
+      }),
+    })
+    auth.setUser(confirmed.user)
+    snackbar.show(confirmed.message || '头像已更新')
+  } catch (e) {
+    snackbar.error((e as Error).message || '头像上传失败')
+  } finally {
+    uploadingAvatar.value = false
+  }
+}
+
+async function removeAvatar() {
+  removingAvatar.value = true
+  try {
+    const res = await apiRequest<{ message: string; user: User }>('/api/auth/avatar', {
+      method: 'DELETE',
+    })
+    auth.setUser(res.user)
+    snackbar.show(res.message || '已移除头像')
+  } catch (e) {
+    snackbar.error((e as Error).message || '移除头像失败')
+  } finally {
+    removingAvatar.value = false
+  }
+}
+
+function startResetCooldown() {
+  resetCooldown.value = 60
+  if (resetTimer) clearInterval(resetTimer)
+  resetTimer = window.setInterval(() => {
+    resetCooldown.value -= 1
+    if (resetCooldown.value <= 0) {
+      clearInterval(resetTimer)
+      resetTimer = undefined
+    }
+  }, 1000)
+}
+
+async function sendProfileResetCode() {
+  if (!auth.user?.email) return
+  sendingResetCode.value = true
+  passwordError.value = ''
+  passwordInfo.value = ''
+  try {
+    const res = await apiRequest<{ message: string }>('/api/auth/password/send-reset-code', {
+      method: 'POST',
+      body: JSON.stringify({ email: auth.user.email }),
+    })
+    passwordInfo.value = res.message
+    startResetCooldown()
+  } catch (e) {
+    passwordError.value = (e as Error).message || '发送验证码失败'
+  } finally {
+    sendingResetCode.value = false
+  }
+}
+
+async function submitPasswordUpdate() {
+  if (newPassword.value.length < 6 || newPassword.value.length > 72) {
+    passwordError.value = '新密码长度需在 6 到 72 位之间'
+    return
+  }
+  if (newPassword.value !== confirmNewPassword.value) {
+    passwordError.value = '两次输入的新密码不一致'
+    return
+  }
+
+  savingPassword.value = true
+  passwordError.value = ''
+  passwordInfo.value = ''
+  try {
+    if (passwordMode.value === 'change') {
+      const res = await apiRequest<{ message: string }>('/api/auth/password/change', {
+        method: 'POST',
+        body: JSON.stringify({
+          current_password: currentPassword.value,
+          new_password: newPassword.value,
+          confirm_password: confirmNewPassword.value,
+        }),
+      })
+      snackbar.show(res.message || '密码已更新')
+    } else {
+      if (!auth.user?.email) return
+      const res = await apiRequest<{ message: string }>('/api/auth/password/reset', {
+        method: 'POST',
+        body: JSON.stringify({
+          email: auth.user.email,
+          code: resetCode.value.trim(),
+          new_password: newPassword.value,
+          confirm_password: confirmNewPassword.value,
+        }),
+      })
+      snackbar.show(res.message || '密码已重置')
+    }
+    currentPassword.value = ''
+    newPassword.value = ''
+    confirmNewPassword.value = ''
+    resetCode.value = ''
+  } catch (e) {
+    passwordError.value = (e as Error).message || '更新密码失败'
+  } finally {
+    savingPassword.value = false
+  }
+}
 
 const selectableMajors = computed(() => studentSelectableMajors(catalog.majors))
 const colleges = computed(() => listColleges(selectableMajors.value))
@@ -292,7 +476,40 @@ onMounted(async () => {
       <MCard variant="elevated" padding="lg">
         <div class="flex flex-col gap-5 sm:flex-row sm:items-center sm:justify-between">
           <div class="flex min-w-0 items-center gap-4">
-            <MAvatar :name="auth.user.nickname" size="l" />
+            <div class="flex flex-col items-center gap-1.5">
+              <MAvatar
+                :src="resolveApiUrl(auth.user.avatar_url)"
+                :name="auth.user.nickname"
+                size="l"
+              />
+              <input
+                ref="avatarInput"
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+                class="hidden"
+                @change="handleAvatarSelected"
+              />
+              <div class="flex items-center gap-1">
+                <MButton
+                  variant="text"
+                  size="xs"
+                  :loading="uploadingAvatar"
+                  @click="triggerAvatarPicker"
+                >
+                  {{ auth.user.avatar_url ? '更换头像' : '上传头像' }}
+                </MButton>
+                <MButton
+                  v-if="auth.user.avatar_url"
+                  variant="text"
+                  size="xs"
+                  tone="error"
+                  :loading="removingAvatar"
+                  @click="removeAvatar"
+                >
+                  移除
+                </MButton>
+              </div>
+            </div>
             <div class="min-w-0 space-y-1">
               <div class="flex flex-wrap items-center gap-2">
                 <h2 class="truncate typescale-headline-sm text-on-surface">
@@ -441,6 +658,131 @@ onMounted(async () => {
               :loading="savingProfile"
             >
               保存个人设置
+            </MButton>
+          </div>
+        </form>
+      </MCard>
+
+      <MCard variant="outlined" padding="lg">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div class="space-y-1">
+            <h2 id="password-settings-heading" class="typescale-title-lg text-on-surface">账号安全 · 修改密码</h2>
+            <p class="typescale-body-sm text-on-surface-variant">
+              支持通过原密码修改，或使用当前绑定邮箱验证码直接重置密码。
+            </p>
+          </div>
+          <MSegmentedButton
+            v-model="passwordMode"
+            :items="passwordModeOptions"
+            density="compact"
+            aria-label="修改密码方式"
+          />
+        </div>
+
+        <form aria-labelledby="password-settings-heading" class="mt-5 space-y-4" @submit.prevent="submitPasswordUpdate">
+          <MTextField
+            v-if="passwordMode === 'change'"
+            v-model="currentPassword"
+            label="当前密码"
+            :type="showCurrentPw ? 'text' : 'password'"
+            name="current-password"
+            autocomplete="current-password"
+            required
+          >
+            <template #trailing>
+              <MIconButton
+                :icon="showCurrentPw ? 'visibility_off' : 'visibility'"
+                size="s"
+                :aria-label="showCurrentPw ? '隐藏密码' : '显示密码'"
+                @click="showCurrentPw = !showCurrentPw"
+              />
+            </template>
+          </MTextField>
+
+          <div v-else class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <MTextField
+              :model-value="auth.user.email"
+              label="绑定邮箱"
+              type="email"
+              disabled
+            >
+              <template #trailing>
+                <MButton
+                  variant="tonal"
+                  size="s"
+                  :disabled="sendingResetCode || resetCooldown > 0"
+                  @click="sendProfileResetCode"
+                >
+                  {{ resetCooldown > 0 ? `${resetCooldown}s` : sendingResetCode ? '发送中' : '发验证码' }}
+                </MButton>
+              </template>
+            </MTextField>
+
+            <MTextField
+              v-model="resetCode"
+              label="邮箱验证码"
+              name="profile-reset-code"
+              inputmode="numeric"
+              autocomplete="one-time-code"
+              required
+              :maxlength="6"
+              placeholder="6 位数字验证码"
+            />
+          </div>
+
+          <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <MTextField
+              v-model="newPassword"
+              label="新密码"
+              :type="showNewPw ? 'text' : 'password'"
+              name="profile-new-password"
+              autocomplete="new-password"
+              required
+              :minlength="6"
+              supporting-text="至少 6 位"
+            >
+              <template #trailing>
+                <MIconButton
+                  :icon="showNewPw ? 'visibility_off' : 'visibility'"
+                  size="s"
+                  :aria-label="showNewPw ? '隐藏密码' : '显示密码'"
+                  @click="showNewPw = !showNewPw"
+                />
+              </template>
+            </MTextField>
+
+            <MTextField
+              v-model="confirmNewPassword"
+              label="确认新密码"
+              :type="showConfirmNewPw ? 'text' : 'password'"
+              name="profile-confirm-new-password"
+              autocomplete="new-password"
+              required
+              :minlength="6"
+              placeholder="请再次输入新密码"
+            >
+              <template #trailing>
+                <MIconButton
+                  :icon="showConfirmNewPw ? 'visibility_off' : 'visibility'"
+                  size="s"
+                  :aria-label="showConfirmNewPw ? '隐藏密码' : '显示密码'"
+                  @click="showConfirmNewPw = !showConfirmNewPw"
+                />
+              </template>
+            </MTextField>
+          </div>
+
+          <MBanner v-if="passwordInfo" tone="success">{{ passwordInfo }}</MBanner>
+          <MBanner v-if="passwordError" tone="error">{{ passwordError }}</MBanner>
+
+          <div class="flex justify-end">
+            <MButton
+              type="submit"
+              variant="filled"
+              icon="lock_reset"
+              :loading="savingPassword"
+            >
+              {{ passwordMode === 'change' ? '更新密码' : '重置密码' }}
             </MButton>
           </div>
         </form>

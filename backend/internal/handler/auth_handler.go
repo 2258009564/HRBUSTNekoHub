@@ -1,31 +1,47 @@
 package handler
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"hrbust-nekohub/internal/config"
 	"hrbust-nekohub/internal/middleware"
 	"hrbust-nekohub/internal/model"
 	"hrbust-nekohub/internal/pkg/jwtutil"
 	"hrbust-nekohub/internal/pkg/mailer"
+	"hrbust-nekohub/internal/pkg/s3util"
 	"hrbust-nekohub/internal/verification"
 	"net/http"
 	"net/mail"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 	"golang.org/x/crypto/bcrypt"
 	"gorm.io/gorm"
 )
+
+const maxAvatarSizeBytes int64 = 5 * 1024 * 1024 // 5 MB
+
+var allowedAvatarExts = map[string]string{
+	".png":  "image/png",
+	".jpg":  "image/jpeg",
+	".jpeg": "image/jpeg",
+	".webp": "image/webp",
+}
 
 type AuthHandler struct {
 	db     *gorm.DB
 	cfg    *config.Config
 	mailer *mailer.Mailer
+	s3Pool *s3util.Pool
 }
 
-func NewAuthHandler(db *gorm.DB, cfg *config.Config, m *mailer.Mailer) *AuthHandler {
-	return &AuthHandler{db: db, cfg: cfg, mailer: m}
+func NewAuthHandler(db *gorm.DB, cfg *config.Config, m *mailer.Mailer, pool *s3util.Pool) *AuthHandler {
+	return &AuthHandler{db: db, cfg: cfg, mailer: m, s3Pool: pool}
 }
 
 type sendCodeReq struct {
@@ -89,12 +105,23 @@ func (h *AuthHandler) SendCode(c *gin.Context) {
 }
 
 type registerReq struct {
-	Email    string `json:"email" binding:"required"`
-	Code     string `json:"code" binding:"required"`
-	Password string `json:"password" binding:"required"`
-	Nickname string `json:"nickname" binding:"required"`
-	MajorID  uint   `json:"major_id" binding:"required"`
-	Grade    int    `json:"grade" binding:"required"`
+	Email           string `json:"email" binding:"required"`
+	Code            string `json:"code" binding:"required"`
+	Password        string `json:"password" binding:"required"`
+	ConfirmPassword string `json:"confirm_password" binding:"required"`
+	Nickname        string `json:"nickname" binding:"required"`
+	MajorID         uint   `json:"major_id" binding:"required"`
+	Grade           int    `json:"grade" binding:"required"`
+}
+
+func validatePasswordPair(password, confirm string) string {
+	if len(password) < 6 || len(password) > 72 {
+		return "密码长度需在 6 到 72 位之间"
+	}
+	if password != confirm {
+		return "两次输入的密码不一致"
+	}
+	return ""
 }
 
 func validateNickname(raw string) (string, string) {
@@ -132,8 +159,8 @@ func (h *AuthHandler) Register(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "邮箱格式不正确"})
 		return
 	}
-	if len(req.Password) < 6 || len(req.Password) > 72 {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "密码长度需在 6 到 72 位之间"})
+	if pwErr := validatePasswordPair(req.Password, req.ConfirmPassword); pwErr != "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": pwErr})
 		return
 	}
 	nickname, nickErr := validateNickname(req.Nickname)
@@ -251,6 +278,261 @@ func (h *AuthHandler) Login(c *gin.Context) {
 	})
 }
 
+func (h *AuthHandler) sendExistingUserCode(c *gin.Context, purpose string, sendFn func(context.Context, string, string) error) {
+	var req sendCodeReq
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "请输入有效的邮箱地址"})
+		return
+	}
+	email := strings.ToLower(strings.TrimSpace(req.Email))
+	if _, err := mail.ParseAddress(email); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "邮箱格式不正确"})
+		return
+	}
+	if h.db == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "服务暂不可用"})
+		return
+	}
+
+	var existingUser model.User
+	if err := h.db.Where("email = ?", email).First(&existingUser).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			c.JSON(http.StatusNotFound, gin.H{"error": "该邮箱尚未注册，请先注册"})
+			return
+		}
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "查询账号失败"})
+		return
+	}
+
+	var recent model.EmailCode
+	if err := h.db.Where("email = ? AND purpose = ? AND created_at > ?", email, purpose, time.Now().Add(-60*time.Second)).
+		Order("created_at DESC").First(&recent).Error; err == nil {
+		c.JSON(http.StatusTooManyRequests, gin.H{"error": "发送过于频繁，请 60 秒后再试"})
+		return
+	}
+
+	code, err := verification.Generate6DigitCode()
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "生成验证码失败"})
+		return
+	}
+
+	if !h.mailer.Enabled() {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "邮件发送服务暂不可用，请联系管理员处理"})
+		return
+	}
+
+	if err := sendFn(c.Request.Context(), email, code); err != nil {
+		c.JSON(http.StatusBadGateway, gin.H{"error": "验证码邮件发送失败，请稍后重试"})
+		return
+	}
+
+	record := model.EmailCode{
+		UserID:    &existingUser.ID,
+		Email:     email,
+		CodeHash:  verification.HashCode(email, code),
+		Purpose:   purpose,
+		ExpiresAt: time.Now().Add(10 * time.Minute),
+	}
+	if err := h.db.Create(&record).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "保存验证码失败"})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{"message": "验证码已发送至你的邮箱，10 分钟内有效"})
+}
+
+func (h *AuthHandler) SendLoginCode(c *gin.Context) {
+	h.sendExistingUserCode(c, model.EmailCodePurposeLogin, h.mailer.SendLoginCode)
+}
+
+type loginCodeReq struct {
+	Email string `json:"email" binding:"required"`
+	Code  string `json:"code" binding:"required"`
+}
+
+func (h *AuthHandler) LoginWithCode(c *gin.Context) {
+	var req loginCodeReq
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "请输入邮箱和验证码"})
+		return
+	}
+	email := strings.ToLower(strings.TrimSpace(req.Email))
+	code := strings.TrimSpace(req.Code)
+	if _, err := mail.ParseAddress(email); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "邮箱格式不正确"})
+		return
+	}
+	if len(code) != 6 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "请输入 6 位数字验证码"})
+		return
+	}
+
+	var user model.User
+	if err := h.db.Preload("Major").Where("email = ?", email).First(&user).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			c.JSON(http.StatusNotFound, gin.H{"error": "该邮箱尚未注册，请先注册"})
+			return
+		}
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "登录查询失败"})
+		return
+	}
+
+	var emailCode model.EmailCode
+	if err := h.db.Where("email = ? AND purpose = ? AND used = ? AND expires_at > ?", email, model.EmailCodePurposeLogin, false, time.Now()).
+		Order("created_at DESC").First(&emailCode).Error; err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "验证码无效或已过期，请重新获取"})
+		return
+	}
+	if emailCode.CodeHash != verification.HashCode(email, code) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "验证码错误"})
+		return
+	}
+
+	if err := h.db.Transaction(func(tx *gorm.DB) error {
+		res := tx.Model(&model.EmailCode{}).
+			Where("id = ? AND used = ?", emailCode.ID, false).
+			Update("used", true)
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			return errors.New("verification code already used")
+		}
+		return nil
+	}); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "验证码已被使用，请重新获取"})
+		return
+	}
+
+	token, err := jwtutil.Generate(h.cfg.JWTSecret, user.ID, user.Role, 7*24*time.Hour)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "登录状态创建失败，请重试"})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"token": token,
+		"user":  userDTO(&user),
+	})
+}
+
+func (h *AuthHandler) SendResetPasswordCode(c *gin.Context) {
+	h.sendExistingUserCode(c, model.EmailCodePurposeResetPassword, h.mailer.SendPasswordResetCode)
+}
+
+type resetPasswordReq struct {
+	Email           string `json:"email" binding:"required"`
+	Code            string `json:"code" binding:"required"`
+	NewPassword     string `json:"new_password" binding:"required"`
+	ConfirmPassword string `json:"confirm_password" binding:"required"`
+}
+
+func (h *AuthHandler) ResetPassword(c *gin.Context) {
+	var req resetPasswordReq
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "请填写完整的重置密码信息"})
+		return
+	}
+
+	email := strings.ToLower(strings.TrimSpace(req.Email))
+	code := strings.TrimSpace(req.Code)
+	if _, err := mail.ParseAddress(email); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "邮箱格式不正确"})
+		return
+	}
+	if len(code) != 6 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "请输入 6 位数字验证码"})
+		return
+	}
+	if pwErr := validatePasswordPair(req.NewPassword, req.ConfirmPassword); pwErr != "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": pwErr})
+		return
+	}
+
+	var user model.User
+	if err := h.db.Where("email = ?", email).First(&user).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			c.JSON(http.StatusNotFound, gin.H{"error": "该邮箱尚未注册"})
+			return
+		}
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "查询账号失败"})
+		return
+	}
+
+	var emailCode model.EmailCode
+	if err := h.db.Where("email = ? AND purpose = ? AND used = ? AND expires_at > ?", email, model.EmailCodePurposeResetPassword, false, time.Now()).
+		Order("created_at DESC").First(&emailCode).Error; err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "验证码无效或已过期，请重新获取"})
+		return
+	}
+	if emailCode.CodeHash != verification.HashCode(email, code) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "验证码错误"})
+		return
+	}
+
+	pwHash, err := bcrypt.GenerateFromPassword([]byte(req.NewPassword), bcrypt.DefaultCost)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "密码加密失败"})
+		return
+	}
+
+	if err := h.db.Transaction(func(tx *gorm.DB) error {
+		res := tx.Model(&model.EmailCode{}).
+			Where("id = ? AND used = ?", emailCode.ID, false).
+			Update("used", true)
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			return errors.New("verification code already used")
+		}
+		return tx.Model(&model.User{}).Where("id = ?", user.ID).Update("password_hash", string(pwHash)).Error
+	}); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "重置密码失败，请稍后重试"})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{"message": "密码已重置，请使用新密码登录"})
+}
+
+type changePasswordReq struct {
+	CurrentPassword string `json:"current_password" binding:"required"`
+	NewPassword     string `json:"new_password" binding:"required"`
+	ConfirmPassword string `json:"confirm_password" binding:"required"`
+}
+
+func (h *AuthHandler) ChangePassword(c *gin.Context) {
+	var req changePasswordReq
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "请填写完整的密码信息"})
+		return
+	}
+	if pwErr := validatePasswordPair(req.NewPassword, req.ConfirmPassword); pwErr != "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": pwErr})
+		return
+	}
+
+	user := middleware.CurrentUser(c)
+	if err := bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(req.CurrentPassword)); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "当前密码错误"})
+		return
+	}
+
+	pwHash, err := bcrypt.GenerateFromPassword([]byte(req.NewPassword), bcrypt.DefaultCost)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "密码加密失败"})
+		return
+	}
+	if err := h.db.Model(user).Update("password_hash", string(pwHash)).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "修改密码失败，请稍后重试"})
+		return
+	}
+	user.PasswordHash = string(pwHash)
+
+	c.JSON(http.StatusOK, gin.H{"message": "密码已更新"})
+}
+
 func (h *AuthHandler) Me(c *gin.Context) {
 	user := middleware.CurrentUser(c)
 	c.JSON(http.StatusOK, gin.H{"user": userDTO(user)})
@@ -354,6 +636,208 @@ func (h *AuthHandler) UpdateProfile(c *gin.Context) {
 	})
 }
 
+type presignAvatarReq struct {
+	FileName    string `json:"file_name" binding:"required"`
+	FileSize    int64  `json:"file_size" binding:"required"`
+	ContentType string `json:"content_type"`
+}
+
+func (h *AuthHandler) PresignAvatarUpload(c *gin.Context) {
+	var req presignAvatarReq
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "请提供有效的头像文件信息"})
+		return
+	}
+	if req.FileSize <= 0 || req.FileSize > maxAvatarSizeBytes {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "头像文件大小需在 5MB 以内"})
+		return
+	}
+
+	ext := strings.ToLower(filepath.Ext(strings.TrimSpace(req.FileName)))
+	defaultCT, ok := allowedAvatarExts[ext]
+	if !ok {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "仅支持 PNG、JPG、JPEG 或 WebP 格式头像"})
+		return
+	}
+	contentType := strings.TrimSpace(req.ContentType)
+	if contentType == "" {
+		contentType = defaultCT
+	}
+	if h.s3Pool == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "存储服务未配置"})
+		return
+	}
+
+	bucket, err := h.s3Pool.SelectBucketForUpload(c.Request.Context(), req.FileSize)
+	if err != nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "当前可用存储空间不足，请联系管理员"})
+		return
+	}
+
+	user := middleware.CurrentUser(c)
+	storageKey := fmt.Sprintf("avatars/%d/%s%s", user.ID, uuid.NewString(), ext)
+	uploadURL, err := h.s3Pool.PresignUpload(c.Request.Context(), bucket.ID, storageKey, contentType, 10*time.Minute)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "头像上传初始化失败"})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"upload_url":  uploadURL,
+		"bucket_id":   bucket.ID,
+		"storage_key": storageKey,
+	})
+}
+
+type confirmAvatarReq struct {
+	BucketID   string `json:"bucket_id" binding:"required"`
+	StorageKey string `json:"storage_key" binding:"required"`
+}
+
+func (h *AuthHandler) ConfirmAvatarUpload(c *gin.Context) {
+	var req confirmAvatarReq
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "缺少头像上传确认参数"})
+		return
+	}
+	if h.s3Pool == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "存储服务未配置"})
+		return
+	}
+
+	user := middleware.CurrentUser(c)
+	expectedPrefix := fmt.Sprintf("avatars/%d/", user.ID)
+	if !strings.HasPrefix(req.StorageKey, expectedPrefix) {
+		c.JSON(http.StatusForbidden, gin.H{"error": "无权确认该头像路径"})
+		return
+	}
+	ext := strings.ToLower(filepath.Ext(req.StorageKey))
+	if _, ok := allowedAvatarExts[ext]; !ok {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "不支持的头像文件格式"})
+		return
+	}
+
+	actualSize, err := h.s3Pool.HeadObject(c.Request.Context(), req.BucketID, req.StorageKey)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "未检测到已上传的头像文件，请重试"})
+		return
+	}
+	if actualSize <= 0 || actualSize > maxAvatarSizeBytes {
+		_ = h.s3Pool.DeleteObject(c.Request.Context(), req.BucketID, req.StorageKey)
+		c.JSON(http.StatusBadRequest, gin.H{"error": "头像文件大小无效或超过 5MB 限制"})
+		return
+	}
+
+	oldBucketID := user.AvatarBucketID
+	oldKey := user.AvatarKey
+	oldSize := user.AvatarSize
+	now := time.Now()
+
+	if err := h.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Model(&model.User{}).Where("id = ?", user.ID).Updates(map[string]any{
+			"avatar_bucket_id":  req.BucketID,
+			"avatar_key":        req.StorageKey,
+			"avatar_size":       actualSize,
+			"avatar_updated_at": &now,
+		}).Error; err != nil {
+			return err
+		}
+		if err := tx.Model(&model.StorageBucket{}).Where("id = ?", req.BucketID).
+			Update("used_bytes", gorm.Expr("used_bytes + ?", actualSize)).Error; err != nil {
+			return err
+		}
+		return nil
+	}); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "保存头像信息失败"})
+		return
+	}
+
+	if oldBucketID != "" && oldKey != "" && (oldBucketID != req.BucketID || oldKey != req.StorageKey) {
+		if err := h.s3Pool.DeleteObject(c.Request.Context(), oldBucketID, oldKey); err == nil && oldSize > 0 {
+			_ = h.s3Pool.AddUsedBytes(c.Request.Context(), oldBucketID, -oldSize)
+		}
+	}
+
+	user.AvatarBucketID = req.BucketID
+	user.AvatarKey = req.StorageKey
+	user.AvatarSize = actualSize
+	user.AvatarUpdatedAt = &now
+
+	c.JSON(http.StatusOK, gin.H{
+		"message": "头像已更新",
+		"user":    userDTO(user),
+	})
+}
+
+func (h *AuthHandler) DeleteAvatar(c *gin.Context) {
+	user := middleware.CurrentUser(c)
+	oldBucketID := user.AvatarBucketID
+	oldKey := user.AvatarKey
+	oldSize := user.AvatarSize
+
+	if err := h.db.Model(&model.User{}).Where("id = ?", user.ID).Updates(map[string]any{
+		"avatar_bucket_id":  "",
+		"avatar_key":        "",
+		"avatar_size":       0,
+		"avatar_updated_at": nil,
+	}).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "移除头像失败"})
+		return
+	}
+
+	if h.s3Pool != nil && oldBucketID != "" && oldKey != "" {
+		if err := h.s3Pool.DeleteObject(c.Request.Context(), oldBucketID, oldKey); err == nil && oldSize > 0 {
+			_ = h.s3Pool.AddUsedBytes(c.Request.Context(), oldBucketID, -oldSize)
+		}
+	}
+
+	user.AvatarBucketID = ""
+	user.AvatarKey = ""
+	user.AvatarSize = 0
+	user.AvatarUpdatedAt = nil
+
+	c.JSON(http.StatusOK, gin.H{
+		"message": "已移除头像",
+		"user":    userDTO(user),
+	})
+}
+
+func (h *AuthHandler) GetUserAvatar(c *gin.Context) {
+	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
+	if err != nil || id == 0 {
+		c.Status(http.StatusBadRequest)
+		return
+	}
+	if h.db == nil || h.s3Pool == nil {
+		c.Status(http.StatusNotFound)
+		return
+	}
+
+	var user model.User
+	if err := h.db.Select("id, avatar_bucket_id, avatar_key").First(&user, id).Error; err != nil {
+		c.Status(http.StatusNotFound)
+		return
+	}
+	if user.AvatarBucketID == "" || user.AvatarKey == "" {
+		c.Status(http.StatusNotFound)
+		return
+	}
+
+	ext := strings.ToLower(filepath.Ext(user.AvatarKey))
+	contentType := allowedAvatarExts[ext]
+	if contentType == "" {
+		contentType = "image/png"
+	}
+	url, err := h.s3Pool.PresignPreview(c.Request.Context(), user.AvatarBucketID, user.AvatarKey, "avatar"+ext, contentType, 15*time.Minute)
+	if err != nil {
+		c.Status(http.StatusNotFound)
+		return
+	}
+
+	c.Header("Cache-Control", "public, max-age=300")
+	c.Redirect(http.StatusTemporaryRedirect, url)
+}
+
 func userDTO(u *model.User) gin.H {
 	var college, majorName string
 	if u.Major != nil {
@@ -377,6 +861,7 @@ func userDTO(u *model.User) gin.H {
 		"is_banned":           u.IsBanned,
 		"badge":               u.BadgeKind(),
 		"badge_label":         u.BadgeLabel(),
+		"avatar_url":          u.AvatarURL(),
 		"created_at":          u.CreatedAt,
 	}
 }

@@ -1,6 +1,9 @@
 package model
 
-import "time"
+import (
+	"fmt"
+	"time"
+)
 
 const (
 	RoleUser  = "user"
@@ -26,8 +29,10 @@ const (
 	VerificationMethodSSO      = "sso"
 	VerificationMethodManual   = "manual"
 
-	EmailCodePurposeRegister  = "register"
-	EmailCodePurposeEduVerify = "edu_verify"
+	EmailCodePurposeRegister      = "register"
+	EmailCodePurposeLogin         = "login"
+	EmailCodePurposeResetPassword = "reset_password"
+	EmailCodePurposeEduVerify     = "edu_verify"
 )
 
 // User represents a registered platform account.
@@ -45,9 +50,25 @@ type User struct {
 	StudentIDHash      *string    `gorm:"uniqueIndex;size:64" json:"-"`
 	VerificationMethod string     `gorm:"size:32;not null;default:''" json:"verification_method"`
 	IsBanned           bool       `gorm:"not null;default:false" json:"is_banned"`
-	BannedAt     *time.Time `json:"banned_at,omitempty"`
-	CreatedAt    time.Time  `json:"created_at"`
-	UpdatedAt    time.Time  `json:"updated_at"`
+	BannedAt           *time.Time `json:"banned_at,omitempty"`
+	AvatarBucketID     string     `gorm:"size:64;not null;default:''" json:"-"`
+	AvatarKey          string     `gorm:"size:512;not null;default:''" json:"-"`
+	AvatarSize         int64      `gorm:"not null;default:0" json:"-"`
+	AvatarUpdatedAt    *time.Time `json:"-"`
+	CreatedAt          time.Time  `json:"created_at"`
+	UpdatedAt          time.Time  `json:"updated_at"`
+}
+
+// AvatarURL returns the public avatar endpoint path with a cache-busting version query, or empty string if unset.
+func (u User) AvatarURL() string {
+	if u.ID == 0 || u.AvatarKey == "" {
+		return ""
+	}
+	version := u.UpdatedAt.Unix()
+	if u.AvatarUpdatedAt != nil {
+		version = u.AvatarUpdatedAt.Unix()
+	}
+	return fmt.Sprintf("/api/users/%d/avatar?v=%d", u.ID, version)
 }
 
 // BadgeLabel returns the public status badge for this user.

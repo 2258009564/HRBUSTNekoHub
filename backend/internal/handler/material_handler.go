@@ -210,6 +210,7 @@ type materialPublicDTO struct {
 	Tags              []string  `json:"tags"`
 	UploaderID        uint      `json:"uploader_id"`
 	UploaderNickname  string    `json:"uploader_nickname"`
+	UploaderAvatarURL string    `json:"uploader_avatar_url,omitempty"`
 	UploaderVerified  bool      `json:"uploader_verified"`
 	UploaderBanned    bool      `json:"uploader_banned"`
 	UploaderBadge     string    `json:"uploader_badge"`
@@ -243,6 +244,7 @@ func toMaterialPublicDTO(m *model.Material) materialPublicDTO {
 		Tags:              splitTags(m.Tags),
 		UploaderID:        m.UploaderID,
 		UploaderNickname:  m.Uploader.Nickname,
+		UploaderAvatarURL: m.Uploader.AvatarURL(),
 		UploaderVerified:  m.Uploader.IsVerified,
 		UploaderBanned:    m.Uploader.IsBanned,
 		UploaderBadge:     m.Uploader.BadgeLabel(),

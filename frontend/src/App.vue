@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, watch } from 'vue'
 import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router'
+import { resolveApiUrl } from './api/client'
 import AppSidebar from './components/AppSidebar.vue'
 import UploadDialog from './components/UploadDialog.vue'
 import {
@@ -283,7 +284,7 @@ watch(
                 : 'bg-surface-container-high/70 text-on-surface hover:bg-on-surface/8',
             ]"
           >
-            <MAvatar :name="auth.user.nickname" size="s" />
+            <MAvatar :src="resolveApiUrl(auth.user.avatar_url)" :name="auth.user.nickname" size="s" />
             <span class="hidden typescale-label-lg sm:inline">个人资料</span>
           </RouterLink>
 

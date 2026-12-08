@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"regexp"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 )
@@ -69,6 +70,20 @@ func TestUserDTOIncludesAcademicFields(t *testing.T) {
 	if _, leaked := vDTO["student_id_hash"]; leaked {
 		t.Fatal("userDTO must never expose student_id_hash")
 	}
+	if verified.AvatarURL() != "" || vDTO["avatar_url"] != "" {
+		t.Fatalf("expected empty avatar_url when AvatarKey is unset")
+	}
+
+	now := time.Unix(1700000000, 0)
+	withAvatar := model.User{
+		ID:              12,
+		AvatarBucketID:  "default",
+		AvatarKey:       "avatars/12/test.png",
+		AvatarUpdatedAt: &now,
+	}
+	if got := withAvatar.AvatarURL(); got != "/api/users/12/avatar?v=1700000000" {
+		t.Fatalf("got avatar_url=%q", got)
+	}
 }
 
 func TestToMaterialPublicDTOIncludesStatus(t *testing.T) {
@@ -116,11 +131,14 @@ func TestGenerate6DigitCodeAndHashCode(t *testing.T) {
 }
 
 func TestAuthHandlerValidation(t *testing.T) {
-	h := NewAuthHandler(nil, nil, nil)
+	h := NewAuthHandler(nil, nil, nil, nil)
 	r := gin.New()
 	r.POST("/send-code", h.SendCode)
 	r.POST("/register", h.Register)
 	r.POST("/login", h.Login)
+	r.POST("/login/code", h.LoginWithCode)
+	r.POST("/password/reset", h.ResetPassword)
+	r.POST("/avatar/presign", h.PresignAvatarUpload)
 
 	cases := []struct {
 		name string
@@ -129,11 +147,18 @@ func TestAuthHandlerValidation(t *testing.T) {
 	}{
 		{"send-code invalid email", "/send-code", `{"email":"not-an-email"}`},
 		{"send-code empty", "/send-code", `{}`},
-		{"register invalid email", "/register", `{"email":"bad","code":"123456","password":"password123","nickname":"猫娘","major_id":1,"grade":1}`},
-		{"register short password", "/register", `{"email":"a@b.com","code":"123456","password":"123","nickname":"猫娘","major_id":1,"grade":1}`},
-		{"register short nickname", "/register", `{"email":"a@b.com","code":"123456","password":"password123","nickname":"a","major_id":1,"grade":1}`},
-		{"register invalid grade", "/register", `{"email":"a@b.com","code":"123456","password":"password123","nickname":"猫娘","major_id":1,"grade":5}`},
+		{"register invalid email", "/register", `{"email":"bad","code":"123456","password":"password123","confirm_password":"password123","nickname":"猫娘","major_id":1,"grade":1}`},
+		{"register short password", "/register", `{"email":"a@b.com","code":"123456","password":"123","confirm_password":"123","nickname":"猫娘","major_id":1,"grade":1}`},
+		{"register password mismatch", "/register", `{"email":"a@b.com","code":"123456","password":"password123","confirm_password":"password456","nickname":"猫娘","major_id":1,"grade":1}`},
+		{"register missing confirm_password", "/register", `{"email":"a@b.com","code":"123456","password":"password123","nickname":"猫娘","major_id":1,"grade":1}`},
+		{"register short nickname", "/register", `{"email":"a@b.com","code":"123456","password":"password123","confirm_password":"password123","nickname":"a","major_id":1,"grade":1}`},
+		{"register invalid grade", "/register", `{"email":"a@b.com","code":"123456","password":"password123","confirm_password":"password123","nickname":"猫娘","major_id":1,"grade":5}`},
 		{"login missing password", "/login", `{"email":"a@b.com"}`},
+		{"login code invalid length", "/login/code", `{"email":"a@b.com","code":"123"}`},
+		{"reset password mismatch", "/password/reset", `{"email":"a@b.com","code":"123456","new_password":"password123","confirm_password":"password456"}`},
+		{"reset password short", "/password/reset", `{"email":"a@b.com","code":"123456","new_password":"123","confirm_password":"123"}`},
+		{"avatar presign too large", "/avatar/presign", `{"file_name":"a.png","file_size":9999999}`},
+		{"avatar presign bad ext", "/avatar/presign", `{"file_name":"a.gif","file_size":1024}`},
 	}
 
 	for _, tc := range cases {

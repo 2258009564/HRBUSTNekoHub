@@ -1,6 +1,14 @@
 const API_BASE = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '')
 const TOKEN_KEY = 'nekohub_token'
 
+/** 将后端返回的相对 API 路径解析为完整 URL（兼容跨域 VITE_API_BASE_URL） */
+export function resolveApiUrl(path?: string | null): string | undefined {
+  if (!path) return undefined
+  if (/^https?:\/\//i.test(path)) return path
+  if (!API_BASE) return path
+  return `${API_BASE}${path.startsWith('/') ? path : `/${path}`}`
+}
+
 export class ApiError extends Error {
   status: number
   constructor(message: string, status: number) {

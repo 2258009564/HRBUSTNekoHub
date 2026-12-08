@@ -102,7 +102,7 @@ func Load() (*Config, error) {
 		SMTPUsername:       strings.TrimSpace(os.Getenv("SMTP_USERNAME")),
 		SMTPPassword:       os.Getenv("SMTP_PASSWORD"),
 		SMTPFrom:           strings.TrimSpace(os.Getenv("SMTP_FROM")),
-		SMTPFromName:       strings.TrimSpace(getEnv("SMTP_FROM_NAME", "HRBUSTNekoHub")),
+		SMTPFromName:       strings.TrimSpace(getEnv("SMTP_FROM_NAME", "理工猫娘聚集地NekoHub")),
 		MaxUploadSizeBytes: maxMB * 1024 * 1024,
 		DownloadURLTTL:     time.Duration(dlTTLSec) * time.Second,
 	}

@@ -26,6 +26,7 @@ type commentDTO struct {
 	MaterialID      uint         `json:"material_id"`
 	UserID          uint         `json:"user_id"`
 	UserNickname    string       `json:"user_nickname"`
+	UserAvatarURL   string       `json:"user_avatar_url,omitempty"`
 	UserBadge       string       `json:"user_badge"`
 	UserBadgeKind   string       `json:"user_badge_kind"`
 	IsUploader      bool         `json:"is_uploader"`
@@ -50,6 +51,7 @@ func toCommentDTO(c *model.Comment, uploaderID uint) commentDTO {
 		MaterialID:    c.MaterialID,
 		UserID:        c.UserID,
 		UserNickname:  c.User.Nickname,
+		UserAvatarURL: c.User.AvatarURL(),
 		UserBadge:     c.User.BadgeLabel(),
 		UserBadgeKind: c.User.BadgeKind(),
 		IsUploader:    c.UserID == uploaderID,

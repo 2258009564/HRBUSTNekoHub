@@ -26,6 +26,7 @@ export interface User {
   /** 后端新增的徽章枚举；缺失时前端按 badge_label 兜底 */
   badge?: BadgeKind
   badge_label: string
+  avatar_url?: string
   created_at: string
 }
 
@@ -63,6 +64,7 @@ export interface Material {
   tags?: string[]
   uploader_id: number
   uploader_nickname: string
+  uploader_avatar_url?: string
   uploader_verified: boolean
   uploader_banned: boolean
   uploader_badge: string
@@ -91,6 +93,7 @@ export interface CommentItem {
   material_id: number
   user_id: number
   user_nickname: string
+  user_avatar_url?: string
   user_badge: string
   user_badge_kind?: BadgeKind
   is_uploader: boolean

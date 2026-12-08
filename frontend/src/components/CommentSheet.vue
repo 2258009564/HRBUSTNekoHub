@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { apiRequest } from '../api/client'
+import { apiRequest, resolveApiUrl } from '../api/client'
 import {
   MAvatar,
   MBanner,
@@ -272,7 +272,7 @@ function visibleReplies(root: CommentItem): CommentItem[] {
           ]"
         >
           <div class="flex items-start gap-2.5">
-            <MAvatar :name="item.user_nickname" size="s" />
+            <MAvatar :src="resolveApiUrl(item.user_avatar_url)" :name="item.user_nickname" size="s" />
             <div class="min-w-0 flex-1">
               <div class="flex flex-wrap items-center gap-1.5">
                 <span class="typescale-label-lg text-on-surface">{{ item.user_nickname }}</span>
@@ -335,6 +335,13 @@ function visibleReplies(root: CommentItem): CommentItem[] {
                   ]"
                 >
                   <div class="flex flex-wrap items-center gap-1.5 typescale-label-md">
+                    <MAvatar
+                      v-if="reply.user_avatar_url"
+                      :src="resolveApiUrl(reply.user_avatar_url)"
+                      :name="reply.user_nickname"
+                      size="s"
+                      class="!h-5 !w-5 !typescale-label-sm"
+                    />
                     <span class="text-on-surface">{{ reply.user_nickname }}</span>
                     <MTag v-if="reply.is_uploader" label="作者" tone="primary" />
                     <template v-if="reply.reply_to_nickname">

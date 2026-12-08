@@ -1,13 +1,14 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { apiRequest } from '../api/client'
+import { apiRequest, resolveApiUrl } from '../api/client'
 import CommentSheet from '../components/CommentSheet.vue'
 import DeleteMaterialDialog from '../components/DeleteMaterialDialog.vue'
 import PreviewDialog from '../components/PreviewDialog.vue'
 import ReportDialog from '../components/ReportDialog.vue'
 import ShareDialog from '../components/ShareDialog.vue'
 import {
+  MAvatar,
   MBanner,
   MButton,
   MCard,
@@ -577,6 +578,12 @@ onMounted(async () => {
 
           <div class="flex flex-wrap items-center justify-between gap-2 border-t border-outline-variant/40 pt-3">
             <div class="flex min-w-0 items-center gap-2 typescale-body-sm text-on-surface-variant">
+              <MAvatar
+                :src="resolveApiUrl(item.uploader_avatar_url)"
+                :name="item.uploader_nickname"
+                size="s"
+                class="!h-6 !w-6 !typescale-label-sm"
+              />
               <span class="truncate">{{ item.uploader_nickname }}</span>
               <MStatusPill :badge="item.uploader_badge_kind" :label="item.uploader_badge" />
             </div>

@@ -29,15 +29,22 @@ const auth = useAuthStore()
 const catalog = useCatalogStore()
 const snackbar = useSnackbar()
 
-const mode = ref<'login' | 'register'>('login')
+const mode = ref<'login' | 'register' | 'reset'>('login')
+const loginMethod = ref<'password' | 'code'>('password')
 const tabs = [
   { value: 'login', label: '登录', icon: 'login' },
   { value: 'register', label: '邮箱注册', icon: 'person_add' },
 ]
+const loginMethodOptions = [
+  { value: 'password', label: '密码登录' },
+  { value: 'code', label: '验证码登录' },
+]
 
 const email = ref('')
 const password = ref('')
+const confirmPassword = ref('')
 const showPassword = ref(false)
+const showConfirmPassword = ref(false)
 const nickname = ref('')
 const code = ref('')
 const selectedCollege = ref('')
@@ -89,13 +96,21 @@ onUnmounted(() => {
 })
 
 function switchMode(value: string | number) {
-  mode.value = value as 'login' | 'register'
+  mode.value = value as 'login' | 'register' | 'reset'
   error.value = ''
   info.value = ''
+  password.value = ''
+  confirmPassword.value = ''
+  code.value = ''
   if (mode.value === 'register') {
     catalog.loadMajors()
   }
 }
+
+watch(loginMethod, () => {
+  error.value = ''
+  info.value = ''
+})
 
 function startCooldown() {
   cooldown.value = 60
@@ -109,7 +124,7 @@ function startCooldown() {
   }, 1000)
 }
 
-async function sendCode() {
+async function sendCode(purpose: 'register' | 'login' | 'reset' = 'register') {
   if (!email.value.trim()) {
     error.value = '请先输入邮箱地址'
     return
@@ -117,8 +132,14 @@ async function sendCode() {
   sendingCode.value = true
   error.value = ''
   info.value = ''
+  const endpoint =
+    purpose === 'login'
+      ? '/api/auth/login/send-code'
+      : purpose === 'reset'
+        ? '/api/auth/password/send-reset-code'
+        : '/api/auth/send-code'
   try {
-    const res = await apiRequest<{ message: string }>('/api/auth/send-code', {
+    const res = await apiRequest<{ message: string }>(endpoint, {
       method: 'POST',
       body: JSON.stringify({ email: email.value.trim() }),
       skipUnauthorized: true,
@@ -136,9 +157,14 @@ async function submitLogin() {
   loading.value = true
   error.value = ''
   try {
-    const res = await apiRequest<{ token: string; user: User }>('/api/auth/login', {
+    const endpoint = loginMethod.value === 'code' ? '/api/auth/login/code' : '/api/auth/login'
+    const payload =
+      loginMethod.value === 'code'
+        ? { email: email.value.trim(), code: code.value.trim() }
+        : { email: email.value.trim(), password: password.value }
+    const res = await apiRequest<{ token: string; user: User }>(endpoint, {
       method: 'POST',
-      body: JSON.stringify({ email: email.value.trim(), password: password.value }),
+      body: JSON.stringify(payload),
       skipUnauthorized: true,
     })
     auth.setSession(res.token, res.user)
@@ -156,6 +182,10 @@ async function submitRegister() {
     error.value = '请选择所在学院和专业'
     return
   }
+  if (password.value !== confirmPassword.value) {
+    error.value = '两次输入的密码不一致'
+    return
+  }
   loading.value = true
   error.value = ''
   try {
@@ -165,6 +195,7 @@ async function submitRegister() {
         email: email.value.trim(),
         code: code.value.trim(),
         password: password.value,
+        confirm_password: confirmPassword.value,
         nickname: nickname.value.trim(),
         major_id: majorId.value,
         grade: grade.value,
@@ -176,6 +207,39 @@ async function submitRegister() {
     router.push((route.query.redirect as string) || '/profile')
   } catch (e) {
     error.value = (e as Error).message || '注册失败'
+  } finally {
+    loading.value = false
+  }
+}
+
+async function submitResetPassword() {
+  if (password.value.length < 6 || password.value.length > 72) {
+    error.value = '新密码长度需在 6 到 72 位之间'
+    return
+  }
+  if (password.value !== confirmPassword.value) {
+    error.value = '两次输入的新密码不一致'
+    return
+  }
+  loading.value = true
+  error.value = ''
+  info.value = ''
+  try {
+    const res = await apiRequest<{ message: string }>('/api/auth/password/reset', {
+      method: 'POST',
+      body: JSON.stringify({
+        email: email.value.trim(),
+        code: code.value.trim(),
+        new_password: password.value,
+        confirm_password: confirmPassword.value,
+      }),
+      skipUnauthorized: true,
+    })
+    snackbar.show(res.message || '密码已重置，请使用新密码登录')
+    loginMethod.value = 'password'
+    switchMode('login')
+  } catch (e) {
+    error.value = (e as Error).message || '重置密码失败'
   } finally {
     loading.value = false
   }
@@ -201,9 +265,22 @@ async function submitRegister() {
         </p>
       </div>
 
-      <MTabs :model-value="mode" :items="tabs" class="mb-6" @update:model-value="switchMode" />
+      <MTabs
+        v-if="mode !== 'reset'"
+        :model-value="mode"
+        :items="tabs"
+        class="mb-6"
+        @update:model-value="switchMode"
+      />
 
       <form v-if="mode === 'login'" aria-labelledby="auth-heading" class="space-y-4" @submit.prevent="submitLogin">
+        <MSegmentedButton
+          v-model="loginMethod"
+          :items="loginMethodOptions"
+          density="compact"
+          aria-label="登录方式"
+        />
+
         <MTextField
           v-model="email"
           label="邮箱"
@@ -216,33 +293,72 @@ async function submitRegister() {
           enterkeyhint="next"
           required
           placeholder="name@qq.com"
-        />
-
-        <MTextField
-          v-model="password"
-          label="密码"
-          :type="showPassword ? 'text' : 'password'"
-          name="password"
-          autocomplete="current-password"
-          enterkeyhint="done"
-          required
         >
-          <template #trailing>
-            <MIconButton
-              :icon="showPassword ? 'visibility_off' : 'visibility'"
+          <template v-if="loginMethod === 'code'" #trailing>
+            <MButton
+              variant="tonal"
               size="s"
-              :aria-label="showPassword ? '隐藏密码' : '显示密码'"
-              @click="showPassword = !showPassword"
-            />
+              :disabled="sendingCode || cooldown > 0"
+              @click="sendCode('login')"
+            >
+              {{ cooldown > 0 ? `${cooldown}s` : sendingCode ? '发送中' : '发验证码' }}
+            </MButton>
           </template>
         </MTextField>
 
+        <template v-if="loginMethod === 'password'">
+          <MTextField
+            v-model="password"
+            label="密码"
+            :type="showPassword ? 'text' : 'password'"
+            name="password"
+            autocomplete="current-password"
+            enterkeyhint="done"
+            required
+          >
+            <template #trailing>
+              <MIconButton
+                :icon="showPassword ? 'visibility_off' : 'visibility'"
+                size="s"
+                :aria-label="showPassword ? '隐藏密码' : '显示密码'"
+                @click="showPassword = !showPassword"
+              />
+            </template>
+          </MTextField>
+
+          <div class="flex justify-end">
+            <button
+              type="button"
+              class="typescale-label-md text-primary hover:underline"
+              @click="switchMode('reset')"
+            >
+              忘记密码？
+            </button>
+          </div>
+        </template>
+
+        <MTextField
+          v-else
+          v-model="code"
+          label="邮箱验证码"
+          name="login-code"
+          inputmode="numeric"
+          autocomplete="one-time-code"
+          autocapitalize="none"
+          spellcheck="false"
+          enterkeyhint="done"
+          required
+          :maxlength="6"
+          placeholder="6 位数字验证码"
+        />
+
+        <MBanner v-if="info" tone="success">{{ info }}</MBanner>
         <MBanner v-if="error" tone="error">{{ error }}</MBanner>
 
         <MButton type="submit" variant="filled" block :loading="loading">登录</MButton>
       </form>
 
-      <form v-else aria-labelledby="auth-heading" class="space-y-4" @submit.prevent="submitRegister">
+      <form v-else-if="mode === 'register'" aria-labelledby="auth-heading" class="space-y-4" @submit.prevent="submitRegister">
         <MTextField
           v-model="email"
           label="邮箱"
@@ -261,7 +377,7 @@ async function submitRegister() {
               variant="tonal"
               size="s"
               :disabled="sendingCode || cooldown > 0"
-              @click="sendCode"
+              @click="sendCode('register')"
             >
               {{ cooldown > 0 ? `${cooldown}s` : sendingCode ? '发送中' : '发验证码' }}
             </MButton>
@@ -329,7 +445,7 @@ async function submitRegister() {
           :type="showPassword ? 'text' : 'password'"
           name="new-password"
           autocomplete="new-password"
-          enterkeyhint="done"
+          enterkeyhint="next"
           required
           :minlength="6"
           supporting-text="至少 6 位"
@@ -344,10 +460,126 @@ async function submitRegister() {
           </template>
         </MTextField>
 
+        <MTextField
+          v-model="confirmPassword"
+          label="确认密码"
+          :type="showConfirmPassword ? 'text' : 'password'"
+          name="confirm-password"
+          autocomplete="new-password"
+          enterkeyhint="done"
+          required
+          :minlength="6"
+          placeholder="请再次输入密码"
+        >
+          <template #trailing>
+            <MIconButton
+              :icon="showConfirmPassword ? 'visibility_off' : 'visibility'"
+              size="s"
+              :aria-label="showConfirmPassword ? '隐藏密码' : '显示密码'"
+              @click="showConfirmPassword = !showConfirmPassword"
+            />
+          </template>
+        </MTextField>
+
         <MBanner v-if="info" tone="success">{{ info }}</MBanner>
         <MBanner v-if="error" tone="error">{{ error }}</MBanner>
 
         <MButton type="submit" variant="filled" block :loading="loading">完成注册</MButton>
+      </form>
+
+      <form v-else aria-labelledby="auth-heading" class="space-y-4" @submit.prevent="submitResetPassword">
+        <div class="flex items-center justify-between">
+          <h2 class="typescale-title-md text-on-surface">找回 / 重置密码</h2>
+          <MButton variant="text" size="s" icon="arrow_back" @click="switchMode('login')">
+            返回登录
+          </MButton>
+        </div>
+
+        <MTextField
+          v-model="email"
+          label="注册邮箱"
+          type="email"
+          name="email"
+          leading-icon="mail"
+          autocomplete="username"
+          autocapitalize="none"
+          spellcheck="false"
+          enterkeyhint="next"
+          required
+          placeholder="name@qq.com"
+        >
+          <template #trailing>
+            <MButton
+              variant="tonal"
+              size="s"
+              :disabled="sendingCode || cooldown > 0"
+              @click="sendCode('reset')"
+            >
+              {{ cooldown > 0 ? `${cooldown}s` : sendingCode ? '发送中' : '发验证码' }}
+            </MButton>
+          </template>
+        </MTextField>
+
+        <MTextField
+          v-model="code"
+          label="邮箱验证码"
+          name="reset-code"
+          inputmode="numeric"
+          autocomplete="one-time-code"
+          autocapitalize="none"
+          spellcheck="false"
+          enterkeyhint="next"
+          required
+          :maxlength="6"
+          placeholder="6 位数字验证码"
+        />
+
+        <MTextField
+          v-model="password"
+          label="新密码"
+          :type="showPassword ? 'text' : 'password'"
+          name="new-password"
+          autocomplete="new-password"
+          enterkeyhint="next"
+          required
+          :minlength="6"
+          supporting-text="至少 6 位"
+        >
+          <template #trailing>
+            <MIconButton
+              :icon="showPassword ? 'visibility_off' : 'visibility'"
+              size="s"
+              :aria-label="showPassword ? '隐藏密码' : '显示密码'"
+              @click="showPassword = !showPassword"
+            />
+          </template>
+        </MTextField>
+
+        <MTextField
+          v-model="confirmPassword"
+          label="确认新密码"
+          :type="showConfirmPassword ? 'text' : 'password'"
+          name="confirm-new-password"
+          autocomplete="new-password"
+          enterkeyhint="done"
+          required
+          :minlength="6"
+          placeholder="请再次输入新密码"
+        >
+          <template #trailing>
+            <MIconButton
+              :icon="showConfirmPassword ? 'visibility_off' : 'visibility'"
+              size="s"
+              :aria-label="showConfirmPassword ? '隐藏密码' : '显示密码'"
+              @click="showConfirmPassword = !showConfirmPassword"
+            />
+          </template>
+        </MTextField>
+
+        <MBanner v-if="info" tone="success">{{ info }}</MBanner>
+        <MBanner v-if="error" tone="error">{{ error }}</MBanner>
+
+        <MButton type="submit" variant="filled" block :loading="loading">确认重置密码</MButton>
       </form>
 
       <div class="mt-5 text-center">
