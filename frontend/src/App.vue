@@ -36,6 +36,7 @@ const route = useRoute()
 
 const showSidebar = computed(() => route.name === 'home')
 const isProfile = computed(() => route.name === 'profile')
+const isSpace = computed(() => route.name === 'space')
 
 /* ------------------------------------------------------ 首页顶栏筛选与搜索 */
 const searchInput = ref('')
@@ -62,6 +63,14 @@ const homeGrade = computed(() => {
 const homeKeyword = computed(() =>
   showSidebar.value && typeof route.query.q === 'string' ? route.query.q : '',
 )
+const homeCourse = computed(() =>
+  showSidebar.value && typeof route.query.course === 'string' ? route.query.course.trim() : '',
+)
+const homeCollection = computed(() => {
+  if (!showSidebar.value) return null
+  const n = parseOptionalInt(route.query.collection)
+  return n !== null && n > 0 ? n : null
+})
 const homeTag = computed(() =>
   showSidebar.value && typeof route.query.tag === 'string' ? route.query.tag : '',
 )
@@ -78,6 +87,8 @@ const activeHomeMajor = computed(() =>
 )
 
 const scopeTitle = computed(() => {
+  if (homeCollection.value) return '学习合集'
+  if (homeCourse.value) return homeCourse.value
   if (activeHomeMajor.value) return activeHomeMajor.value.name
   if (homeCollege.value) return homeCollege.value
   return '全校学习资料'
@@ -97,6 +108,8 @@ const hasAnyHomeFilter = computed(
     Boolean(
       homeMajorId.value ||
         homeCollege.value ||
+        homeCourse.value ||
+        homeCollection.value ||
         homeGrade.value !== null ||
         homeKeyword.value.trim() ||
         homeTag.value ||
@@ -431,8 +444,8 @@ onUnmounted(() => {
             </button>
           </span>
 
-          <!-- 个人资料页顶栏左侧：返回按钮 + 页面标题 -->
-          <div v-if="isProfile" class="flex min-w-0 items-center gap-2">
+          <!-- 个人中心 / 个人空间页顶栏左侧：返回按钮 + 页面标题 -->
+          <div v-if="isProfile || isSpace" class="flex min-w-0 items-center gap-2">
             <MButton
               variant="tonal"
               size="s"
@@ -443,7 +456,7 @@ onUnmounted(() => {
               <span class="sm:hidden">返回</span>
             </MButton>
             <h1 class="truncate typescale-title-md font-medium text-on-surface sm:typescale-title-lg">
-              个人资料
+              {{ isSpace ? '个人空间' : '个人中心' }}
             </h1>
           </div>
 
@@ -588,7 +601,7 @@ onUnmounted(() => {
         </template>
 
         <template #trailing>
-          <!-- 个人资料页隐藏上传按钮，改为退出登录 -->
+          <!-- 个人中心页隐藏上传按钮，改为退出登录 -->
           <template v-if="!isProfile">
             <span class="hidden sm:inline-flex">
               <MButton
@@ -611,6 +624,29 @@ onUnmounted(() => {
             </MTooltip>
           </template>
 
+          <!-- 个人空间入口（点赞 / 收藏 / 合集 / 上传管理） -->
+          <template v-if="!isSpace">
+            <span class="hidden sm:inline-flex">
+              <MButton
+                variant="tonal"
+                size="s"
+                icon="bookmarks"
+                @click="router.push('/space')"
+              >
+                个人空间
+              </MButton>
+            </span>
+            <MTooltip text="个人空间" placement="bottom" class="sm:hidden">
+              <MIconButton
+                variant="tonal"
+                size="xs"
+                icon="bookmarks"
+                aria-label="个人空间"
+                @click="router.push('/space')"
+              />
+            </MTooltip>
+          </template>
+
           <MButton
             v-if="isProfile && auth.isLoggedIn"
             variant="outlined"
@@ -626,11 +662,11 @@ onUnmounted(() => {
           <RouterLink
             v-if="!isProfile && auth.isLoggedIn && auth.user"
             to="/profile"
-            aria-label="个人资料"
+            aria-label="个人中心"
             class="inline-flex h-8 w-8 shrink-0 items-center justify-center gap-2 rounded-full bg-surface-container-high/70 text-on-surface transition-colors spring-effects-fast hover:bg-on-surface/8 sm:h-10 sm:w-auto sm:justify-start sm:pr-3.5 sm:pl-1"
           >
             <MAvatar :src="resolveApiUrl(auth.user.avatar_url)" :name="auth.user.nickname" size="s" />
-            <span class="hidden typescale-label-lg sm:inline">个人资料</span>
+            <span class="hidden typescale-label-lg sm:inline">个人中心</span>
           </RouterLink>
 
           <template v-else-if="!isProfile">
@@ -641,15 +677,15 @@ onUnmounted(() => {
                 icon="person"
                 @click="router.push('/profile')"
               >
-                个人资料
+                个人中心
               </MButton>
             </span>
-            <MTooltip text="个人资料" placement="bottom" class="sm:hidden">
+            <MTooltip text="个人中心" placement="bottom" class="sm:hidden">
               <MIconButton
                 variant="outlined"
                 size="xs"
                 icon="person"
-                aria-label="个人资料"
+                aria-label="个人中心"
                 @click="router.push('/profile')"
               />
             </MTooltip>
@@ -786,7 +822,7 @@ onUnmounted(() => {
         </div>
 
         <footer
-          v-if="!isProfile"
+          v-if="!isProfile && !isSpace"
           :class="[
             'border-t border-outline-variant/30 bg-surface-container-low px-4 py-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] text-center typescale-body-sm text-on-surface-variant',
             showSidebar && !catalog.sidebarCollapsed ? 'md:hidden' : '',
@@ -875,6 +911,7 @@ onUnmounted(() => {
       :default-major-id="currentMajorId"
       :default-grade="currentGrade"
       @uploaded="catalog.notifyUploaded()"
+      @collection-created="catalog.notifyCollectionsChanged()"
       @major-added="catalog.addMajor($event)"
     />
 

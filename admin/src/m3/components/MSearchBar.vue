@@ -48,7 +48,7 @@ function onInput(event: Event) {
       enterkeyhint="search"
       @input="onInput"
     />
-    <MLoadingIndicator v-if="loading" :size="20" class="text-on-surface-variant" />
+    <MLoadingIndicator v-if="loading" :size="20" color="current" class="text-on-surface-variant" />
     <MIconButton
       v-else-if="modelValue"
       icon="close"

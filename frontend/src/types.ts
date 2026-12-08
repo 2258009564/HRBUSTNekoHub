@@ -42,9 +42,44 @@ export interface Major {
 export interface Course {
   id: number
   major_id: number | null
+  major_name?: string
+  college?: string
   grade: number
   name: string
   is_custom: boolean
+}
+
+export interface CollectionRef {
+  id: number
+  title: string
+}
+
+export interface CollectionSummary {
+  id: number
+  user_id: number
+  title: string
+  description: string
+  item_count: number
+  total_item_count: number
+  total_downloads: number
+  material_ids: number[]
+  created_at: string
+  updated_at: string
+}
+
+export interface CollectionPublic {
+  id: number
+  user_id: number
+  title: string
+  description: string
+  creator_nickname: string
+  creator_avatar_url?: string
+  creator_badge: string
+  creator_badge_kind?: BadgeKind
+  creator_major_name?: string
+  item_count: number
+  created_at: string
+  updated_at: string
 }
 
 export interface Material {
@@ -65,11 +100,15 @@ export interface Material {
   uploader_id: number
   uploader_nickname: string
   uploader_avatar_url?: string
+  uploader_major_id?: number | null
+  uploader_major_name?: string
+  uploader_college?: string
   uploader_verified: boolean
   uploader_banned: boolean
   uploader_badge: string
   uploader_badge_kind?: BadgeKind
   uploader_role?: 'user' | 'admin'
+  collections?: CollectionRef[]
   download_count: number
   like_count: number
   favorite_count: number

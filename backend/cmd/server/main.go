@@ -37,6 +37,8 @@ func main() {
 		&model.CommentLike{},
 		&model.CommentFavorite{},
 		&model.Report{},
+		&model.Collection{},
+		&model.CollectionItem{},
 	); err != nil {
 		log.Fatalf("auto migrate failed: %v", err)
 	}

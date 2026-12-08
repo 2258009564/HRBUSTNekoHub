@@ -1,0 +1,326 @@
+package handler
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"hrbust-nekohub/internal/config"
+	"hrbust-nekohub/internal/middleware"
+	"hrbust-nekohub/internal/model"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/gin-gonic/gin"
+	"github.com/glebarez/sqlite"
+	"gorm.io/gorm"
+)
+
+func openHandlerTestDB(t *testing.T) *gorm.DB {
+	t.Helper()
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatalf("open sqlite memory db failed: %v", err)
+	}
+	if err := db.AutoMigrate(
+		&model.User{},
+		&model.Major{},
+		&model.Course{},
+		&model.Material{},
+		&model.MaterialLike{},
+		&model.MaterialFavorite{},
+		&model.Collection{},
+		&model.CollectionItem{},
+	); err != nil {
+		t.Fatalf("automigrate failed: %v", err)
+	}
+	return db
+}
+
+func TestCatalogListCoursesIncludesGeneralAndAllScope(t *testing.T) {
+	db := openHandlerTestDB(t)
+	general := model.Major{College: "公共基础与通识", Code: "GENERAL", Name: "公共基础课 / 通识课程"}
+	cs := model.Major{College: "计算机学院", Code: "080901", Name: "计算机科学与技术"}
+	mech := model.Major{College: "机械学院", Code: "080202", Name: "机械设计制造及其自动化"}
+	if err := db.Create(&[]model.Major{general, cs, mech}).Error; err != nil {
+		t.Fatal(err)
+	}
+	db.Where("code = ?", "GENERAL").First(&general)
+	db.Where("code = ?", "080901").First(&cs)
+	db.Where("code = ?", "080202").First(&mech)
+
+	db.Create(&[]model.Course{
+		{MajorID: &general.ID, Grade: 1, Name: "高等数学 A（上）"},
+		{MajorID: &cs.ID, Grade: 3, Name: "编译原理"},
+		{MajorID: &mech.ID, Grade: 2, Name: "机械原理"},
+		{MajorID: &mech.ID, Grade: 1, Name: "高等数学 A（上）"},
+	})
+
+	h := NewCatalogHandler(db)
+	r := gin.New()
+	r.GET("/courses", h.ListCourses)
+
+	// 1) Querying CS grade 1 should include GENERAL course "高等数学 A（上）"
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, fmt.Sprintf("/courses?major_id=%d&grade=1", cs.ID), nil)
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", w.Code, w.Body.String())
+	}
+	var resp struct {
+		Items []courseDTO `json:"items"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if len(resp.Items) != 1 || resp.Items[0].Name != "高等数学 A（上）" {
+		t.Fatalf("expected 高等数学 A（上） from GENERAL, got %+v", resp.Items)
+	}
+
+	// 2) Searching across all majors with scope=all should find "机械原理" and deduplicate "高等数学"
+	w2 := httptest.NewRecorder()
+	req2 := httptest.NewRequest(http.MethodGet, fmt.Sprintf("/courses?major_id=%d&scope=all&q=原理", cs.ID), nil)
+	r.ServeHTTP(w2, req2)
+	if w2.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", w2.Code, w2.Body.String())
+	}
+	var resp2 struct {
+		Items []courseDTO `json:"items"`
+	}
+	if err := json.Unmarshal(w2.Body.Bytes(), &resp2); err != nil {
+		t.Fatal(err)
+	}
+	if len(resp2.Items) != 2 {
+		t.Fatalf("expected 2 courses matching 原理 across all majors, got %+v", resp2.Items)
+	}
+	// CS course should rank ahead of Mech course due to major_id hint
+	if resp2.Items[0].Name != "编译原理" {
+		t.Fatalf("expected CS course first, got %+v", resp2.Items)
+	}
+}
+
+func TestSharedCourseCrossMajorAndUploaderMajorDTO(t *testing.T) {
+	db := openHandlerTestDB(t)
+	general := model.Major{College: "公共基础与通识", Code: "GENERAL", Name: "公共基础课 / 通识课程"}
+	cs := model.Major{College: "计算机学院", Code: "080901", Name: "计算机科学与技术"}
+	se := model.Major{College: "计算机学院", Code: "080902", Name: "软件工程"}
+	law := model.Major{College: "马克思主义学院", Code: "030101K", Name: "法学"}
+	db.Create(&[]model.Major{general, cs, se, law})
+	db.Where("code = ?", "GENERAL").First(&general)
+	db.Where("code = ?", "080901").First(&cs)
+	db.Where("code = ?", "080902").First(&se)
+	db.Where("code = ?", "030101K").First(&law)
+
+	db.Create(&[]model.Course{
+		{MajorID: &general.ID, Grade: 1, Name: "高等数学 A（上）"},
+		{MajorID: &cs.ID, Grade: 2, Name: "数据结构"},
+		{MajorID: &se.ID, Grade: 2, Name: "数据结构"},
+		{MajorID: &law.ID, Grade: 2, Name: "刑法学"},
+	})
+
+	uCS := model.User{Email: "cs@test.cn", PasswordHash: "x", Nickname: "计科同学", MajorID: &cs.ID, Grade: 2, IsVerified: true}
+	uLaw := model.User{Email: "law@test.cn", PasswordHash: "x", Nickname: "法学同学", MajorID: &law.ID, Grade: 2, IsVerified: true}
+	db.Create(&uCS)
+	db.Create(&uLaw)
+
+	db.Create(&[]model.Material{
+		{
+			Title: "计科高数笔记", MajorID: cs.ID, CourseName: "高等数学 A（上）", Grade: 1,
+			FileName: "math.pdf", FileSize: 100, FileExt: "pdf", BucketID: "b1", StorageKey: "k1",
+			UploaderID: uCS.ID, Status: model.MaterialStatusActive,
+		},
+		{
+			Title: "计科数据结构讲义", MajorID: cs.ID, CourseName: "数据结构", Grade: 2,
+			FileName: "ds.pdf", FileSize: 100, FileExt: "pdf", BucketID: "b1", StorageKey: "k2",
+			UploaderID: uCS.ID, Status: model.MaterialStatusActive,
+		},
+		{
+			Title: "刑法学提纲", MajorID: law.ID, CourseName: "刑法学", Grade: 2,
+			FileName: "law.pdf", FileSize: 100, FileExt: "pdf", BucketID: "b1", StorageKey: "k3",
+			UploaderID: uLaw.ID, Status: model.MaterialStatusActive,
+		},
+	})
+
+	matH := NewMaterialHandler(db, &config.Config{}, nil)
+	r := gin.New()
+	r.GET("/materials", matH.List)
+
+	// Querying Software Engineering (se.ID) should show CS's 高等数学 (via GENERAL) AND 数据结构 (shared course name),
+	// while NOT showing Law's 刑法学.
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, fmt.Sprintf("/materials?major_id=%d", se.ID), nil)
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", w.Code, w.Body.String())
+	}
+	var res struct {
+		Items []materialPublicDTO `json:"items"`
+		Total int64               `json:"total"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &res); err != nil {
+		t.Fatal(err)
+	}
+	if res.Total != 2 || len(res.Items) != 2 {
+		t.Fatalf("expected 2 shared materials for SE, got total=%d items=%+v", res.Total, res.Items)
+	}
+	for _, it := range res.Items {
+		if it.UploaderMajorName != "计算机科学与技术" {
+			t.Fatalf("expected uploader_major_name=计算机科学与技术, got %q", it.UploaderMajorName)
+		}
+		if it.CourseName == "刑法学" {
+			t.Fatal("unrelated major-only course 刑法学 should not appear")
+		}
+	}
+
+	// Querying by specific course name returns cross-major files even if major_id param is present
+	w2 := httptest.NewRecorder()
+	req2 := httptest.NewRequest(http.MethodGet, fmt.Sprintf("/materials?major_id=%d&course=%s", se.ID, "数据结构"), nil)
+	r.ServeHTTP(w2, req2)
+	if w2.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", w2.Code, w2.Body.String())
+	}
+	var res2 struct {
+		Items []materialPublicDTO `json:"items"`
+	}
+	_ = json.Unmarshal(w2.Body.Bytes(), &res2)
+	if len(res2.Items) != 1 || res2.Items[0].Title != "计科数据结构讲义" {
+		t.Fatalf("expected 数据结构 cross-major match, got %+v", res2.Items)
+	}
+}
+
+func TestCollectionsBatchAndMyLikes(t *testing.T) {
+	db := openHandlerTestDB(t)
+	cs := model.Major{College: "计算机学院", Code: "080901", Name: "计算机科学与技术"}
+	db.Create(&cs)
+
+	u1 := model.User{Email: "u1@test.cn", PasswordHash: "x", Nickname: "作者", MajorID: &cs.ID, Grade: 2, IsVerified: true}
+	u2 := model.User{Email: "u2@test.cn", PasswordHash: "x", Nickname: "路人", MajorID: &cs.ID, Grade: 1, IsVerified: true}
+	db.Create(&u1)
+	db.Create(&u2)
+
+	m1 := model.Material{
+		Title: "第一章课件", MajorID: cs.ID, CourseName: "操作系统", Grade: 3,
+		FileName: "ch1.pdf", FileSize: 100, FileExt: "pdf", BucketID: "b1", StorageKey: "k1",
+		UploaderID: u1.ID, Status: model.MaterialStatusActive,
+	}
+	m2 := model.Material{
+		Title: "第二章课件", MajorID: cs.ID, CourseName: "操作系统", Grade: 3,
+		FileName: "ch2.pdf", FileSize: 200, FileExt: "pdf", BucketID: "b1", StorageKey: "k2",
+		UploaderID: u1.ID, Status: model.MaterialStatusActive,
+	}
+	mOther := model.Material{
+		Title: "他人资料", MajorID: cs.ID, CourseName: "操作系统", Grade: 3,
+		FileName: "other.pdf", FileSize: 300, FileExt: "pdf", BucketID: "b1", StorageKey: "k3",
+		UploaderID: u2.ID, Status: model.MaterialStatusActive,
+	}
+	db.Create(&m1)
+	db.Create(&m2)
+	db.Create(&mOther)
+
+	matH := NewMaterialHandler(db, &config.Config{}, nil)
+	colH := NewCollectionHandler(db, matH)
+
+	r := gin.New()
+	r.Use(func(c *gin.Context) {
+		c.Set(middleware.ContextUserKey, &u1)
+		c.Next()
+	})
+	r.POST("/my/collections", colH.Create)
+	r.GET("/my/collections", colH.ListMine)
+	r.PATCH("/my/collections/:id", colH.Update)
+	r.POST("/my/collections/:id/items", colH.AddItems)
+	r.POST("/my/collections/:id/items/remove", colH.RemoveItems)
+	r.DELETE("/my/collections/:id", colH.Delete)
+	r.GET("/collections/:id", colH.GetPublic)
+	r.POST("/materials/:id/like", matH.ToggleLike)
+	r.GET("/my/likes", matH.ListLikes)
+
+	// Create collection with initial m1
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/my/collections", bytes.NewBufferString(fmt.Sprintf(`{"title":"操作系统课件合集","description":"全套PPT","material_ids":[%d,%d]}`, m1.ID, mOther.ID)))
+	req.Header.Set("Content-Type", "application/json")
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("create collection status=%d body=%s", w.Code, w.Body.String())
+	}
+	var createResp struct {
+		Item collectionDTO `json:"item"`
+	}
+	_ = json.Unmarshal(w.Body.Bytes(), &createResp)
+	colID := createResp.Item.ID
+	if createResp.Item.ItemCount != 1 || len(createResp.Item.MaterialIDs) != 1 || createResp.Item.MaterialIDs[0] != m1.ID {
+		t.Fatalf("expected only user-owned m1 attached, got %+v", createResp.Item)
+	}
+
+	// Batch add m1 (duplicate) + m2 (new)
+	w2 := httptest.NewRecorder()
+	req2 := httptest.NewRequest(http.MethodPost, fmt.Sprintf("/my/collections/%d/items", colID), bytes.NewBufferString(fmt.Sprintf(`{"material_ids":[%d,%d]}`, m1.ID, m2.ID)))
+	req2.Header.Set("Content-Type", "application/json")
+	r.ServeHTTP(w2, req2)
+	if w2.Code != http.StatusOK {
+		t.Fatalf("add items status=%d body=%s", w2.Code, w2.Body.String())
+	}
+	var addResp struct {
+		Added   int `json:"added"`
+		Skipped int `json:"skipped"`
+	}
+	_ = json.Unmarshal(w2.Body.Bytes(), &addResp)
+	if addResp.Added != 1 || addResp.Skipped != 1 {
+		t.Fatalf("expected added=1 skipped=1, got %+v", addResp)
+	}
+
+	// Public get collection should return 2 items
+	w3 := httptest.NewRecorder()
+	r.ServeHTTP(w3, httptest.NewRequest(http.MethodGet, fmt.Sprintf("/collections/%d", colID), nil))
+	if w3.Code != http.StatusOK {
+		t.Fatalf("get public status=%d body=%s", w3.Code, w3.Body.String())
+	}
+	var pubResp struct {
+		Collection collectionPublicDTO `json:"collection"`
+		Items      []materialPublicDTO `json:"items"`
+	}
+	_ = json.Unmarshal(w3.Body.Bytes(), &pubResp)
+	if pubResp.Collection.ItemCount != 2 || len(pubResp.Items) != 2 {
+		t.Fatalf("expected 2 public items, got %+v", pubResp)
+	}
+
+	// Batch remove m1
+	w4 := httptest.NewRecorder()
+	req4 := httptest.NewRequest(http.MethodPost, fmt.Sprintf("/my/collections/%d/items/remove", colID), bytes.NewBufferString(fmt.Sprintf(`{"material_ids":[%d]}`, m1.ID)))
+	req4.Header.Set("Content-Type", "application/json")
+	r.ServeHTTP(w4, req4)
+	if w4.Code != http.StatusOK {
+		t.Fatalf("remove items status=%d body=%s", w4.Code, w4.Body.String())
+	}
+
+	// Delete collection must preserve underlying materials
+	w5 := httptest.NewRecorder()
+	r.ServeHTTP(w5, httptest.NewRequest(http.MethodDelete, fmt.Sprintf("/my/collections/%d", colID), nil))
+	if w5.Code != http.StatusOK {
+		t.Fatalf("delete collection status=%d body=%s", w5.Code, w5.Body.String())
+	}
+	var matCount int64
+	db.Model(&model.Material{}).Where("id IN ?", []uint{m1.ID, m2.ID}).Count(&matCount)
+	if matCount != 2 {
+		t.Fatalf("deleting collection must keep materials, count=%d", matCount)
+	}
+
+	// Like m2 and list /my/likes
+	w6 := httptest.NewRecorder()
+	r.ServeHTTP(w6, httptest.NewRequest(http.MethodPost, fmt.Sprintf("/materials/%d/like", m2.ID), nil))
+	if w6.Code != http.StatusOK {
+		t.Fatalf("like status=%d body=%s", w6.Code, w6.Body.String())
+	}
+	w7 := httptest.NewRecorder()
+	r.ServeHTTP(w7, httptest.NewRequest(http.MethodGet, "/my/likes", nil))
+	if w7.Code != http.StatusOK {
+		t.Fatalf("my likes status=%d body=%s", w7.Code, w7.Body.String())
+	}
+	var likesResp struct {
+		Items []materialPublicDTO `json:"items"`
+	}
+	_ = json.Unmarshal(w7.Body.Bytes(), &likesResp)
+	if len(likesResp.Items) != 1 || likesResp.Items[0].ID != m2.ID || !likesResp.Items[0].LikedByMe {
+		t.Fatalf("expected m2 in /my/likes, got %+v", likesResp.Items)
+	}
+}

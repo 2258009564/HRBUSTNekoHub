@@ -33,6 +33,7 @@ export interface MSplitButtonItem {
 export interface MSelectOption {
   value: string | number
   label: string
+  hint?: string
   disabled?: boolean
 }
 

@@ -18,6 +18,7 @@ export interface PersistedUploadSession {
   grade: number
   courseId?: number
   courseName: string
+  collectionId?: number
   semester: string
   tags: string[]
   tasks: PersistedUploadTask[]

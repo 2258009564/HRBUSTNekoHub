@@ -4,8 +4,10 @@ import (
 	"hrbust-nekohub/internal/middleware"
 	"hrbust-nekohub/internal/model"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
@@ -17,6 +19,29 @@ type CatalogHandler struct {
 
 func NewCatalogHandler(db *gorm.DB) *CatalogHandler {
 	return &CatalogHandler{db: db}
+}
+
+func (h *CatalogHandler) generalMajorID() uint {
+	if h.db == nil {
+		return 0
+	}
+	var general model.Major
+	if err := h.db.Select("id").Where("code = ?", "GENERAL").First(&general).Error; err != nil {
+		return 0
+	}
+	return general.ID
+}
+
+type courseDTO struct {
+	ID        uint      `json:"id"`
+	MajorID   *uint     `json:"major_id"`
+	MajorName string    `json:"major_name,omitempty"`
+	College   string    `json:"college,omitempty"`
+	Grade     int       `json:"grade"`
+	Name      string    `json:"name"`
+	IsCustom  bool      `json:"is_custom"`
+	CreatedBy *uint     `json:"created_by,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
 }
 
 func (h *CatalogHandler) ListMajors(c *gin.Context) {
@@ -75,34 +100,168 @@ func (h *CatalogHandler) CreateMajor(c *gin.Context) {
 	c.JSON(http.StatusCreated, gin.H{"item": major, "existed": false})
 }
 
+func normalizeCourseName(name string) string {
+	return strings.ToLower(strings.TrimSpace(name))
+}
+
 func (h *CatalogHandler) ListCourses(c *gin.Context) {
 	q := strings.TrimSpace(c.Query("q"))
 	majorIDStr := strings.TrimSpace(c.Query("major_id"))
 	gradeStr := strings.TrimSpace(c.Query("grade"))
+	scope := strings.TrimSpace(c.Query("scope"))
+	includeMaterials := strings.TrimSpace(c.Query("include_materials")) == "1"
 
-	query := h.db.Model(&model.Course{})
+	var hintMajorID uint
 	if majorIDStr != "" {
 		if mid, err := strconv.ParseUint(majorIDStr, 10, 64); err == nil && mid > 0 {
-			query = query.Where("major_id = ? OR major_id IS NULL", mid)
+			hintMajorID = uint(mid)
 		}
 	}
+	hintGrade := -1
 	if gradeStr != "" {
 		if g, err := strconv.Atoi(gradeStr); err == nil && g >= 0 && g <= 4 {
-			if g > 0 {
-				query = query.Where("grade = ? OR grade = 0", g)
+			hintGrade = g
+		}
+	}
+
+	generalID := h.generalMajorID()
+
+	query := h.db.Model(&model.Course{})
+	if scope != "all" {
+		if hintMajorID > 0 {
+			if generalID > 0 {
+				query = query.Where("major_id = ? OR major_id = ? OR major_id IS NULL", hintMajorID, generalID)
+			} else {
+				query = query.Where("major_id = ? OR major_id IS NULL", hintMajorID)
 			}
+		}
+		if hintGrade > 0 {
+			query = query.Where("grade = ? OR grade = 0", hintGrade)
 		}
 	}
 	if q != "" {
-		query = query.Where("name ILIKE ?", "%"+escapeLike(q)+"%")
+		query = query.Where("LOWER(name) LIKE LOWER(?)", "%"+escapeLike(q)+"%")
 	}
 
 	var courses []model.Course
-	if err := query.Order("is_custom ASC, name ASC").Limit(200).Find(&courses).Error; err != nil {
+	if err := query.Order("is_custom ASC, name ASC, id ASC").Limit(400).Find(&courses).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "获取课程列表失败"})
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"items": courses})
+
+	var majors []model.Major
+	_ = h.db.Find(&majors).Error
+	majorMap := make(map[uint]model.Major, len(majors))
+	for _, m := range majors {
+		majorMap[m.ID] = m
+	}
+
+	coursePriority := func(course model.Course) int {
+		score := 0
+		if hintMajorID > 0 && course.MajorID != nil && *course.MajorID == hintMajorID {
+			score += 100
+		} else if course.MajorID == nil || (generalID > 0 && *course.MajorID == generalID) {
+			score += 50
+		}
+		if hintGrade >= 0 && (course.Grade == hintGrade || course.Grade == 0) {
+			score += 20
+		}
+		if !course.IsCustom {
+			score += 10
+		}
+		return score
+	}
+
+	byNormName := make(map[string]model.Course, len(courses))
+	for _, course := range courses {
+		key := normalizeCourseName(course.Name)
+		if key == "" {
+			continue
+		}
+		prev, exists := byNormName[key]
+		if !exists || coursePriority(course) > coursePriority(prev) {
+			byNormName[key] = course
+		}
+	}
+
+	// Optionally include course names from active materials under the selected major
+	// so user-entered custom course names appear in home course filter chips too.
+	if includeMaterials && hintMajorID > 0 && scope != "all" {
+		var matCourses []struct {
+			CourseName string
+			Grade      int
+		}
+		matQuery := h.db.Model(&model.Material{}).
+			Select("course_name, MIN(grade) AS grade").
+			Where("status = ? AND major_id = ?", model.MaterialStatusActive, hintMajorID)
+		if hintGrade > 0 {
+			matQuery = matQuery.Where("grade = ? OR grade = 0", hintGrade)
+		}
+		if q != "" {
+			matQuery = matQuery.Where("LOWER(course_name) LIKE LOWER(?)", "%"+escapeLike(q)+"%")
+		}
+		_ = matQuery.Group("course_name").Find(&matCourses).Error
+		for _, mc := range matCourses {
+			trimmed := strings.TrimSpace(mc.CourseName)
+			key := normalizeCourseName(trimmed)
+			if key == "" {
+				continue
+			}
+			if _, exists := byNormName[key]; !exists {
+				mid := hintMajorID
+				byNormName[key] = model.Course{
+					MajorID:  &mid,
+					Grade:    mc.Grade,
+					Name:     trimmed,
+					IsCustom: true,
+				}
+			}
+		}
+	}
+
+	deduped := make([]model.Course, 0, len(byNormName))
+	for _, course := range byNormName {
+		deduped = append(deduped, course)
+	}
+	sort.Slice(deduped, func(i, j int) bool {
+		pi, pj := coursePriority(deduped[i]), coursePriority(deduped[j])
+		if pi != pj {
+			return pi > pj
+		}
+		if deduped[i].IsCustom != deduped[j].IsCustom {
+			return !deduped[i].IsCustom
+		}
+		if deduped[i].Name != deduped[j].Name {
+			return deduped[i].Name < deduped[j].Name
+		}
+		return deduped[i].ID < deduped[j].ID
+	})
+	if len(deduped) > 200 {
+		deduped = deduped[:200]
+	}
+
+	items := make([]courseDTO, 0, len(deduped))
+	for _, course := range deduped {
+		dto := courseDTO{
+			ID:        course.ID,
+			MajorID:   course.MajorID,
+			Grade:     course.Grade,
+			Name:      course.Name,
+			IsCustom:  course.IsCustom,
+			CreatedBy: course.CreatedBy,
+			CreatedAt: course.CreatedAt,
+		}
+		if course.MajorID != nil {
+			if m, ok := majorMap[*course.MajorID]; ok {
+				dto.MajorName = m.Name
+				dto.College = m.College
+			}
+		} else {
+			dto.MajorName = "公共基础"
+		}
+		items = append(items, dto)
+	}
+	c.JSON(http.StatusOK, gin.H{"items": items})
 }
 
 type createCourseReq struct {
@@ -127,10 +286,15 @@ func (h *CatalogHandler) CreateCourse(c *gin.Context) {
 		return
 	}
 
+	generalID := h.generalMajorID()
 	var existing model.Course
-	tx := h.db.Where("name = ?", name)
+	tx := h.db.Where("LOWER(TRIM(name)) = LOWER(TRIM(?))", name)
 	if req.MajorID != nil && *req.MajorID > 0 {
-		tx = tx.Where("major_id = ? OR major_id IS NULL", *req.MajorID)
+		if generalID > 0 {
+			tx = tx.Where("major_id = ? OR major_id = ? OR major_id IS NULL", *req.MajorID, generalID)
+		} else {
+			tx = tx.Where("major_id = ? OR major_id IS NULL", *req.MajorID)
+		}
 	}
 	if err := tx.First(&existing).Error; err == nil {
 		c.JSON(http.StatusOK, gin.H{"item": existing, "existed": true})

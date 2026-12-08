@@ -368,8 +368,10 @@ const shapeNames = Object.keys(SHAPES) as MShapeName[]
       </div>
       <div class="flex flex-wrap items-center gap-6">
         <MProgressCircular :value="progress" />
-        <MLoadingIndicator :size="32" />
-        <MLoadingIndicator :size="48" contained class="text-primary" />
+        <MProgressCircular variant="wavy" :value="progress" />
+        <MLoadingIndicator :size="48" />
+        <MLoadingIndicator :size="48" contained />
+        <MLoadingIndicator :size="48" :value="progress" label="确定进度形变" />
         <MSlider v-model="progress" label="进度" />
       </div>
       <div class="flex flex-wrap items-center gap-3">

@@ -23,6 +23,7 @@ export const useCatalogStore = defineStore('catalog', () => {
   const uploadOpen = ref(false)
   const uploadRequestSeq = ref(0)
   const uploadSeq = ref(0)
+  const collectionSeq = ref(0)
 
   const commentTarget = ref<Material | null>(null)
   const highlightCommentId = ref<number | null>(null)
@@ -98,6 +99,10 @@ export const useCatalogStore = defineStore('catalog', () => {
     uploadSeq.value += 1
   }
 
+  function notifyCollectionsChanged() {
+    collectionSeq.value += 1
+  }
+
   function openComments(material: Material, commentId: number | null = null) {
     highlightCommentId.value = commentId
     commentTarget.value = material
@@ -136,6 +141,7 @@ export const useCatalogStore = defineStore('catalog', () => {
     uploadOpen,
     uploadRequestSeq,
     uploadSeq,
+    collectionSeq,
     commentTarget,
     highlightCommentId,
     lastCommentDelta,
@@ -148,6 +154,7 @@ export const useCatalogStore = defineStore('catalog', () => {
     syncUserCollege,
     requestUpload,
     notifyUploaded,
+    notifyCollectionsChanged,
     openComments,
     closeComments,
     applyCommentCountDelta,

@@ -11,7 +11,9 @@ import {
   MBanner,
   MButton,
   MCard,
+  MChip,
   MEmptyState,
+  MIcon,
   MIconButton,
   MPagination,
   MSkeleton,
@@ -23,7 +25,7 @@ import {
 } from '../m3'
 import { useAuthStore } from '../stores/auth'
 import { useCatalogStore } from '../stores/catalog'
-import type { CommentItem, Material, MaterialPage } from '../types'
+import type { CollectionPublic, CommentItem, Course, Material, MaterialPage } from '../types'
 import { downloadMaterialDirect } from '../utils/download'
 import { canPreviewExt, formatBytes, gradeLabel } from '../utils/format'
 
@@ -39,6 +41,8 @@ const materials = ref<Material[]>([])
 const total = ref(0)
 const loading = ref(true)
 const loadError = ref('')
+const majorCourses = ref<Course[]>([])
+const activeCollection = ref<CollectionPublic | null>(null)
 const cardGridRef = ref<HTMLElement | null>(null)
 const reporting = ref<Material | null>(null)
 const deleting = ref<Material | null>(null)
@@ -69,6 +73,11 @@ const grade = computed(() => {
   return n !== null && n >= 0 && n <= 4 ? n : null
 })
 const keyword = computed(() => (typeof route.query.q === 'string' ? route.query.q : ''))
+const courseName = computed(() => (typeof route.query.course === 'string' ? route.query.course.trim() : ''))
+const collectionId = computed(() => {
+  const n = parseOptionalInt(route.query.collection)
+  return n !== null && n > 0 ? n : null
+})
 const activeTag = computed(() => (typeof route.query.tag === 'string' ? route.query.tag : ''))
 const activeSemester = computed(() => (typeof route.query.semester === 'string' ? route.query.semester : ''))
 const sortBy = computed(() => {
@@ -82,8 +91,26 @@ const page = computed(() => {
 const pageCount = computed(() => Math.max(1, Math.ceil(total.value / pageSize)))
 
 const hasActiveFilters = computed(
-  () => Boolean(majorId.value || college.value || grade.value !== null || keyword.value.trim() || activeTag.value || activeSemester.value),
+  () =>
+    Boolean(
+      majorId.value ||
+        college.value ||
+        courseName.value ||
+        collectionId.value ||
+        grade.value !== null ||
+        keyword.value.trim() ||
+        activeTag.value ||
+        activeSemester.value,
+    ),
 )
+
+const displayCourseChips = computed(() => {
+  const names = majorCourses.value.map((c) => c.name)
+  if (courseName.value && !names.some((n) => n.toLowerCase() === courseName.value.toLowerCase())) {
+    names.unshift(courseName.value)
+  }
+  return names
+})
 
 function setQuery(patch: Record<string, string | number | null | undefined>) {
   const merged: Record<string, unknown> = { ...route.query, ...patch }
@@ -98,12 +125,45 @@ function setQuery(patch: Record<string, string | number | null | undefined>) {
 /* ------------------------------------------------------------------ 数据 */
 const latest = useLatestRequest()
 
+async function loadMajorCourses() {
+  if (!majorId.value) {
+    majorCourses.value = []
+    return
+  }
+  try {
+    const params = new URLSearchParams({
+      major_id: String(majorId.value),
+      include_materials: '1',
+    })
+    if (grade.value !== null) params.set('grade', String(grade.value))
+    const res = await apiRequest<{ items: Course[] }>(`/api/courses?${params.toString()}`)
+    majorCourses.value = res.items
+  } catch {
+    majorCourses.value = []
+  }
+}
+
+async function loadCollectionMeta() {
+  if (!collectionId.value) {
+    activeCollection.value = null
+    return
+  }
+  try {
+    const res = await apiRequest<{ collection: CollectionPublic }>(`/api/collections/${collectionId.value}`)
+    activeCollection.value = res.collection
+  } catch {
+    activeCollection.value = null
+  }
+}
+
 async function loadMaterials() {
   loading.value = true
   catalog.materialsLoading = true
   loadError.value = ''
   const params = new URLSearchParams({ page: String(page.value), page_size: String(pageSize) })
-  if (majorId.value) params.set('major_id', String(majorId.value))
+  if (collectionId.value) params.set('collection_id', String(collectionId.value))
+  if (courseName.value) params.set('course', courseName.value)
+  else if (majorId.value) params.set('major_id', String(majorId.value))
   else if (college.value) params.set('college', college.value)
   if (grade.value !== null) params.set('grade', String(grade.value))
   if (activeTag.value) params.set('tag', activeTag.value)
@@ -129,6 +189,15 @@ async function loadMaterials() {
 }
 
 /* ------------------------------------------------------------------ 交互 */
+function selectCourse(name: string | null) {
+  const next = name && courseName.value !== name ? name : null
+  setQuery({ course: next, collection: null, page: null })
+}
+
+function selectCollection(colId: number | null) {
+  setQuery({ collection: colId, course: null, page: null })
+}
+
 function resetAllFilters() {
   router.replace({ query: {} })
 }
@@ -290,9 +359,27 @@ watch(
 )
 
 watch(
-  () => catalog.uploadSeq,
+  () => [majorId.value, grade.value],
+  () => {
+    loadMajorCourses()
+  },
+  { immediate: true },
+)
+
+watch(
+  collectionId,
+  () => {
+    loadCollectionMeta()
+  },
+  { immediate: true },
+)
+
+watch(
+  () => [catalog.uploadSeq, catalog.collectionSeq],
   () => {
     loadMaterials()
+    loadMajorCourses()
+    loadCollectionMeta()
   },
 )
 
@@ -415,6 +502,71 @@ onUnmounted(() => {
 
 <template>
   <div class="w-full space-y-5 px-4 py-4 sm:px-6 lg:px-8">
+    <!-- 当前合集筛选横幅 -->
+    <div
+      v-if="collectionId && activeCollection"
+      class="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-outline-variant/60 bg-surface-container-low px-4 py-3.5"
+    >
+      <div class="min-w-0 space-y-1">
+        <div class="flex flex-wrap items-center gap-2">
+          <MIcon name="collections_bookmark" :size="20" class="text-primary" />
+          <h2 class="typescale-title-md font-semibold text-on-surface">{{ activeCollection.title }}</h2>
+          <MTag :label="`合集 · ${activeCollection.item_count} 份资料`" tone="tertiary" />
+          <MTag
+            v-if="activeCollection.creator_major_name"
+            :label="activeCollection.creator_major_name"
+            tone="secondary"
+            icon="school"
+          />
+        </div>
+        <p class="typescale-body-sm text-on-surface-variant">
+          由 {{ activeCollection.creator_nickname }} 整理<template v-if="activeCollection.description"> · {{ activeCollection.description }}</template>
+        </p>
+      </div>
+      <MButton variant="tonal" size="s" icon="close" @click="selectCollection(null)">
+        退出合集视图
+      </MButton>
+    </div>
+
+    <!-- 跨专业同课程快速筛选条 -->
+    <div
+      v-else-if="(majorId || courseName) && displayCourseChips.length > 0"
+      class="space-y-2 rounded-2xl border border-outline-variant/40 bg-surface-container-low/60 px-4 py-3"
+    >
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div class="flex items-center gap-1.5 typescale-label-md text-on-surface-variant">
+          <MIcon name="menu_book" :size="16" class="text-primary" />
+          <span>
+            <template v-if="courseName">
+              正在查看「<strong class="text-on-surface">{{ courseName }}</strong>」跨专业共享资料（含其他专业同学上传）
+            </template>
+            <template v-else>
+              按课程筛选（同一课程自动汇聚全校同学上传资料）
+            </template>
+          </span>
+        </div>
+        <MButton v-if="courseName" variant="text" size="xs" icon="close" @click="selectCourse(null)">
+          全部课程
+        </MButton>
+      </div>
+      <div class="flex flex-wrap gap-1.5">
+        <MChip
+          variant="filter"
+          label="全部课程"
+          :selected="!courseName"
+          @update:selected="selectCourse(null)"
+        />
+        <MChip
+          v-for="cName in displayCourseChips"
+          :key="cName"
+          variant="filter"
+          :label="cName"
+          :selected="courseName === cName"
+          @update:selected="selectCourse(cName)"
+        />
+      </div>
+    </div>
+
     <MBanner v-if="loadError" tone="error" title="加载资料失败">
       <div class="flex flex-wrap items-center justify-between gap-3">
         <span>{{ loadError }}</span>
@@ -476,32 +628,52 @@ onUnmounted(() => {
           {{ item.description }}
         </p>
 
-        <p
-          class="mt-3 truncate typescale-body-sm text-on-surface-variant"
+        <div
+          class="mt-3 flex flex-wrap items-center gap-x-1.5 gap-y-1 typescale-body-sm text-on-surface-variant"
           :title="`${item.major_name} · ${gradeLabel(item.grade)} · ${item.course_name} · ${formatBytes(item.file_size)} · ${item.download_count} 次下载${item.semester ? ` · ${item.semester}` : ''}`"
         >
           <span class="font-medium text-on-surface">{{ item.major_name }}</span>
-          <span aria-hidden="true"> · </span>
+          <span aria-hidden="true">·</span>
           <span>{{ gradeLabel(item.grade) }}</span>
-          <span aria-hidden="true"> · </span>
-          <span>{{ item.course_name }}</span>
-          <span aria-hidden="true"> · </span>
+          <span aria-hidden="true">·</span>
+          <button
+            type="button"
+            class="cursor-pointer rounded-md px-1 py-0.5 font-medium text-primary transition-colors hover:bg-primary/10"
+            title="点击查看全校各专业该课程的全部资料"
+            @click="selectCourse(item.course_name)"
+          >
+            {{ item.course_name }}
+          </button>
+          <span aria-hidden="true">·</span>
           <span>{{ formatBytes(item.file_size) }}</span>
-          <span aria-hidden="true"> · </span>
+          <span aria-hidden="true">·</span>
           <span class="tabular-nums">{{ item.download_count }} 次下载</span>
           <template v-if="item.semester">
-            <span aria-hidden="true"> · </span>
+            <span aria-hidden="true">·</span>
             <span>{{ item.semester }}</span>
           </template>
-        </p>
+        </div>
 
-        <div v-if="item.tags && item.tags.length > 0" class="mt-2.5 flex flex-wrap gap-1.5">
+        <div
+          v-if="(item.tags && item.tags.length > 0) || (item.collections && item.collections.length > 0)"
+          class="mt-2.5 flex flex-wrap gap-1.5"
+        >
+          <button
+            v-for="col in item.collections"
+            :key="`col-${col.id}`"
+            type="button"
+            class="cursor-pointer rounded-sm transition-opacity hover:opacity-85"
+            title="点击查看该合集全部资料"
+            @click="selectCollection(col.id)"
+          >
+            <MTag :label="`合集 · ${col.title}`" tone="tertiary" icon="collections_bookmark" />
+          </button>
           <MTag v-for="tag in item.tags" :key="tag" :label="tag" tone="neutral" />
         </div>
 
         <div class="mt-auto pt-4 space-y-2.5">
           <div class="flex items-center justify-between gap-2">
-            <div class="flex min-w-0 flex-1 items-center gap-1.5 typescale-body-sm text-on-surface-variant">
+            <div class="flex min-w-0 flex-1 flex-wrap items-center gap-1.5 typescale-body-sm text-on-surface-variant">
               <MAvatar
                 :src="resolveApiUrl(item.uploader_avatar_url)"
                 :name="item.uploader_nickname"
@@ -515,6 +687,18 @@ onUnmounted(() => {
                 :label="item.uploader_badge"
                 :role="item.uploader_role"
               />
+              <MTooltip
+                v-if="item.uploader_major_name"
+                :text="item.uploader_college ? `${item.uploader_college} · ${item.uploader_major_name}` : item.uploader_major_name"
+                placement="top"
+              >
+                <MTag
+                  :label="item.uploader_major_name"
+                  tone="secondary"
+                  icon="school"
+                  class="max-w-44 truncate"
+                />
+              </MTooltip>
             </div>
 
             <div class="flex shrink-0 items-center gap-0.5">

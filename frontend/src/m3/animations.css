@@ -1,5 +1,6 @@
 /*!
- * M3E 动效关键帧：加载指示器形状变形、wavy 进度条、骨架屏微光、旋转。
+ * M3E 动效关键帧：M3 双段线性进度不确定态、骨架屏微光、基础旋转。
+ * MLoadingIndicator 形变由 loadingShapes.ts + requestAnimationFrame 精确驱动。
  * 均放在 m3 层，位于 base 之后、utilities 之前。
  */
 @layer m3 {
@@ -9,50 +10,40 @@
     }
   }
 
-  /* M3E loading indicator：在圆与圆角方之间变形并旋转 */
-  @keyframes m3-loading-morph {
+  /* M3 标准双段线性进度条不确定态：主段（0~75%） */
+  @keyframes m3-linear-primary {
     0% {
-      border-radius: 50%;
-      transform: rotate(0deg) scale(1);
+      transform: translateX(-100%) scaleX(0.08);
+    }
+    36.6% {
+      animation-timing-function: cubic-bezier(0.334731, 0.12482, 0.785844, 1);
+      transform: translateX(-25%) scaleX(0.68);
+    }
+    69.15% {
+      animation-timing-function: cubic-bezier(0.06, 0.11, 0.6, 1);
+      transform: translateX(65%) scaleX(0.75);
+    }
+    100% {
+      transform: translateX(100%) scaleX(0.08);
+    }
+  }
+
+  /* M3 标准双段线性进度条不确定态：次段（40~100%） */
+  @keyframes m3-linear-secondary {
+    0% {
+      animation-timing-function: cubic-bezier(0.15, 0, 0.515058, 0.409685);
+      transform: translateX(-100%) scaleX(0.08);
     }
     25% {
-      border-radius: 30%;
-      transform: rotate(90deg) scale(0.84);
+      animation-timing-function: cubic-bezier(0.31033, 0.284058, 0.8, 0.733712);
+      transform: translateX(-60%) scaleX(0.45);
     }
-    50% {
-      border-radius: 12%;
-      transform: rotate(180deg) scale(1);
-    }
-    75% {
-      border-radius: 30%;
-      transform: rotate(270deg) scale(0.84);
+    48.35% {
+      animation-timing-function: cubic-bezier(0.4, 0.627035, 0.6, 0.902026);
+      transform: translateX(20%) scaleX(0.62);
     }
     100% {
-      border-radius: 50%;
-      transform: rotate(360deg) scale(1);
-    }
-  }
-
-  /* wavy 进度条：波形横向滚动 */
-  @keyframes m3-wave-slide {
-    from {
-      transform: translateX(0);
-    }
-    to {
-      transform: translateX(-50%);
-    }
-  }
-
-  /* 线性进度条不确定态 */
-  @keyframes m3-indeterminate {
-    0% {
-      transform: translateX(-100%) scaleX(0.2);
-    }
-    50% {
-      transform: translateX(0%) scaleX(0.5);
-    }
-    100% {
-      transform: translateX(100%) scaleX(0.2);
+      transform: translateX(100%) scaleX(0.12);
     }
   }
 
@@ -70,16 +61,14 @@
     animation: m3-spin 1.4s linear infinite;
   }
 
-  .m3-animate-loading-morph {
-    animation: m3-loading-morph 2.4s var(--md-sys-motion-easing-emphasized) infinite;
+  .m3-animate-linear-primary {
+    transform-origin: left center;
+    animation: m3-linear-primary 2s infinite linear;
   }
 
-  .m3-animate-wave {
-    animation: m3-wave-slide 1.6s linear infinite;
-  }
-
-  .m3-animate-indeterminate {
-    animation: m3-indeterminate 1.4s var(--md-sys-motion-easing-standard) infinite;
+  .m3-animate-linear-secondary {
+    transform-origin: left center;
+    animation: m3-linear-secondary 2s infinite linear;
   }
 
   .m3-animate-shimmer {
@@ -91,5 +80,18 @@
     );
     background-size: 200% 100%;
     animation: m3-shimmer 1.6s linear infinite;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .m3-animate-spin {
+      animation-duration: 6s;
+    }
+    .m3-animate-linear-primary,
+    .m3-animate-linear-secondary {
+      animation-duration: 6s;
+    }
+    .m3-animate-shimmer {
+      animation: none;
+    }
   }
 }

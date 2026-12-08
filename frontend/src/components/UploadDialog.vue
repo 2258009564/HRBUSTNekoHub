@@ -18,9 +18,10 @@ import {
   MSegmentedButton,
   MSelect,
   MTextField,
+  useDebouncedFn,
   useSnackbar,
 } from '../m3'
-import type { Course, Major, Material } from '../types'
+import type { CollectionSummary, Course, Major, Material } from '../types'
 import { ACADEMIC_GRADES, filterMajorsByCollege, listColleges } from '../utils/catalog'
 import { computeFileSHA256, formatBytes, gradeLabel, MATERIAL_TAGS, SEMESTER_OPTIONS } from '../utils/format'
 
@@ -44,6 +45,7 @@ const emit = defineEmits<{
   'update:open': [value: boolean]
   uploaded: []
   majorAdded: [major: Major]
+  collectionCreated: []
 }>()
 
 const snackbar = useSnackbar()
@@ -66,8 +68,20 @@ const selectedCollege = ref('')
 const majorId = ref<number>(0)
 const grade = ref<number>(1)
 const courses = ref<Course[]>([])
+const courseSearchResults = ref<Course[]>([])
+const courseSearchQuery = ref('')
+const searchingCourses = ref(false)
+const selectedCourseSnapshot = ref<Course | null>(null)
 const selectedCourseId = ref<number | undefined>(undefined)
 const courseName = ref('')
+const courseNameSuggestions = ref<Course[]>([])
+
+const myCollections = ref<CollectionSummary[]>([])
+const selectedCollectionId = ref<number | ''>('')
+const showAddCollection = ref(false)
+const newCollectionTitle = ref('')
+const newCollectionDesc = ref('')
+const creatingCollection = ref(false)
 
 const showAddMajor = ref(false)
 const newMajorCollege = ref('')
@@ -123,7 +137,42 @@ const colleges = computed(() => listColleges(props.majors))
 const filteredMajors = computed(() => filterMajorsByCollege(props.majors, selectedCollege.value))
 const collegeOptions = computed(() => colleges.value.map((college) => ({ value: college, label: college })))
 const majorOptions = computed(() => filteredMajors.value.map((major) => ({ value: major.id, label: major.name })))
-const courseOptions = computed(() => courses.value.map((course) => ({ value: course.id, label: course.name })))
+
+function formatCourseHint(course: Course): string {
+  const scope = course.major_name || '公共基础'
+  return `${scope} · ${gradeLabel(course.grade)}`
+}
+
+const activeCourseList = computed(() => {
+  const base = courseSearchQuery.value.trim() ? courseSearchResults.value : courses.value
+  if (
+    selectedCourseSnapshot.value &&
+    !base.some((c) => c.id === selectedCourseSnapshot.value!.id)
+  ) {
+    return [selectedCourseSnapshot.value, ...base]
+  }
+  return base
+})
+
+const courseOptions = computed(() =>
+  activeCourseList.value.map((course) => ({
+    value: course.id,
+    label: course.name,
+    hint: formatCourseHint(course),
+  })),
+)
+
+const collectionOptions = computed(() =>
+  myCollections.value.map((col) => ({
+    value: col.id,
+    label: col.title,
+    hint: `${col.total_item_count} 份资料`,
+  })),
+)
+
+const selectedCollectionTitle = computed(
+  () => myCollections.value.find((c) => c.id === Number(selectedCollectionId.value))?.title ?? '',
+)
 
 const selectedMajorName = computed(
   () => props.majors.find((major) => major.id === majorId.value)?.name ?? '',
@@ -153,6 +202,65 @@ async function loadCourses() {
   }
 }
 
+async function loadMyCollections() {
+  try {
+    const res = await apiRequest<{ items: CollectionSummary[] }>('/api/my/collections')
+    myCollections.value = res.items
+  } catch {
+    myCollections.value = []
+  }
+}
+
+const debouncedRemoteCourseSearch = useDebouncedFn(async () => {
+  const q = courseSearchQuery.value.trim()
+  if (!q) {
+    courseSearchResults.value = []
+    searchingCourses.value = false
+    return
+  }
+  searchingCourses.value = true
+  try {
+    const params = new URLSearchParams({ q, scope: 'all' })
+    if (majorId.value) params.set('major_id', String(majorId.value))
+    params.set('grade', String(grade.value))
+    const res = await apiRequest<{ items: Course[] }>(`/api/courses?${params.toString()}`)
+    courseSearchResults.value = res.items
+  } catch {
+    courseSearchResults.value = []
+  } finally {
+    searchingCourses.value = false
+  }
+}, 220)
+
+function onCourseDropdownSearch(q: string) {
+  courseSearchQuery.value = q
+  if (!q.trim()) {
+    debouncedRemoteCourseSearch.cancel()
+    courseSearchResults.value = []
+    searchingCourses.value = false
+    return
+  }
+  searchingCourses.value = true
+  debouncedRemoteCourseSearch.run()
+}
+
+const debouncedSuggestCourseNames = useDebouncedFn(async () => {
+  const q = courseName.value.trim()
+  if (!q || selectedCourseId.value) {
+    courseNameSuggestions.value = []
+    return
+  }
+  try {
+    const params = new URLSearchParams({ q, scope: 'all' })
+    if (majorId.value) params.set('major_id', String(majorId.value))
+    params.set('grade', String(grade.value))
+    const res = await apiRequest<{ items: Course[] }>(`/api/courses?${params.toString()}`)
+    courseNameSuggestions.value = res.items.slice(0, 5)
+  } catch {
+    courseNameSuggestions.value = []
+  }
+}, 240)
+
 let syncingDefaults = false
 
 watch(
@@ -166,6 +274,14 @@ watch(
     uploadTasks.value = []
     courseName.value = ''
     selectedCourseId.value = undefined
+    selectedCourseSnapshot.value = null
+    courseSearchQuery.value = ''
+    courseSearchResults.value = []
+    courseNameSuggestions.value = []
+    selectedCollectionId.value = ''
+    showAddCollection.value = false
+    newCollectionTitle.value = ''
+    newCollectionDesc.value = ''
     error.value = ''
     done.value = false
     uploading.value = false
@@ -201,7 +317,7 @@ watch(
     }
     await nextTick()
     syncingDefaults = false
-    await loadCourses()
+    await Promise.all([loadCourses(), loadMyCollections()])
 
     pendingResumeSession.value = await loadUploadSession()
   },
@@ -215,6 +331,7 @@ async function persistSession() {
     grade: grade.value,
     courseId: selectedCourseId.value,
     courseName: courseName.value.trim(),
+    collectionId: selectedCollectionId.value ? Number(selectedCollectionId.value) : undefined,
     semester: semester.value,
     tags: [...selectedTags.value],
     tasks: uploadTasks.value.map((t) => ({
@@ -236,6 +353,7 @@ async function resumeFromSession() {
   grade.value = saved.grade
   selectedCourseId.value = saved.courseId
   courseName.value = saved.courseName
+  selectedCollectionId.value = saved.collectionId ?? ''
   semester.value = saved.semester || '通用'
   selectedTags.value = [...(saved.tags || [])]
   files.value = saved.tasks.map((t) => t.file)
@@ -317,23 +435,63 @@ watch(selectedCollege, () => {
 })
 
 function onSelectCourse(value: string | number) {
-  const found = courses.value.find((course) => course.id === Number(value))
+  const found =
+    activeCourseList.value.find((course) => course.id === Number(value)) ??
+    courseNameSuggestions.value.find((course) => course.id === Number(value))
   selectedCourseId.value = found?.id
-  if (found) courseName.value = found.name
+  selectedCourseSnapshot.value = found ?? null
+  if (found) {
+    courseName.value = found.name
+    courseNameSuggestions.value = []
+  }
 }
 
 function onClearCourse() {
   selectedCourseId.value = undefined
+  selectedCourseSnapshot.value = null
   courseName.value = ''
+  courseNameSuggestions.value = []
 }
 
 function onCourseNameInput(value: string) {
   courseName.value = value
   if (selectedCourseId.value) {
-    const matched = courses.value.find((course) => course.id === selectedCourseId.value)
+    const matched = selectedCourseSnapshot.value ?? activeCourseList.value.find((course) => course.id === selectedCourseId.value)
     if (!matched || matched.name !== value.trim()) {
       selectedCourseId.value = undefined
+      selectedCourseSnapshot.value = null
     }
+  }
+  debouncedSuggestCourseNames.run()
+}
+
+async function createCollectionInline() {
+  const title = newCollectionTitle.value.trim()
+  if (title.length < 2) {
+    error.value = '合集名称至少需要 2 个字符'
+    return
+  }
+  creatingCollection.value = true
+  error.value = ''
+  try {
+    const res = await apiRequest<{ item: CollectionSummary }>('/api/my/collections', {
+      method: 'POST',
+      body: JSON.stringify({
+        title,
+        description: newCollectionDesc.value.trim(),
+      }),
+    })
+    myCollections.value = [res.item, ...myCollections.value]
+    selectedCollectionId.value = res.item.id
+    showAddCollection.value = false
+    newCollectionTitle.value = ''
+    newCollectionDesc.value = ''
+    emit('collectionCreated')
+    snackbar.show(`已创建合集「${res.item.title}」并为你选中`)
+  } catch (e) {
+    error.value = (e as Error).message || '创建合集失败'
+  } finally {
+    creatingCollection.value = false
   }
 }
 
@@ -375,7 +533,9 @@ async function addCourse() {
     })
     await loadCourses()
     selectedCourseId.value = res.item.id
+    selectedCourseSnapshot.value = res.item
     courseName.value = res.item.name
+    courseNameSuggestions.value = []
     showAddCourse.value = false
     newCourseName.value = ''
     if (res.existed) snackbar.show('该课程已存在，已为你选中')
@@ -445,6 +605,7 @@ async function runTasks(retryOnlyFailed = false) {
             file_hash: task.hash || undefined,
             semester: semester.value === '通用' ? '' : semester.value,
             tags: selectedTags.value,
+            collection_id: selectedCollectionId.value ? Number(selectedCollectionId.value) : undefined,
           }),
         },
       )
@@ -592,26 +753,43 @@ async function submitUpload() {
         <div class="space-y-1.5">
           <MSelect
             :model-value="selectedCourseId ?? ''"
-            label="已有课程（可选）"
+            label="搜索 / 选择预设课程（可选）"
             :options="courseOptions"
-            placeholder="选择已有课程，或在右侧输入"
+            placeholder="搜索全校预设课程，或在右侧输入"
             empty-text="暂无预设课程，请在右侧直接输入"
+            searchable
+            remote-search
+            :search-loading="searchingCourses"
+            search-placeholder="输入关键词搜索预设课程..."
             clearable
             @update:model-value="onSelectCourse"
             @clear="onClearCourse"
+            @search="onCourseDropdownSearch"
           />
           <MButton variant="text" size="xs" icon="add" @click="showAddCourse = !showAddCourse; error = ''">
             找不到课程？新增一个
           </MButton>
         </div>
 
-        <MTextField
-          :model-value="courseName"
-          label="课程名称"
-          required
-          placeholder="输入课程名称，如：高等数学 A（上）"
-          @update:model-value="onCourseNameInput"
-        />
+        <div class="space-y-1.5">
+          <MTextField
+            :model-value="courseName"
+            label="课程名称"
+            required
+            placeholder="输入课程名称，如：高等数学 A（上）"
+            @update:model-value="onCourseNameInput"
+          />
+          <div v-if="courseNameSuggestions.length > 0" class="flex flex-wrap items-center gap-1.5">
+            <span class="typescale-label-sm text-on-surface-variant">匹配预设：</span>
+            <MChip
+              v-for="sug in courseNameSuggestions"
+              :key="sug.id"
+              variant="suggestion"
+              :label="sug.name"
+              @click="onSelectCourse(sug.id)"
+            />
+          </div>
+        </div>
       </div>
 
       <div v-if="showAddCourse" class="space-y-3 rounded-xl border border-outline-variant/60 bg-surface-container-low p-4">
@@ -623,19 +801,48 @@ async function submitUpload() {
       </div>
 
       <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
-        <MSelect v-model="semester" label="学年学期（可选）" :options="semesterOptions" />
         <div class="space-y-1.5">
-          <span class="typescale-label-lg text-on-surface">资料标签（最多 5 个）</span>
-          <div class="flex flex-wrap gap-1.5">
-            <MChip
-              v-for="tag in MATERIAL_TAGS"
-              :key="tag"
-              variant="filter"
-              :label="tag"
-              :selected="selectedTags.includes(tag)"
-              @update:selected="toggleTag(tag)"
-            />
-          </div>
+          <MSelect
+            v-model="selectedCollectionId"
+            label="加入合集（可选）"
+            placeholder="暂不加入合集，或在个人空间整理"
+            empty-text="你还没有创建过合集"
+            searchable
+            search-placeholder="搜索我的合集..."
+            clearable
+            :options="collectionOptions"
+          />
+          <MButton variant="text" size="xs" icon="create_new_folder" @click="showAddCollection = !showAddCollection; error = ''">
+            新建一个合集
+          </MButton>
+        </div>
+
+        <MSelect v-model="semester" label="学年学期（可选）" :options="semesterOptions" />
+      </div>
+
+      <div v-if="showAddCollection" class="space-y-3 rounded-xl border border-outline-variant/60 bg-surface-container-low p-4">
+        <p class="typescale-title-sm text-on-surface">快速新建合集</p>
+        <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <MTextField v-model="newCollectionTitle" label="合集名称" placeholder="如：高数上期末真题合集" :maxlength="80" />
+          <MTextField v-model="newCollectionDesc" label="简介（可选）" placeholder="简单描述合集内容" :maxlength="500" />
+        </div>
+        <div class="flex justify-end gap-2">
+          <MButton variant="text" size="s" :disabled="creatingCollection" @click="showAddCollection = false">取消</MButton>
+          <MButton variant="tonal" size="s" :loading="creatingCollection" @click="createCollectionInline">创建并选中</MButton>
+        </div>
+      </div>
+
+      <div class="space-y-1.5">
+        <span class="typescale-label-lg text-on-surface">资料标签（最多 5 个）</span>
+        <div class="flex flex-wrap gap-1.5">
+          <MChip
+            v-for="tag in MATERIAL_TAGS"
+            :key="tag"
+            variant="filter"
+            :label="tag"
+            :selected="selectedTags.includes(tag)"
+            @update:selected="toggleTag(tag)"
+          />
         </div>
       </div>
 
@@ -649,6 +856,7 @@ async function submitUpload() {
         <span>上传目录：</span>
         <span class="font-medium text-on-surface">
           {{ selectedCollege }} · {{ selectedMajorName }} · {{ gradeLabel(grade) }} · {{ courseName.trim() }}
+          <template v-if="selectedCollectionTitle"> · 合集「{{ selectedCollectionTitle }}」</template>
         </span>
       </div>
 

@@ -3,13 +3,15 @@ import { computed, nextTick, onUnmounted, ref, useId, watch } from 'vue'
 import { useDismiss } from '../composables/useDismiss'
 import type { MSelectOption } from '../types'
 import MIcon from './MIcon.vue'
+import MLoadingIndicator from './MLoadingIndicator.vue'
 
 /**
- * M3 下拉选择：外置标签 + Teleport 浮层 listbox（避免弹窗/卡片裁剪），支持键盘与无障碍语义。
+ * M3 下拉选择：外置标签 + Teleport 浮层 listbox（避免弹窗/卡片裁剪），
+ * 支持可选搜索过滤（本地或远程）、键盘导航与无障碍语义。
  */
 const props = withDefaults(
   defineProps<{
-    modelValue: string | number | null
+    modelValue: string | number | null | undefined
     options: MSelectOption[]
     label?: string
     placeholder?: string
@@ -20,15 +22,27 @@ const props = withDefaults(
     disabled?: boolean
     required?: boolean
     clearable?: boolean
+    searchable?: boolean
+    searchPlaceholder?: string
+    remoteSearch?: boolean
+    searchLoading?: boolean
     id?: string
     name?: string
   }>(),
-  { placeholder: '请选择', emptyText: '暂无可选项' },
+  {
+    placeholder: '请选择',
+    emptyText: '暂无可选项',
+    searchable: false,
+    searchPlaceholder: '搜索选项...',
+    remoteSearch: false,
+    searchLoading: false,
+  },
 )
 
 const emit = defineEmits<{
   'update:modelValue': [value: string | number]
   clear: []
+  search: [query: string]
 }>()
 
 const autoId = useId()
@@ -44,15 +58,39 @@ const supportText = computed(() =>
 const root = ref<HTMLElement | null>(null)
 const triggerRef = ref<HTMLElement | null>(null)
 const list = ref<HTMLElement | null>(null)
+const searchInputRef = ref<HTMLInputElement | null>(null)
 const open = ref(false)
 const activeIndex = ref(-1)
+const searchQuery = ref('')
+const isComposing = ref(false)
 
 const menuStyle = ref<Record<string, string>>({})
 
-const selected = computed(() => props.options.find((option) => option.value === props.modelValue))
+const hasEmptyModelValue = computed(
+  () => props.modelValue === null || props.modelValue === undefined || props.modelValue === '' || props.modelValue === 0,
+)
+
+const selected = computed(() => {
+  if (hasEmptyModelValue.value) return undefined
+  return props.options.find((option) => option.value === props.modelValue)
+})
 const hasValue = computed(() => !!selected.value)
+
+const displayedOptions = computed(() => {
+  if (!props.searchable || props.remoteSearch) return props.options
+  const q = searchQuery.value.trim().toLowerCase()
+  if (!q) return props.options
+  return props.options.filter(
+    (opt) =>
+      opt.label.toLowerCase().includes(q) ||
+      (opt.hint && opt.hint.toLowerCase().includes(q)),
+  )
+})
+
 const enabledIndexes = computed(() =>
-  props.options.map((option, index) => (option.disabled ? -1 : index)).filter((index) => index >= 0),
+  displayedOptions.value
+    .map((option, index) => (option.disabled ? -1 : index))
+    .filter((index) => index >= 0),
 )
 
 function updatePosition() {
@@ -62,8 +100,8 @@ function updatePosition() {
   const viewportHeight = window.innerHeight
   const spaceBelow = viewportHeight - rect.bottom - 12
   const spaceAbove = rect.top - 12
-  const openUpward = spaceBelow < 180 && spaceAbove > spaceBelow
-  const maxHeight = Math.max(120, Math.min(288, openUpward ? spaceAbove : spaceBelow))
+  const openUpward = spaceBelow < 220 && spaceAbove > spaceBelow
+  const maxHeight = Math.max(150, Math.min(320, openUpward ? spaceAbove : spaceBelow))
 
   menuStyle.value = openUpward
     ? {
@@ -86,19 +124,30 @@ function updatePosition() {
 
 async function openList() {
   if (props.disabled) return
+  searchQuery.value = ''
+  if (props.remoteSearch) {
+    emit('search', '')
+  }
   updatePosition()
   open.value = true
-  const selectedIndex = props.options.findIndex((option) => option.value === props.modelValue)
+  const selectedIndex = hasEmptyModelValue.value
+    ? -1
+    : displayedOptions.value.findIndex((option) => option.value === props.modelValue)
+  // 未选择值时不默认高亮列表第一项，避免视觉误导为已选中
   activeIndex.value =
-    selectedIndex >= 0 && !props.options[selectedIndex]?.disabled
-      ? selectedIndex
-      : (enabledIndexes.value[0] ?? -1)
+    selectedIndex >= 0 && !displayedOptions.value[selectedIndex]?.disabled ? selectedIndex : -1
   await nextTick()
   updatePosition()
+  if (props.searchable) {
+    searchInputRef.value?.focus()
+  }
 }
 
-function closeList() {
+function closeList(restoreFocus = false) {
   open.value = false
+  if (restoreFocus) {
+    nextTick(() => triggerRef.value?.focus())
+  }
 }
 
 function toggle() {
@@ -108,7 +157,7 @@ function toggle() {
 function select(option: MSelectOption) {
   if (option.disabled) return
   emit('update:modelValue', option.value)
-  closeList()
+  closeList(true)
 }
 
 function clearSelection() {
@@ -118,9 +167,32 @@ function clearSelection() {
 
 function move(step: number) {
   if (enabledIndexes.value.length === 0) return
+  if (activeIndex.value < 0) {
+    activeIndex.value =
+      step > 0 ? (enabledIndexes.value[0] ?? -1) : (enabledIndexes.value[enabledIndexes.value.length - 1] ?? -1)
+    return
+  }
   const current = enabledIndexes.value.indexOf(activeIndex.value)
   const next = (current + step + enabledIndexes.value.length) % enabledIndexes.value.length
   activeIndex.value = enabledIndexes.value[next] ?? -1
+}
+
+function onSearchInput(event: Event) {
+  const val = (event.target as HTMLInputElement).value
+  searchQuery.value = val
+  activeIndex.value = -1
+  if (props.remoteSearch) {
+    emit('search', val)
+  }
+}
+
+function clearSearch() {
+  searchQuery.value = ''
+  activeIndex.value = -1
+  if (props.remoteSearch) {
+    emit('search', '')
+  }
+  searchInputRef.value?.focus()
 }
 
 function onTriggerKeyDown(event: KeyboardEvent) {
@@ -135,22 +207,28 @@ function onTriggerKeyDown(event: KeyboardEvent) {
 }
 
 function onListKeyDown(event: KeyboardEvent) {
+  if (isComposing.value) return
   if (event.key === 'ArrowDown') {
     event.preventDefault()
     move(1)
   } else if (event.key === 'ArrowUp') {
     event.preventDefault()
     move(-1)
-  } else if (event.key === 'Home') {
+  } else if (event.key === 'Home' && event.target !== searchInputRef.value) {
     event.preventDefault()
     activeIndex.value = enabledIndexes.value[0] ?? -1
-  } else if (event.key === 'End') {
+  } else if (event.key === 'End' && event.target !== searchInputRef.value) {
     event.preventDefault()
     activeIndex.value = enabledIndexes.value[enabledIndexes.value.length - 1] ?? -1
-  } else if (event.key === 'Enter' || event.key === ' ') {
+  } else if (event.key === 'Enter' || (event.key === ' ' && event.target !== searchInputRef.value)) {
+    const option = displayedOptions.value[activeIndex.value]
+    if (option) {
+      event.preventDefault()
+      select(option)
+    }
+  } else if (event.key === 'Escape') {
     event.preventDefault()
-    const option = props.options[activeIndex.value]
-    if (option) select(option)
+    closeList(true)
   } else if (event.key === 'Tab') {
     closeList()
   }
@@ -162,7 +240,7 @@ function onViewportChange(event: Event) {
   updatePosition()
 }
 
-useDismiss({ active: open, containers: [root, list], onDismiss: closeList })
+useDismiss({ active: open, containers: [root, list], onDismiss: () => closeList() })
 
 watch(open, (isOpen) => {
   if (isOpen) {
@@ -260,50 +338,103 @@ onUnmounted(() => {
         leave-from-class="scale-100 opacity-100"
         leave-to-class="scale-95 opacity-0"
       >
-        <ul
+        <div
           v-if="open"
-          :id="listboxId"
           ref="list"
-          role="listbox"
-          :aria-labelledby="label ? labelId : triggerId"
-          tabindex="-1"
           :style="menuStyle"
-          class="z-[70] overflow-y-auto overscroll-contain rounded-lg border border-outline-variant/60 bg-surface-container py-1.5 shadow-lg outline-none"
+          class="z-[70] flex flex-col overflow-hidden rounded-lg border border-outline-variant/60 bg-surface-container shadow-lg outline-none"
           @keydown="onListKeyDown"
         >
-          <li
-            v-if="options.length === 0"
-            role="presentation"
-            class="px-3.5 py-2.5 text-center typescale-body-sm text-on-surface-variant"
+          <div
+            v-if="searchable"
+            class="flex shrink-0 items-center gap-2 border-b border-outline-variant/50 bg-surface-container-low px-3 py-2"
           >
-            {{ emptyText }}
-          </li>
+            <MIcon name="search" :size="18" class="shrink-0 text-on-surface-variant" />
+            <input
+              ref="searchInputRef"
+              :value="searchQuery"
+              type="search"
+              :placeholder="searchPlaceholder"
+              :aria-label="searchPlaceholder"
+              autocorrect="off"
+              autocapitalize="none"
+              spellcheck="false"
+              class="min-w-0 flex-1 bg-transparent typescale-body-sm text-on-surface outline-none placeholder:text-on-surface-variant/65"
+              @input="onSearchInput"
+              @compositionstart="isComposing = true"
+              @compositionend="isComposing = false"
+            />
+            <MLoadingIndicator
+              v-if="searchLoading"
+              :size="18"
+              color="current"
+              class="text-on-surface-variant"
+            />
+            <button
+              v-else-if="searchQuery"
+              type="button"
+              aria-label="清空选项搜索"
+              class="inline-flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded-full text-on-surface-variant hover:bg-on-surface/10"
+              @click="clearSearch"
+            >
+              <MIcon name="close" :size="14" />
+            </button>
+          </div>
 
-          <li
-            v-for="(option, index) in options"
-            v-else
-            :key="String(option.value)"
-            :data-index="index"
-            role="option"
-            :aria-selected="option.value === modelValue"
-            :aria-disabled="option.disabled || undefined"
-            :class="[
-              'flex items-center gap-2.5 px-3.5 py-2 typescale-body-md select-none',
-              option.disabled
-                ? 'cursor-not-allowed text-on-surface/38'
-                : option.value === modelValue
-                  ? 'cursor-pointer bg-secondary-container font-medium text-on-secondary-container'
-                  : index === activeIndex
-                    ? 'cursor-pointer bg-on-surface/8 text-on-surface'
-                    : 'cursor-pointer text-on-surface hover:bg-on-surface/8',
-            ]"
-            @click="select(option)"
-            @mouseenter="activeIndex = option.disabled ? activeIndex : index"
+          <ul
+            :id="listboxId"
+            role="listbox"
+            :aria-labelledby="label ? labelId : triggerId"
+            tabindex="-1"
+            class="min-h-0 flex-1 overflow-y-auto overscroll-contain py-1.5 outline-none"
           >
-            <span class="min-w-0 flex-1 truncate">{{ option.label }}</span>
-            <MIcon v-if="option.value === modelValue" name="check" :size="18" class="shrink-0" />
-          </li>
-        </ul>
+            <li
+              v-if="displayedOptions.length === 0"
+              role="presentation"
+              class="px-3.5 py-2.5 text-center typescale-body-sm text-on-surface-variant"
+            >
+              {{ searchQuery.trim() ? '没有匹配的选项' : emptyText }}
+            </li>
+
+            <li
+              v-for="(option, index) in displayedOptions"
+              v-else
+              :key="String(option.value)"
+              :data-index="index"
+              role="option"
+              :aria-selected="!hasEmptyModelValue && option.value === modelValue"
+              :aria-disabled="option.disabled || undefined"
+              :class="[
+                'flex items-center gap-2.5 px-3.5 py-2 typescale-body-md select-none',
+                option.disabled
+                  ? 'cursor-not-allowed text-on-surface/38'
+                  : !hasEmptyModelValue && option.value === modelValue
+                    ? 'cursor-pointer bg-secondary-container font-medium text-on-secondary-container'
+                    : index === activeIndex
+                      ? 'cursor-pointer bg-on-surface/8 text-on-surface'
+                      : 'cursor-pointer text-on-surface hover:bg-on-surface/8',
+              ]"
+              @click="select(option)"
+              @mouseenter="activeIndex = option.disabled ? activeIndex : index"
+            >
+              <span class="min-w-0 flex-1 truncate">
+                {{ option.label }}
+              </span>
+              <span
+                v-if="option.hint"
+                class="shrink-0 typescale-label-sm text-on-surface-variant"
+              >
+                {{ option.hint }}
+              </span>
+              <MIcon
+                v-if="!hasEmptyModelValue && option.value === modelValue"
+                name="check"
+                :size="18"
+                class="shrink-0"
+              />
+            </li>
+          </ul>
+        </div>
       </Transition>
     </Teleport>
 

@@ -27,7 +27,7 @@ function selectAll() {
   if (isHome.value) {
     const next: Record<string, string> = {}
     for (const [key, value] of Object.entries(route.query)) {
-      if (key === 'college' || key === 'major' || key === 'page') continue
+      if (key === 'college' || key === 'major' || key === 'course' || key === 'collection' || key === 'page') continue
       if (typeof value === 'string' && value) next[key] = value
     }
     router.replace({ query: next })
@@ -42,7 +42,7 @@ function selectMajor(major: Major) {
   if (isHome.value) {
     const next: Record<string, string> = {}
     for (const [key, value] of Object.entries(route.query)) {
-      if (key === 'page') continue
+      if (key === 'page' || key === 'course' || key === 'collection') continue
       if (typeof value === 'string' && value) next[key] = value
     }
     next.college = major.college

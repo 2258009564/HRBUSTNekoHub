@@ -48,37 +48,49 @@ const showConfirmPassword = ref(false)
 const nickname = ref('')
 const code = ref('')
 const selectedCollege = ref('')
-const majorId = ref<number>(0)
+const majorId = ref<number | null>(null)
 const grade = ref<number>(1)
+const majorValidationShown = ref(false)
 
 const selectableMajors = computed(() => studentSelectableMajors(catalog.majors))
 const colleges = computed(() => listColleges(selectableMajors.value))
 const collegeOptions = computed(() => colleges.value.map((college) => ({ value: college, label: college })))
 const filteredMajors = computed(() => filterMajorsByCollege(selectableMajors.value, selectedCollege.value))
 const majorOptions = computed(() =>
-  filteredMajors.value.map((major) => ({ value: major.id, label: major.name })),
+  filteredMajors.value.map((major) => ({
+    value: major.id,
+    label: major.name,
+    hint: selectedCollege.value ? undefined : major.college,
+  })),
 )
 
-watch(
-  selectableMajors,
-  (list) => {
-    if (list.length === 0) return
-    if (!selectedCollege.value || !colleges.value.includes(selectedCollege.value)) {
-      selectedCollege.value = list[0]!.college
+// 切换学院时仅在已选专业不属于新学院时清空，绝不自动选中列表第一个专业
+function onCollegeSelected(value: string | number) {
+  const nextCollege = String(value || '')
+  selectedCollege.value = nextCollege
+  if (majorId.value !== null) {
+    const current = selectableMajors.value.find((m) => m.id === majorId.value)
+    if (!current || (nextCollege && current.college !== nextCollege)) {
+      majorId.value = null
     }
-    if (!majorId.value || !filteredMajors.value.some((m) => m.id === majorId.value)) {
-      majorId.value = filteredMajors.value[0]?.id ?? 0
-    }
-  },
-  { immediate: true },
-)
-
-watch(selectedCollege, () => {
-  const first = filteredMajors.value[0]
-  if (first && !filteredMajors.value.some((major) => major.id === majorId.value)) {
-    majorId.value = first.id
   }
-})
+}
+
+// 若用户未先选学院而直接搜索选择了专业，同步回填其所在学院
+function onMajorSelected(value: string | number) {
+  const id = Number(value)
+  if (!id) {
+    majorId.value = null
+    return
+  }
+  majorId.value = id
+  const matched = selectableMajors.value.find((m) => m.id === id)
+  if (matched && selectedCollege.value !== matched.college) {
+    selectedCollege.value = matched.college
+  }
+}
+
+const showMajorError = computed(() => majorValidationShown.value && !majorId.value)
 
 onMounted(() => {
   catalog.loadMajors()
@@ -102,6 +114,7 @@ function switchMode(value: string | number) {
   password.value = ''
   confirmPassword.value = ''
   code.value = ''
+  majorValidationShown.value = false
   if (mode.value === 'register') {
     catalog.loadMajors()
   }
@@ -178,8 +191,9 @@ async function submitLogin() {
 }
 
 async function submitRegister() {
+  majorValidationShown.value = true
   if (!majorId.value) {
-    error.value = '请选择所在学院和专业'
+    error.value = '请选择所在学院和所属专业'
     return
   }
   if (password.value !== confirmPassword.value) {
@@ -410,20 +424,30 @@ async function submitResetPassword() {
 
         <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <MSelect
-            v-model="selectedCollege"
+            :model-value="selectedCollege"
             label="所在学院"
             name="college"
+            placeholder="请选择所在学院"
+            searchable
+            search-placeholder="搜索学院..."
             required
             :options="collegeOptions"
             :empty-text="catalog.majorsLoading ? '加载学院中...' : '暂无学院数据'"
+            @update:model-value="onCollegeSelected"
           />
           <MSelect
-            v-model="majorId"
+            :model-value="majorId"
             label="所属专业"
             name="major_id"
+            placeholder="请选择所属专业"
+            searchable
+            search-placeholder="搜索专业名称..."
             required
+            :error="showMajorError"
+            error-text="请选择你所在的专业"
             :options="majorOptions"
             :empty-text="catalog.majorsLoading ? '加载专业中...' : '暂无专业数据'"
+            @update:model-value="onMajorSelected"
           />
         </div>
 

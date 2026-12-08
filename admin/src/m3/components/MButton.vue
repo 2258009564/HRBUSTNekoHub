@@ -82,7 +82,7 @@ const classes = computed(() => [
     :aria-label="ariaLabel"
     :tabindex="href && isDisabled ? -1 : undefined"
   >
-    <MLoadingIndicator v-if="loading" :size="ICON_SIZE[size]" label="处理中" />
+    <MLoadingIndicator v-if="loading" :size="ICON_SIZE[size]" color="current" label="处理中" />
     <MIcon v-else-if="icon" :name="icon" :size="ICON_SIZE[size]" />
     <slot />
     <MIcon v-if="trailingIcon" :name="trailingIcon" :size="ICON_SIZE[size]" />

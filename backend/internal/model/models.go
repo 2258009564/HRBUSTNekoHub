@@ -251,3 +251,25 @@ type Report struct {
 	AdminNote  string     `gorm:"type:text" json:"admin_note"`
 	CreatedAt  time.Time  `gorm:"index" json:"created_at"`
 }
+
+// Collection represents a user-created study material collection/series.
+type Collection struct {
+	ID          uint      `gorm:"primaryKey" json:"id"`
+	UserID      uint      `gorm:"index;not null" json:"user_id"`
+	User        User      `gorm:"foreignKey:UserID" json:"-"`
+	Title       string    `gorm:"size:80;not null" json:"title"`
+	Description string    `gorm:"type:text" json:"description"`
+	CreatedAt   time.Time `gorm:"index" json:"created_at"`
+	UpdatedAt   time.Time `json:"updated_at"`
+}
+
+// CollectionItem links a material to a user's collection.
+type CollectionItem struct {
+	ID           uint       `gorm:"primaryKey" json:"id"`
+	CollectionID uint       `gorm:"uniqueIndex:idx_col_item_col_mat;index;not null" json:"collection_id"`
+	Collection   Collection `gorm:"foreignKey:CollectionID" json:"-"`
+	MaterialID   uint       `gorm:"uniqueIndex:idx_col_item_col_mat;index;not null" json:"material_id"`
+	Material     Material   `gorm:"foreignKey:MaterialID" json:"-"`
+	SortOrder    int        `gorm:"not null;default:0" json:"sort_order"`
+	CreatedAt    time.Time  `json:"created_at"`
+}

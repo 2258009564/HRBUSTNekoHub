@@ -3,7 +3,6 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { apiRequest, resolveApiUrl } from '../api/client'
 import CampusVerificationCard from '../components/CampusVerificationCard.vue'
-import DeleteMaterialDialog from '../components/DeleteMaterialDialog.vue'
 import {
   MAvatar,
   MBanner,
@@ -12,11 +11,8 @@ import {
   MEmptyState,
   MIcon,
   MIconButton,
-  MList,
-  MListItem,
   MSegmentedButton,
   MSelect,
-  MSkeleton,
   MStatusPill,
   MTag,
   MTextField,
@@ -24,31 +20,23 @@ import {
 } from '../m3'
 import { useAuthStore } from '../stores/auth'
 import { useCatalogStore } from '../stores/catalog'
-import type { FavoriteCommentItem, Material, User, UserStats } from '../types'
+import type { User, UserStats } from '../types'
 import {
   ACADEMIC_GRADES,
   filterMajorsByCollege,
   listColleges,
   studentSelectableMajors,
 } from '../utils/catalog'
-import { downloadMaterialDirect } from '../utils/download'
-import { formatBytes, formatDateTime, gradeLabel } from '../utils/format'
+import { formatDateTime, gradeLabel } from '../utils/format'
 
 const router = useRouter()
 const auth = useAuthStore()
 const catalog = useCatalogStore()
 const snackbar = useSnackbar()
 
-const myMaterials = ref<Material[]>([])
-const myFavorites = ref<Material[]>([])
-const myLikedComments = ref<FavoriteCommentItem[]>([])
 const myStats = ref<UserStats | null>(null)
-type ProfileSection = 'overview' | 'verify' | 'profile' | 'security' | 'uploads' | 'favorites' | 'comments'
+type ProfileSection = 'overview' | 'verify' | 'profile' | 'security'
 const activeSection = ref<ProfileSection>('overview')
-const loading = ref(false)
-const loadError = ref('')
-const deleteTarget = ref<Material | null>(null)
-const downloadingId = ref<number | null>(null)
 
 const navSections = computed(() => [
   { id: 'overview' as const, label: '账号概览', icon: 'person' },
@@ -60,15 +48,12 @@ const navSections = computed(() => [
   },
   { id: 'profile' as const, label: '个人资料设置', icon: 'edit' },
   { id: 'security' as const, label: '账号安全与密码', icon: 'lock' },
-  { id: 'uploads' as const, label: '我上传的资料', icon: 'upload_file', count: myMaterials.value.length },
-  { id: 'favorites' as const, label: '我收藏的资料', icon: 'bookmark', count: myFavorites.value.length },
-  { id: 'comments' as const, label: '点赞评论', icon: 'favorite', count: myLikedComments.value.length },
 ])
 
 // 个人设置表单状态
 const editNickname = ref('')
 const selectedCollege = ref('')
-const editMajorId = ref<number>(0)
+const editMajorId = ref<number | null>(null)
 const editGrade = ref<number>(1)
 const savingProfile = ref(false)
 const profileError = ref('')
@@ -261,7 +246,11 @@ const colleges = computed(() => listColleges(selectableMajors.value))
 const collegeOptions = computed(() => colleges.value.map((college) => ({ value: college, label: college })))
 const filteredMajors = computed(() => filterMajorsByCollege(selectableMajors.value, selectedCollege.value))
 const majorOptions = computed(() =>
-  filteredMajors.value.map((major) => ({ value: major.id, label: major.name })),
+  filteredMajors.value.map((major) => ({
+    value: major.id,
+    label: major.name,
+    hint: selectedCollege.value ? undefined : major.college,
+  })),
 )
 
 const isProfileDirty = computed(() => {
@@ -269,7 +258,7 @@ const isProfileDirty = computed(() => {
   if (!user) return false
   return (
     editNickname.value.trim() !== user.nickname ||
-    editMajorId.value !== (user.major_id ?? 0) ||
+    (editMajorId.value ?? 0) !== (user.major_id ?? 0) ||
     editGrade.value !== (user.grade || 0)
   )
 })
@@ -277,19 +266,39 @@ const isProfileDirty = computed(() => {
 function syncAcademicFromUser() {
   const user = auth.user
   if (!user) return
-  const list = selectableMajors.value
   const userMajor = user.major_id ? catalog.majors.find((m) => m.id === user.major_id) : undefined
   if (userMajor) {
     selectedCollege.value = userMajor.college
     editMajorId.value = userMajor.id
-  } else if (list.length > 0) {
-    if (!selectedCollege.value || !colleges.value.includes(selectedCollege.value)) {
-      selectedCollege.value = list[0]!.college
-    }
-    const matching = filterMajorsByCollege(list, selectedCollege.value)
-    editMajorId.value = matching[0]?.id ?? 0
+  } else {
+    selectedCollege.value = ''
+    editMajorId.value = null
   }
   editGrade.value = user.grade && user.grade >= 1 && user.grade <= 4 ? user.grade : 1
+}
+
+function onCollegeSelected(value: string | number) {
+  const nextCollege = String(value || '')
+  selectedCollege.value = nextCollege
+  if (editMajorId.value !== null) {
+    const current = selectableMajors.value.find((m) => m.id === editMajorId.value)
+    if (!current || (nextCollege && current.college !== nextCollege)) {
+      editMajorId.value = null
+    }
+  }
+}
+
+function onMajorSelected(value: string | number) {
+  const id = Number(value)
+  if (!id) {
+    editMajorId.value = null
+    return
+  }
+  editMajorId.value = id
+  const matched = selectableMajors.value.find((m) => m.id === id)
+  if (matched && selectedCollege.value !== matched.college) {
+    selectedCollege.value = matched.college
+  }
 }
 
 function syncSettingsFromUser() {
@@ -309,21 +318,10 @@ watch(
 )
 
 watch(selectableMajors, () => {
-  if (!editMajorId.value) {
+  if (editMajorId.value === null && auth.user?.major_id) {
     syncAcademicFromUser()
   }
 })
-
-watch(selectedCollege, () => {
-  const first = filteredMajors.value[0]
-  if (first && !filteredMajors.value.some((major) => major.id === editMajorId.value)) {
-    editMajorId.value = first.id
-  }
-})
-
-const totalDownloads = computed(() =>
-  myMaterials.value.reduce((sum, item) => sum + item.download_count, 0),
-)
 
 const statusLabel = computed(() => {
   if (!auth.user) return '未登录'
@@ -339,33 +337,15 @@ const userAcademicSummary = computed(() => {
   return `${user.college} · ${user.major_name} · ${gradeText}`
 })
 
-async function loadMyMaterials() {
+async function loadMyStats() {
   if (!auth.isLoggedIn) {
-    myMaterials.value = []
-    myFavorites.value = []
-    myLikedComments.value = []
     myStats.value = null
-    loading.value = false
-    loadError.value = ''
     return
   }
-  loading.value = true
-  loadError.value = ''
   try {
-    const [matsRes, favsRes, cmtLikesRes, statsRes] = await Promise.all([
-      apiRequest<{ items: Material[] }>('/api/my/materials'),
-      apiRequest<{ items: Material[] }>('/api/my/favorites'),
-      apiRequest<{ items: FavoriteCommentItem[] }>('/api/my/liked-comments'),
-      apiRequest<UserStats>('/api/my/stats'),
-    ])
-    myMaterials.value = matsRes.items
-    myFavorites.value = favsRes.items
-    myLikedComments.value = cmtLikesRes.items
-    myStats.value = statsRes
-  } catch (error) {
-    loadError.value = (error as Error).message || '加载个人数据失败'
-  } finally {
-    loading.value = false
+    myStats.value = await apiRequest<UserStats>('/api/my/stats')
+  } catch {
+    myStats.value = null
   }
 }
 
@@ -395,38 +375,22 @@ async function saveProfile() {
   }
 }
 
-async function handleDownload(item: Material) {
-  downloadingId.value = item.id
-  try {
-    await downloadMaterialDirect(item.id)
-    item.download_count += 1
-  } catch (error) {
-    snackbar.error((error as Error).message || '获取下载链接失败')
-  } finally {
-    downloadingId.value = null
-  }
-}
-
-function onMaterialDeleted(deletedId: number) {
-  myMaterials.value = myMaterials.value.filter((item) => item.id !== deletedId)
-}
-
 watch(
   () => auth.isLoggedIn,
   () => {
-    loadMyMaterials()
+    loadMyStats()
   },
 )
 
 watch(
   () => catalog.uploadSeq,
   () => {
-    loadMyMaterials()
+    loadMyStats()
   },
 )
 
 onMounted(async () => {
-  await Promise.all([catalog.loadMajors(), loadMyMaterials()])
+  await Promise.all([catalog.loadMajors(), loadMyStats()])
   syncSettingsFromUser()
 })
 </script>
@@ -436,8 +400,8 @@ onMounted(async () => {
     <MCard v-if="!auth.isLoggedIn" variant="outlined" padding="lg">
       <MEmptyState
         icon="person"
-        title="登录后查看个人资料"
-        description="登录或注册账号后，即可查看你的账号认证状态、个人设置与上传记录"
+        title="登录后查看个人中心"
+        description="登录或注册账号后，即可查看你的账号认证状态、个人资料设置与安全配置"
       >
         <template #actions>
           <MButton
@@ -514,12 +478,6 @@ onMounted(async () => {
                 >
                   {{ item.badge }}
                 </span>
-                <span
-                  v-else-if="item.count !== undefined"
-                  class="shrink-0 rounded-full bg-surface-container-highest px-2 py-0.5 typescale-label-sm tabular-nums text-on-surface-variant"
-                >
-                  {{ item.count }}
-                </span>
               </button>
             </div>
           </MCard>
@@ -531,24 +489,29 @@ onMounted(async () => {
         <!-- 1. 账号概览 -->
         <template v-if="activeSection === 'overview'">
           <MCard variant="outlined" padding="lg">
-            <div class="space-y-1">
-              <h2 class="typescale-title-lg text-on-surface">账号概览</h2>
-              <p class="typescale-body-sm text-on-surface-variant">
-                {{ userAcademicSummary }} · 注册于 {{ formatDateTime(auth.user.created_at) }}
-              </p>
+            <div class="flex flex-wrap items-start justify-between gap-3">
+              <div class="space-y-1">
+                <h2 class="typescale-title-lg text-on-surface">账号概览</h2>
+                <p class="typescale-body-sm text-on-surface-variant">
+                  {{ userAcademicSummary }} · 注册于 {{ formatDateTime(auth.user.created_at) }}
+                </p>
+              </div>
+              <MButton variant="tonal" size="s" icon="bookmarks" @click="router.push('/space')">
+                前往个人空间
+              </MButton>
             </div>
 
             <div class="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
               <div class="rounded-2xl bg-surface-container-low px-4 py-3">
                 <p class="typescale-body-sm text-on-surface-variant">已上传资料</p>
                 <p class="mt-1 typescale-title-lg tabular-nums text-on-surface">
-                  {{ myMaterials.length }} 份
+                  {{ myStats?.upload_count ?? 0 }} 份
                 </p>
               </div>
               <div class="rounded-2xl bg-surface-container-low px-4 py-3">
                 <p class="typescale-body-sm text-on-surface-variant">累计被下载</p>
                 <p class="mt-1 typescale-title-lg tabular-nums text-on-surface">
-                  {{ totalDownloads }} 次
+                  {{ myStats?.total_downloads ?? 0 }} 次
                 </p>
               </div>
               <div class="rounded-2xl bg-surface-container-low px-4 py-3">
@@ -691,20 +654,28 @@ onMounted(async () => {
 
             <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <MSelect
-                v-model="selectedCollege"
+                :model-value="selectedCollege"
                 label="所在学院"
                 name="college"
+                placeholder="请选择所在学院"
+                searchable
+                search-placeholder="搜索学院..."
                 required
                 :options="collegeOptions"
                 :empty-text="catalog.majorsLoading ? '加载学院中...' : '暂无学院数据'"
+                @update:model-value="onCollegeSelected"
               />
               <MSelect
-                v-model="editMajorId"
+                :model-value="editMajorId"
                 label="所属专业"
                 name="major_id"
+                placeholder="请选择所属专业"
+                searchable
+                search-placeholder="搜索专业名称..."
                 required
                 :options="majorOptions"
                 :empty-text="catalog.majorsLoading ? '加载专业中...' : '暂无专业数据'"
+                @update:model-value="onMajorSelected"
               />
             </div>
 
@@ -744,7 +715,7 @@ onMounted(async () => {
         </MCard>
 
         <!-- 4. 账号安全与密码 -->
-        <MCard v-else-if="activeSection === 'security'" variant="outlined" padding="lg">
+        <MCard v-else variant="outlined" padding="lg">
           <div class="flex flex-wrap items-center justify-between gap-3">
             <div class="space-y-1">
               <h2 id="password-settings-heading" class="typescale-title-lg text-on-surface">账号安全 · 修改密码</h2>
@@ -868,171 +839,7 @@ onMounted(async () => {
             </div>
           </form>
         </MCard>
-
-        <!-- 5/6/7. 上传与收藏记录 -->
-        <MCard v-else variant="outlined" padding="none">
-          <div class="border-b border-outline-variant/50 px-5 py-3.5">
-            <h2 class="typescale-title-md font-medium text-on-surface">
-              {{ navSections.find((s) => s.id === activeSection)?.label }}
-            </h2>
-          </div>
-
-          <div v-if="loading" class="space-y-3 p-5">
-            <MSkeleton variant="text" :lines="2" />
-            <MSkeleton variant="text" :lines="2" />
-          </div>
-
-          <div v-else-if="loadError" class="p-5">
-            <MBanner tone="error" title="加载失败">
-              <div class="flex flex-wrap items-center justify-between gap-3">
-                <span>{{ loadError }}</span>
-                <MButton variant="tonal" size="xs" @click="loadMyMaterials">重新加载</MButton>
-              </div>
-            </MBanner>
-          </div>
-
-          <div v-else-if="activeSection === 'uploads'" class="max-h-[65dvh] overflow-y-auto overscroll-contain">
-            <MEmptyState
-              v-if="myMaterials.length === 0"
-              icon="upload_file"
-              title="暂无上传记录"
-              description="返回资料目录后点击顶栏「上传资料」即可分享你的学习资料"
-            />
-
-            <MList v-else divided>
-              <MListItem
-                v-for="item in myMaterials"
-                :key="item.id"
-                :lines="2"
-                leading-icon="description"
-              >
-                <span class="inline-flex max-w-full items-center gap-2">
-                  <span class="truncate">{{ item.title }}</span>
-                  <MTag v-if="item.status === 'pending'" label="未完成上传" tone="warning" />
-                </span>
-
-                <template #supporting>
-                  {{ item.major_name }} · {{ gradeLabel(item.grade) }} · {{ item.course_name }} ·
-                  {{ formatBytes(item.file_size) }} · {{ item.download_count }} 次下载 ·
-                  {{ item.like_count }} 赞 · {{ formatDateTime(item.created_at) }}
-                </template>
-
-                <template #trailing>
-                  <div class="flex shrink-0 items-center gap-1.5">
-                    <MButton
-                      v-if="item.status !== 'pending'"
-                      variant="tonal"
-                      size="xs"
-                      icon="download"
-                      :loading="downloadingId === item.id"
-                      @click="handleDownload(item)"
-                    >
-                      下载
-                    </MButton>
-                    <MButton
-                      variant="text"
-                      size="xs"
-                      tone="error"
-                      icon="delete"
-                      @click="deleteTarget = item"
-                    >
-                      删除
-                    </MButton>
-                  </div>
-                </template>
-              </MListItem>
-            </MList>
-          </div>
-
-          <div v-else-if="activeSection === 'favorites'" class="max-h-[65dvh] overflow-y-auto overscroll-contain">
-            <MEmptyState
-              v-if="myFavorites.length === 0"
-              icon="bookmark_border"
-              title="暂无收藏的资料"
-              description="在资料目录中点击收藏按钮，即可将常用资料保存到这里"
-            />
-
-            <MList v-else divided>
-              <MListItem
-                v-for="item in myFavorites"
-                :key="item.id"
-                :lines="2"
-                leading-icon="bookmark"
-              >
-                <span class="truncate">{{ item.title }}</span>
-
-                <template #supporting>
-                  {{ item.major_name }} · {{ gradeLabel(item.grade) }} · {{ item.course_name }} ·
-                  {{ formatBytes(item.file_size) }} · {{ item.download_count }} 次下载
-                </template>
-
-                <template #trailing>
-                  <div class="flex shrink-0 items-center gap-1.5">
-                    <MButton
-                      variant="text"
-                      size="xs"
-                      icon="open_in_new"
-                      @click="router.push({ path: '/', query: { material: String(item.id) } })"
-                    >
-                      查看评论
-                    </MButton>
-                    <MButton
-                      variant="tonal"
-                      size="xs"
-                      icon="download"
-                      :loading="downloadingId === item.id"
-                      @click="handleDownload(item)"
-                    >
-                      下载
-                    </MButton>
-                  </div>
-                </template>
-              </MListItem>
-            </MList>
-          </div>
-
-          <div v-else class="max-h-[65dvh] overflow-y-auto overscroll-contain">
-            <MEmptyState
-              v-if="myLikedComments.length === 0"
-              icon="favorite"
-              title="暂无点赞的评论"
-              description="在资料评论区点击点赞图标，即可在这里查看你赞过的评论"
-            />
-
-            <MList v-else divided>
-              <MListItem
-                v-for="cmt in myLikedComments"
-                :key="cmt.id"
-                :lines="3"
-                leading-icon="chat_bubble_outline"
-              >
-                <span class="truncate">{{ cmt.content }}</span>
-
-                <template #supporting>
-                  来自《{{ cmt.material_title }}》 · {{ cmt.user_nickname }} · {{ cmt.like_count }} 赞 · {{ formatDateTime(cmt.created_at) }}
-                </template>
-
-                <template #trailing>
-                  <MButton
-                    variant="tonal"
-                    size="xs"
-                    icon="open_in_new"
-                    @click="router.push({ path: '/', query: { material: String(cmt.material_id), comment: String(cmt.id) } })"
-                  >
-                    跳转定位
-                  </MButton>
-                </template>
-              </MListItem>
-            </MList>
-          </div>
-        </MCard>
       </section>
     </div>
-
-    <DeleteMaterialDialog
-      :material="deleteTarget"
-      @close="deleteTarget = null"
-      @deleted="onMaterialDeleted"
-    />
   </div>
 </template>

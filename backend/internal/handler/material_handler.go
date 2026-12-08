@@ -193,41 +193,55 @@ func (l *downloadLimiter) allow(userID uint, materialID uint64) (bool, string) {
 	return true, ""
 }
 
+type materialCollectionRef struct {
+	ID    uint   `json:"id"`
+	Title string `json:"title"`
+}
+
 type materialPublicDTO struct {
-	ID                uint      `json:"id"`
-	Title             string    `json:"title"`
-	Description       string    `json:"description"`
-	MajorID           uint      `json:"major_id"`
-	College           string    `json:"college"`
-	MajorName         string    `json:"major_name"`
-	CourseID          *uint     `json:"course_id,omitempty"`
-	CourseName        string    `json:"course_name"`
-	Grade             int       `json:"grade"`
-	FileName          string    `json:"file_name"`
-	FileSize          int64     `json:"file_size"`
-	FileExt           string    `json:"file_ext"`
-	Semester          string    `json:"semester"`
-	Tags              []string  `json:"tags"`
-	UploaderID        uint      `json:"uploader_id"`
-	UploaderNickname  string    `json:"uploader_nickname"`
-	UploaderAvatarURL string    `json:"uploader_avatar_url,omitempty"`
-	UploaderVerified  bool      `json:"uploader_verified"`
-	UploaderBanned    bool      `json:"uploader_banned"`
-	UploaderBadge     string    `json:"uploader_badge"`
-	UploaderBadgeKind string    `json:"uploader_badge_kind"`
-	UploaderRole      string    `json:"uploader_role,omitempty"`
-	DownloadCount     int64     `json:"download_count"`
-	LikeCount         int64     `json:"like_count"`
-	FavoriteCount     int64     `json:"favorite_count"`
-	CommentCount      int64     `json:"comment_count"`
-	ShareCount        int64     `json:"share_count"`
-	LikedByMe         bool      `json:"liked_by_me"`
-	FavoritedByMe     bool      `json:"favorited_by_me"`
-	Status            string    `json:"status"`
-	CreatedAt         time.Time `json:"created_at"`
+	ID                uint                    `json:"id"`
+	Title             string                  `json:"title"`
+	Description       string                  `json:"description"`
+	MajorID           uint                    `json:"major_id"`
+	College           string                  `json:"college"`
+	MajorName         string                  `json:"major_name"`
+	CourseID          *uint                   `json:"course_id,omitempty"`
+	CourseName        string                  `json:"course_name"`
+	Grade             int                     `json:"grade"`
+	FileName          string                  `json:"file_name"`
+	FileSize          int64                   `json:"file_size"`
+	FileExt           string                  `json:"file_ext"`
+	Semester          string                  `json:"semester"`
+	Tags              []string                `json:"tags"`
+	UploaderID        uint                    `json:"uploader_id"`
+	UploaderNickname  string                  `json:"uploader_nickname"`
+	UploaderAvatarURL string                  `json:"uploader_avatar_url,omitempty"`
+	UploaderMajorID   *uint                   `json:"uploader_major_id,omitempty"`
+	UploaderMajorName string                  `json:"uploader_major_name,omitempty"`
+	UploaderCollege   string                  `json:"uploader_college,omitempty"`
+	UploaderVerified  bool                    `json:"uploader_verified"`
+	UploaderBanned    bool                    `json:"uploader_banned"`
+	UploaderBadge     string                  `json:"uploader_badge"`
+	UploaderBadgeKind string                  `json:"uploader_badge_kind"`
+	UploaderRole      string                  `json:"uploader_role,omitempty"`
+	Collections       []materialCollectionRef `json:"collections,omitempty"`
+	DownloadCount     int64                   `json:"download_count"`
+	LikeCount         int64                   `json:"like_count"`
+	FavoriteCount     int64                   `json:"favorite_count"`
+	CommentCount      int64                   `json:"comment_count"`
+	ShareCount        int64                   `json:"share_count"`
+	LikedByMe         bool                    `json:"liked_by_me"`
+	FavoritedByMe     bool                    `json:"favorited_by_me"`
+	Status            string                  `json:"status"`
+	CreatedAt         time.Time               `json:"created_at"`
 }
 
 func toMaterialPublicDTO(m *model.Material) materialPublicDTO {
+	var uploaderMajorName, uploaderCollege string
+	if m.Uploader.Major != nil {
+		uploaderMajorName = m.Uploader.Major.Name
+		uploaderCollege = m.Uploader.Major.College
+	}
 	return materialPublicDTO{
 		ID:                m.ID,
 		Title:             m.Title,
@@ -246,6 +260,9 @@ func toMaterialPublicDTO(m *model.Material) materialPublicDTO {
 		UploaderID:        m.UploaderID,
 		UploaderNickname:  m.Uploader.Nickname,
 		UploaderAvatarURL: m.Uploader.AvatarURL(),
+		UploaderMajorID:   m.Uploader.MajorID,
+		UploaderMajorName: uploaderMajorName,
+		UploaderCollege:   uploaderCollege,
 		UploaderVerified:  m.Uploader.IsVerified,
 		UploaderBanned:    m.Uploader.IsBanned,
 		UploaderBadge:     m.Uploader.BadgeLabel(),
@@ -259,6 +276,51 @@ func toMaterialPublicDTO(m *model.Material) materialPublicDTO {
 		Status:            m.Status,
 		CreatedAt:         m.CreatedAt,
 	}
+}
+
+func (h *MaterialHandler) attachCollections(items []materialPublicDTO) {
+	if len(items) == 0 || h.db == nil {
+		return
+	}
+	ids := make([]uint, 0, len(items))
+	for _, it := range items {
+		ids = append(ids, it.ID)
+	}
+	var rows []struct {
+		MaterialID   uint
+		CollectionID uint
+		Title        string
+	}
+	if err := h.db.Table("collection_items ci").
+		Select("ci.material_id AS material_id, c.id AS collection_id, c.title AS title").
+		Joins("JOIN collections c ON c.id = ci.collection_id").
+		Where("ci.material_id IN ?", ids).
+		Order("ci.created_at ASC, c.id ASC").
+		Scan(&rows).Error; err != nil {
+		return
+	}
+	byMat := make(map[uint][]materialCollectionRef)
+	for _, r := range rows {
+		byMat[r.MaterialID] = append(byMat[r.MaterialID], materialCollectionRef{
+			ID:    r.CollectionID,
+			Title: r.Title,
+		})
+	}
+	for i := range items {
+		if cols := byMat[items[i].ID]; len(cols) > 0 {
+			items[i].Collections = cols
+		}
+	}
+}
+
+func (h *MaterialHandler) hydrateMaterials(c *gin.Context, rows []model.Material) []materialPublicDTO {
+	items := make([]materialPublicDTO, 0, len(rows))
+	for i := range rows {
+		items = append(items, toMaterialPublicDTO(&rows[i]))
+	}
+	h.attachUserStates(c, items)
+	h.attachCollections(items)
+	return items
 }
 
 func (h *MaterialHandler) attachUserStates(c *gin.Context, items []materialPublicDTO) {
@@ -290,6 +352,63 @@ func (h *MaterialHandler) attachUserStates(c *gin.Context, items []materialPubli
 	}
 }
 
+func (h *MaterialHandler) resolveSharedCourseNamesForMajors(majorIDs []uint) []string {
+	if h.db == nil || len(majorIDs) == 0 {
+		return nil
+	}
+	courseMajorIDs := make([]uint, 0, len(majorIDs)+1)
+	seenMajor := make(map[uint]bool, len(majorIDs)+1)
+	for _, mid := range majorIDs {
+		if mid > 0 && !seenMajor[mid] {
+			seenMajor[mid] = true
+			courseMajorIDs = append(courseMajorIDs, mid)
+		}
+	}
+
+	var general model.Major
+	if err := h.db.Select("id").Where("code = ?", "GENERAL").First(&general).Error; err == nil && general.ID > 0 {
+		if !seenMajor[general.ID] {
+			courseMajorIDs = append(courseMajorIDs, general.ID)
+		}
+	}
+
+	nameSet := make(map[string]struct{})
+	var presetNames []string
+	if len(courseMajorIDs) > 0 {
+		_ = h.db.Model(&model.Course{}).
+			Where("major_id IN ? OR major_id IS NULL", courseMajorIDs).
+			Pluck("LOWER(TRIM(name))", &presetNames).Error
+	} else {
+		_ = h.db.Model(&model.Course{}).
+			Where("major_id IS NULL").
+			Pluck("LOWER(TRIM(name))", &presetNames).Error
+	}
+	for _, n := range presetNames {
+		if trimmed := strings.TrimSpace(n); trimmed != "" {
+			nameSet[trimmed] = struct{}{}
+		}
+	}
+
+	var activeMatNames []string
+	_ = h.db.Model(&model.Material{}).
+		Where("status = ? AND major_id IN ?", model.MaterialStatusActive, majorIDs).
+		Pluck("LOWER(TRIM(course_name))", &activeMatNames).Error
+	for _, n := range activeMatNames {
+		if trimmed := strings.TrimSpace(n); trimmed != "" {
+			nameSet[trimmed] = struct{}{}
+		}
+	}
+
+	if len(nameSet) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(nameSet))
+	for n := range nameSet {
+		out = append(out, n)
+	}
+	return out
+}
+
 func (h *MaterialHandler) List(c *gin.Context) {
 	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
 	if page < 1 {
@@ -302,6 +421,8 @@ func (h *MaterialHandler) List(c *gin.Context) {
 
 	college := strings.TrimSpace(c.Query("college"))
 	majorIDStr := strings.TrimSpace(c.Query("major_id"))
+	course := strings.TrimSpace(c.Query("course"))
+	collectionIDStr := strings.TrimSpace(c.Query("collection_id"))
 	gradeStr := strings.TrimSpace(c.Query("grade"))
 	tag := strings.TrimSpace(c.Query("tag"))
 	semester := strings.TrimSpace(c.Query("semester"))
@@ -312,12 +433,33 @@ func (h *MaterialHandler) List(c *gin.Context) {
 		Joins("JOIN majors ON majors.id = materials.major_id").
 		Where("materials.status = ?", model.MaterialStatusActive)
 
-	if college != "" {
-		query = query.Where("majors.college = ?", college)
+	if collectionIDStr != "" {
+		if cid, err := strconv.ParseUint(collectionIDStr, 10, 64); err == nil && cid > 0 {
+			query = query.Joins("JOIN collection_items ci ON ci.material_id = materials.id").
+				Where("ci.collection_id = ?", cid)
+		}
 	}
-	if majorIDStr != "" {
+
+	// Selecting a specific course displays uploads for that same course across ALL majors.
+	if course != "" {
+		query = query.Where("LOWER(TRIM(materials.course_name)) = LOWER(TRIM(?))", course)
+	} else if majorIDStr != "" {
 		if mid, err := strconv.ParseUint(majorIDStr, 10, 64); err == nil && mid > 0 {
-			query = query.Where("materials.major_id = ?", mid)
+			sharedCourses := h.resolveSharedCourseNamesForMajors([]uint{uint(mid)})
+			if len(sharedCourses) > 0 {
+				query = query.Where("(materials.major_id = ? OR LOWER(TRIM(materials.course_name)) IN ?)", mid, sharedCourses)
+			} else {
+				query = query.Where("materials.major_id = ?", mid)
+			}
+		}
+	} else if college != "" {
+		var collegeMajorIDs []uint
+		_ = h.db.Model(&model.Major{}).Where("college = ?", college).Pluck("id", &collegeMajorIDs).Error
+		sharedCourses := h.resolveSharedCourseNamesForMajors(collegeMajorIDs)
+		if len(sharedCourses) > 0 {
+			query = query.Where("(majors.college = ? OR LOWER(TRIM(materials.course_name)) IN ?)", college, sharedCourses)
+		} else {
+			query = query.Where("majors.college = ?", college)
 		}
 	}
 	if gradeStr != "" {
@@ -333,7 +475,7 @@ func (h *MaterialHandler) List(c *gin.Context) {
 	}
 	if q != "" {
 		like := "%" + escapeLike(q) + "%"
-		query = query.Where("(materials.title ILIKE ? OR materials.course_name ILIKE ? OR materials.description ILIKE ?)", like, like, like)
+		query = query.Where("(LOWER(materials.title) LIKE LOWER(?) OR LOWER(materials.course_name) LIKE LOWER(?) OR LOWER(materials.description) LIKE LOWER(?))", like, like, like)
 	}
 
 	var total int64
@@ -351,7 +493,7 @@ func (h *MaterialHandler) List(c *gin.Context) {
 	}
 
 	var rows []model.Material
-	if err := query.Preload("Major").Preload("Uploader").
+	if err := query.Preload("Major").Preload("Uploader").Preload("Uploader.Major").
 		Order(orderClause).
 		Offset((page - 1) * pageSize).
 		Limit(pageSize).
@@ -360,11 +502,7 @@ func (h *MaterialHandler) List(c *gin.Context) {
 		return
 	}
 
-	items := make([]materialPublicDTO, 0, len(rows))
-	for i := range rows {
-		items = append(items, toMaterialPublicDTO(&rows[i]))
-	}
-	h.attachUserStates(c, items)
+	items := h.hydrateMaterials(c, rows)
 	c.JSON(http.StatusOK, gin.H{
 		"items":     items,
 		"total":     total,
@@ -381,7 +519,7 @@ func (h *MaterialHandler) Get(c *gin.Context) {
 	}
 
 	var m model.Material
-	if err := h.db.Preload("Major").Preload("Uploader").
+	if err := h.db.Preload("Major").Preload("Uploader").Preload("Uploader.Major").
 		Where("id = ? AND status = ?", id, model.MaterialStatusActive).
 		First(&m).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -391,42 +529,38 @@ func (h *MaterialHandler) Get(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "查询资料失败"})
 		return
 	}
-	dto := []materialPublicDTO{toMaterialPublicDTO(&m)}
-	h.attachUserStates(c, dto)
+	dto := h.hydrateMaterials(c, []model.Material{m})
 	c.JSON(http.StatusOK, gin.H{"item": dto[0]})
 }
 
 func (h *MaterialHandler) ListMine(c *gin.Context) {
 	user := middleware.CurrentUser(c)
 	var rows []model.Material
-	if err := h.db.Preload("Major").Preload("Uploader").
+	if err := h.db.Preload("Major").Preload("Uploader").Preload("Uploader.Major").
 		Where("uploader_id = ? AND status != ?", user.ID, model.MaterialStatusDeleted).
 		Order("created_at DESC").
 		Find(&rows).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "获取我的上传失败"})
 		return
 	}
-	items := make([]materialPublicDTO, 0, len(rows))
-	for i := range rows {
-		items = append(items, toMaterialPublicDTO(&rows[i]))
-	}
-	h.attachUserStates(c, items)
+	items := h.hydrateMaterials(c, rows)
 	c.JSON(http.StatusOK, gin.H{"items": items})
 }
 
 type presignUploadReq struct {
-	MajorID     uint     `json:"major_id" binding:"required"`
-	CourseID    *uint    `json:"course_id"`
-	CourseName  string   `json:"course_name" binding:"required"`
-	Grade       int      `json:"grade"`
-	Title       string   `json:"title"`
-	Description string   `json:"description"`
-	FileName    string   `json:"file_name" binding:"required"`
-	FileSize    int64    `json:"file_size" binding:"required"`
-	ContentType string   `json:"content_type"`
-	FileHash    string   `json:"file_hash"`
-	Semester    string   `json:"semester"`
-	Tags        []string `json:"tags"`
+	MajorID      uint     `json:"major_id" binding:"required"`
+	CourseID     *uint    `json:"course_id"`
+	CourseName   string   `json:"course_name" binding:"required"`
+	Grade        int      `json:"grade"`
+	Title        string   `json:"title"`
+	Description  string   `json:"description"`
+	FileName     string   `json:"file_name" binding:"required"`
+	FileSize     int64    `json:"file_size" binding:"required"`
+	ContentType  string   `json:"content_type"`
+	FileHash     string   `json:"file_hash"`
+	Semester     string   `json:"semester"`
+	Tags         []string `json:"tags"`
+	CollectionID *uint    `json:"collection_id"`
 }
 
 func (h *MaterialHandler) PresignUpload(c *gin.Context) {
@@ -475,6 +609,21 @@ func (h *MaterialHandler) PresignUpload(c *gin.Context) {
 		return
 	}
 
+	user := middleware.CurrentUser(c)
+	var targetCollectionID uint
+	if req.CollectionID != nil && *req.CollectionID > 0 {
+		var col model.Collection
+		if err := h.db.First(&col, *req.CollectionID).Error; err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "所选合集不存在"})
+			return
+		}
+		if col.UserID != user.ID {
+			c.JSON(http.StatusForbidden, gin.H{"error": "只能将资料加入自己创建的合集"})
+			return
+		}
+		targetCollectionID = col.ID
+	}
+
 	bucket, err := h.s3Pool.SelectBucketForUpload(c.Request.Context(), req.FileSize)
 	if err != nil {
 		status := http.StatusInternalServerError
@@ -487,7 +636,6 @@ func (h *MaterialHandler) PresignUpload(c *gin.Context) {
 		return
 	}
 
-	user := middleware.CurrentUser(c)
 	storageKey := fmt.Sprintf("materials/%d/%d/%s%s", req.MajorID, req.Grade, uuid.NewString(), ext)
 
 	uploadURL, err := h.s3Pool.PresignUpload(c.Request.Context(), bucket.ID, storageKey, req.ContentType, 15*time.Minute)
@@ -524,7 +672,20 @@ func (h *MaterialHandler) PresignUpload(c *gin.Context) {
 		UploaderID:  user.ID,
 		Status:      model.MaterialStatusPending,
 	}
-	if err := h.db.Create(&mat).Error; err != nil {
+	if err := h.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Create(&mat).Error; err != nil {
+			return err
+		}
+		if targetCollectionID > 0 {
+			if err := tx.Create(&model.CollectionItem{
+				CollectionID: targetCollectionID,
+				MaterialID:   mat.ID,
+			}).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "保存资料信息失败，请重试"})
 		return
 	}
@@ -681,9 +842,12 @@ func softDeleteMaterial(ctx context.Context, db *gorm.DB, pool *s3util.Pool, mat
 		if wasActive && mat.BucketID != "" && mat.FileSize > 0 {
 			if err := tx.Model(&model.StorageBucket{}).
 				Where("id = ?", mat.BucketID).
-				Update("used_bytes", gorm.Expr("GREATEST(0, used_bytes - ?)", mat.FileSize)).Error; err != nil {
+				Update("used_bytes", gorm.Expr("CASE WHEN used_bytes > ? THEN used_bytes - ? ELSE 0 END", mat.FileSize, mat.FileSize)).Error; err != nil {
 				return err
 			}
+		}
+		if err := tx.Where("material_id = ?", mat.ID).Delete(&model.CollectionItem{}).Error; err != nil {
+			return err
 		}
 		return tx.Model(&model.Report{}).
 			Where("material_id = ? AND status = ?", mat.ID, model.ReportStatusPending).
@@ -792,7 +956,7 @@ func (h *MaterialHandler) CheckDuplicate(c *gin.Context) {
 	}
 
 	var rows []model.Material
-	query := h.db.Preload("Major").Preload("Uploader").
+	query := h.db.Preload("Major").Preload("Uploader").Preload("Uploader.Major").
 		Where("file_hash = ? AND status = ?", fileHash, model.MaterialStatusActive)
 	if req.MajorID > 0 {
 		query = query.Order(gorm.Expr("CASE WHEN major_id = ? THEN 0 ELSE 1 END, created_at DESC", req.MajorID))
@@ -804,10 +968,7 @@ func (h *MaterialHandler) CheckDuplicate(c *gin.Context) {
 		return
 	}
 
-	items := make([]materialPublicDTO, 0, len(rows))
-	for i := range rows {
-		items = append(items, toMaterialPublicDTO(&rows[i]))
-	}
+	items := h.hydrateMaterials(c, rows)
 	c.JSON(http.StatusOK, gin.H{
 		"duplicate": len(items) > 0,
 		"matches":   items,
@@ -887,7 +1048,7 @@ func (h *MaterialHandler) ToggleLike(c *gin.Context) {
 				return err
 			}
 			if err := tx.Model(&model.Material{}).Where("id = ?", mat.ID).
-				Update("like_count", gorm.Expr("GREATEST(0, like_count - 1)")).Error; err != nil {
+				Update("like_count", gorm.Expr("CASE WHEN like_count > 1 THEN like_count - 1 ELSE 0 END")).Error; err != nil {
 				return err
 			}
 			liked = false
@@ -936,7 +1097,7 @@ func (h *MaterialHandler) ToggleFavorite(c *gin.Context) {
 				return err
 			}
 			if err := tx.Model(&model.Material{}).Where("id = ?", mat.ID).
-				Update("favorite_count", gorm.Expr("GREATEST(0, favorite_count - 1)")).Error; err != nil {
+				Update("favorite_count", gorm.Expr("CASE WHEN favorite_count > 1 THEN favorite_count - 1 ELSE 0 END")).Error; err != nil {
 				return err
 			}
 			favorited = false
@@ -993,17 +1154,30 @@ func (h *MaterialHandler) ListFavorites(c *gin.Context) {
 	if err := h.db.Model(&model.Material{}).
 		Joins("JOIN material_favorites mf ON mf.material_id = materials.id").
 		Where("mf.user_id = ? AND materials.status = ?", user.ID, model.MaterialStatusActive).
-		Preload("Major").Preload("Uploader").
+		Preload("Major").Preload("Uploader").Preload("Uploader.Major").
 		Order("mf.created_at DESC").
 		Find(&rows).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "获取我的收藏失败"})
 		return
 	}
 
-	items := make([]materialPublicDTO, 0, len(rows))
-	for i := range rows {
-		items = append(items, toMaterialPublicDTO(&rows[i]))
+	items := h.hydrateMaterials(c, rows)
+	c.JSON(http.StatusOK, gin.H{"items": items})
+}
+
+func (h *MaterialHandler) ListLikes(c *gin.Context) {
+	user := middleware.CurrentUser(c)
+	var rows []model.Material
+	if err := h.db.Model(&model.Material{}).
+		Joins("JOIN material_likes ml ON ml.material_id = materials.id").
+		Where("ml.user_id = ? AND materials.status = ?", user.ID, model.MaterialStatusActive).
+		Preload("Major").Preload("Uploader").Preload("Uploader.Major").
+		Order("ml.created_at DESC").
+		Find(&rows).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "获取我的点赞失败"})
+		return
 	}
-	h.attachUserStates(c, items)
+
+	items := h.hydrateMaterials(c, rows)
 	c.JSON(http.StatusOK, gin.H{"items": items})
 }

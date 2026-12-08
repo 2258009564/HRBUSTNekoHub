@@ -20,10 +20,16 @@ const router = createRouter({
       meta: { title: '登录与注册' },
     },
     {
+      path: '/space',
+      name: 'space',
+      component: () => import('../views/SpaceView.vue'),
+      meta: { title: '个人空间' },
+    },
+    {
       path: '/profile',
       name: 'profile',
       component: () => import('../views/ProfileView.vue'),
-      meta: { title: '个人资料' },
+      meta: { title: '个人中心' },
     },
     ...(import.meta.env.DEV
       ? [
