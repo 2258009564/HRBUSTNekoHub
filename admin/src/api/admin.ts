@@ -4,8 +4,10 @@
  */
 import { apiRequest } from './client'
 import type {
+  AdminCourse,
   BatchResult,
   CourseImportItem,
+  CourseShareScope,
   DashboardData,
   Major,
   Material,
@@ -25,6 +27,7 @@ export interface ListParams {
   featured?: string
   target_type?: string
   appeal_status?: string
+  share_scope?: string
   signal?: AbortSignal
 }
 
@@ -39,6 +42,7 @@ function toQuery(params: ListParams): string {
   if (params.featured !== undefined && params.featured !== '') search.set('featured', params.featured)
   if (params.target_type) search.set('target_type', params.target_type)
   if (params.appeal_status) search.set('appeal_status', params.appeal_status)
+  if (params.share_scope) search.set('share_scope', params.share_scope)
   const query = search.toString()
   return query ? `?${query}` : ''
 }
@@ -176,6 +180,28 @@ export function recalculateBucket(id: string) {
 }
 
 /* ------------------------------------------------------------------ 课程 */
+export function listAdminCourses(params: ListParams = {}) {
+  return apiRequest<Paged<AdminCourse>>(`/api/admin/courses${toQuery(params)}`, {
+    signal: params.signal,
+  })
+}
+
+export function updateCourseSharing(
+  id: number,
+  payload: { share_scope: CourseShareScope; shared_major_ids: number[] },
+) {
+  return apiRequest<{ message: string; item: AdminCourse }>(`/api/admin/courses/${id}/sharing`, {
+    method: 'PUT',
+    body: JSON.stringify(payload),
+  })
+}
+
+export function deleteAdminCourse(id: number) {
+  return apiRequest<{ message: string }>(`/api/admin/courses/${id}`, {
+    method: 'DELETE',
+  })
+}
+
 export function importCourses(items: CourseImportItem[]) {
   return apiRequest<{ inserted: number }>('/api/admin/courses/import', {
     method: 'POST',

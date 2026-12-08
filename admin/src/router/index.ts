@@ -52,7 +52,7 @@ const router = createRouter({
           path: 'courses',
           name: 'courses',
           component: () => import('../views/CoursesImportView.vue'),
-          meta: { title: '课程导入' },
+          meta: { title: '课程与共享管理' },
         },
       ],
     },

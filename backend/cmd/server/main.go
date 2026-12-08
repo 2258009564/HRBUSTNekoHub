@@ -29,6 +29,7 @@ func main() {
 		&model.EmailCode{},
 		&model.Major{},
 		&model.Course{},
+		&model.CourseMajor{},
 		&model.StorageBucket{},
 		&model.Material{},
 		&model.MaterialLike{},

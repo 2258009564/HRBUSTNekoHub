@@ -92,9 +92,12 @@ var majors2025 = []majorSeed{
 	{70, "马克思主义学院", "030101K", "法学"},
 }
 
-// Run seeds majors, initial admin, and configured S3 storage buckets idempotently.
+// Run seeds majors, common general courses, initial admin, and configured S3 storage buckets idempotently.
 func Run(db *gorm.DB, cfg *config.Config) error {
 	if err := seedMajors(db); err != nil {
+		return err
+	}
+	if err := seedGeneralCourses(db); err != nil {
 		return err
 	}
 	if err := seedAdmin(db, cfg); err != nil {
@@ -102,6 +105,76 @@ func Run(db *gorm.DB, cfg *config.Config) error {
 	}
 	if err := seedBuckets(db, cfg); err != nil {
 		return err
+	}
+	return nil
+}
+
+type generalCourseSeed struct {
+	Grade int
+	Name  string
+}
+
+var generalCourses2025 = []generalCourseSeed{
+	{1, "高等数学 A（上）"},
+	{1, "高等数学 A（下）"},
+	{1, "高等数学 B（上）"},
+	{1, "高等数学 B（下）"},
+	{1, "线性代数"},
+	{2, "概率论与数理统计"},
+	{1, "大学物理（上）"},
+	{2, "大学物理（下）"},
+	{1, "大学英语（一）"},
+	{1, "大学英语（二）"},
+	{2, "大学英语（三）"},
+	{2, "大学英语（四）"},
+	{1, "思想道德与法治"},
+	{1, "中国近现代史纲要"},
+	{2, "马克思主义基本原理"},
+	{2, "毛泽东思想和中国特色社会主义理论体系概论"},
+	{3, "习近平新时代中国特色社会主义思想概论"},
+	{0, "形势与政策"},
+	{1, "大学生心理健康教育"},
+	{0, "大学体育"},
+	{1, "C语言程序设计"},
+}
+
+func seedGeneralCourses(db *gorm.DB) error {
+	var general model.Major
+	if err := db.Where("code = ?", "GENERAL").First(&general).Error; err != nil {
+		if err == gorm.ErrRecordNotFound {
+			return nil
+		}
+		return err
+	}
+	var count int64
+	if err := db.Model(&model.Course{}).
+		Where("major_id = ? AND is_custom = ?", general.ID, false).
+		Count(&count).Error; err != nil {
+		return err
+	}
+	if count > 0 {
+		return nil
+	}
+	for _, c := range generalCourses2025 {
+		var existing model.Course
+		err := db.Where("LOWER(TRIM(name)) = LOWER(TRIM(?))", c.Name).First(&existing).Error
+		if err == nil {
+			continue
+		}
+		if err != gorm.ErrRecordNotFound {
+			return err
+		}
+		mid := general.ID
+		row := model.Course{
+			MajorID:    &mid,
+			Grade:      c.Grade,
+			Name:       c.Name,
+			ShareScope: model.CourseShareAll,
+			IsCustom:   false,
+		}
+		if err := db.Create(&row).Error; err != nil {
+			return err
+		}
 	}
 	return nil
 }

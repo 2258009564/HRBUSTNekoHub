@@ -18,6 +18,8 @@ export interface PersistedUploadSession {
   grade: number
   courseId?: number
   courseName: string
+  shareScope?: 'major' | 'college' | 'shared' | 'all'
+  sharedMajorIds?: number[]
   collectionId?: number
   semester: string
   tags: string[]

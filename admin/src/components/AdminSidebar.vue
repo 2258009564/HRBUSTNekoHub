@@ -16,7 +16,7 @@ const navItems = [
   { value: 'materials', label: '资料管理', icon: 'description' },
   { value: 'users', label: '用户', icon: 'group' },
   { value: 'buckets', label: '存储池', icon: 'database' },
-  { value: 'courses', label: '课程导入', icon: 'school' },
+  { value: 'courses', label: '课程与共享', icon: 'school' },
 ]
 
 const current = computed(() => (route.name as string) ?? 'dashboard')

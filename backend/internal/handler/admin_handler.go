@@ -16,6 +16,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type AdminHandler struct {
@@ -1209,9 +1210,11 @@ func (h *AdminHandler) RecalculateBucket(c *gin.Context) {
 }
 
 type importCourseItem struct {
-	MajorCode string `json:"major_code"`
-	Grade     int    `json:"grade"`
-	Name      string `json:"name" binding:"required"`
+	MajorCode        string   `json:"major_code"`
+	Grade            int      `json:"grade"`
+	Name             string   `json:"name" binding:"required"`
+	ShareScope       string   `json:"share_scope"`
+	SharedMajorCodes []string `json:"shared_major_codes"`
 }
 
 func (h *AdminHandler) ImportCourses(c *gin.Context) {
@@ -1242,20 +1245,307 @@ func (h *AdminHandler) ImportCourses(c *gin.Context) {
 			}
 			mid = &id
 		}
-		var existing model.Course
-		if err := h.db.Where("name = ? AND grade = ? AND (major_id = ? OR (major_id IS NULL AND ? IS NULL))", name, item.Grade, mid, mid).
-			First(&existing).Error; err == nil {
-			continue
+		shareScope := strings.TrimSpace(item.ShareScope)
+		if !isValidCourseShareScope(shareScope) {
+			shareScope = ""
 		}
-		if err := h.db.Create(&model.Course{
-			MajorID: mid,
-			Grade:   item.Grade,
-			Name:    name,
-		}).Error; err == nil {
+		if mid == nil || strings.EqualFold(majorCode, "GENERAL") {
+			shareScope = model.CourseShareAll
+		}
+		sharedMajorIDs := make([]uint, 0, len(item.SharedMajorCodes))
+		for _, code := range item.SharedMajorCodes {
+			if id, ok := codeToID[strings.TrimSpace(code)]; ok {
+				sharedMajorIDs = append(sharedMajorIDs, id)
+			}
+		}
+
+		var existingCheck model.Course
+		already := h.db.Where("LOWER(TRIM(name)) = LOWER(TRIM(?))", name).First(&existingCheck).Error == nil
+
+		if err := h.db.Transaction(func(tx *gorm.DB) error {
+			_, _, err := ensureAndSyncCourseSharingTx(tx, syncCourseSharingParams{
+				CourseName:     name,
+				AnchorMajorID:  mid,
+				Grade:          item.Grade,
+				ShareScope:     shareScope,
+				SharedMajorIDs: sharedMajorIDs,
+				IsCustom:       false,
+				BackfillMats:   true,
+			})
+			return err
+		}); err == nil && !already {
 			inserted++
 		}
 	}
 	c.JSON(http.StatusOK, gin.H{"inserted": inserted})
+}
+
+func (h *AdminHandler) ListCourses(c *gin.Context) {
+	ctx := c.Request.Context()
+	// Ensure courses referenced only by active materials exist as Course rows so admins can manage their sharing.
+	var unlinkedMats []model.Material
+	_ = h.db.WithContext(ctx).
+		Where("status = ? AND course_name != ''", model.MaterialStatusActive).
+		Order("created_at ASC").
+		Find(&unlinkedMats).Error
+	if len(unlinkedMats) > 0 {
+		seenNorm := make(map[string]bool)
+		var existingCourses []model.Course
+		_ = h.db.WithContext(ctx).Find(&existingCourses).Error
+		for _, ec := range existingCourses {
+			if key := normalizeCourseName(ec.Name); key != "" {
+				seenNorm[key] = true
+			}
+		}
+		for _, m := range unlinkedMats {
+			key := normalizeCourseName(m.CourseName)
+			if key == "" || seenNorm[key] {
+				continue
+			}
+			seenNorm[key] = true
+			mid := m.MajorID
+			uid := m.UploaderID
+			_ = h.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+				_, _, err := ensureAndSyncCourseSharingTx(tx, syncCourseSharingParams{
+					CourseName:    m.CourseName,
+					AnchorMajorID: &mid,
+					Grade:         m.Grade,
+					UserID:        &uid,
+					IsCustom:      true,
+					BackfillMats:  true,
+				})
+				return err
+			})
+		}
+	}
+
+	q := strings.TrimSpace(c.Query("q"))
+	scopeFilter := strings.TrimSpace(c.Query("share_scope"))
+	params := parseListParams(c, map[string]string{
+		"created_at": "created_at",
+		"name":       "name",
+		"grade":      "grade",
+	}, "created_at")
+
+	var majors []model.Major
+	_ = h.db.WithContext(ctx).Order("sort_order ASC, id ASC").Find(&majors).Error
+	majorMap := make(map[uint]model.Major, len(majors))
+	for _, m := range majors {
+		majorMap[m.ID] = m
+	}
+	generalID := generalMajorIDFromDB(h.db.WithContext(ctx))
+
+	query := h.db.WithContext(ctx).Model(&model.Course{})
+	if q != "" {
+		query = query.Where("LOWER(name) LIKE LOWER(?)", "%"+escapeLike(q)+"%")
+	}
+	var allCourses []model.Course
+	if err := query.Order(params.Sort + " " + params.Order + ", id ASC").Find(&allCourses).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "查询课程列表失败"})
+		return
+	}
+
+	// Deduplicate by normalized name (canonical view) so admin edits reflect unified sharing cleanly.
+	deduped := make([]model.Course, 0, len(allCourses))
+	seen := make(map[string]bool, len(allCourses))
+	for _, row := range allCourses {
+		key := normalizeCourseName(row.Name)
+		if key == "" || seen[key] {
+			continue
+		}
+		seen[key] = true
+		deduped = append(deduped, row)
+	}
+
+	dtos := hydrateCourseDTOs(h.db.WithContext(ctx), deduped, majorMap, generalID)
+	if scopeFilter != "" {
+		filtered := make([]courseDTO, 0, len(dtos))
+		for _, dto := range dtos {
+			if dto.ShareScope == scopeFilter {
+				filtered = append(filtered, dto)
+			}
+		}
+		dtos = filtered
+	}
+
+	total := int64(len(dtos))
+	start := (params.Page - 1) * params.PageSize
+	if start > len(dtos) {
+		start = len(dtos)
+	}
+	end := start + params.PageSize
+	if end > len(dtos) {
+		end = len(dtos)
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"items":     dtos[start:end],
+		"total":     total,
+		"page":      params.Page,
+		"page_size": params.PageSize,
+	})
+}
+
+type adminUpdateCourseSharingReq struct {
+	ShareScope     string `json:"share_scope" binding:"required"`
+	SharedMajorIDs []uint `json:"shared_major_ids"`
+}
+
+func (h *AdminHandler) UpdateCourseSharing(c *gin.Context) {
+	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
+	if err != nil || id == 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "无效的课程 ID"})
+		return
+	}
+	var req adminUpdateCourseSharingReq
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "请指定课程共享范围"})
+		return
+	}
+	scope := strings.TrimSpace(req.ShareScope)
+	if scope != model.CourseShareMajor && scope != model.CourseShareShared && scope != model.CourseShareAll {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "不支持的共享范围类型"})
+		return
+	}
+
+	var course model.Course
+	if err := h.db.First(&course, id).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			c.JSON(http.StatusNotFound, gin.H{"error": "课程不存在"})
+			return
+		}
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "查询课程失败"})
+		return
+	}
+
+	sharedIDs, hasGeneral, err := validateSharedMajorIDs(h.db, req.SharedMajorIDs)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	if hasGeneral {
+		scope = model.CourseShareAll
+	}
+	if scope == model.CourseShareShared && len(sharedIDs) == 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "多专业共享至少需要选择 1 个专业"})
+		return
+	}
+
+	admin := middleware.CurrentUser(c)
+	var adminUID *uint
+	if admin != nil {
+		adminUID = &admin.ID
+	}
+	generalID := generalMajorIDFromDB(h.db)
+
+	if err := h.db.Transaction(func(tx *gorm.DB) error {
+		var siblingIDs []uint
+		_ = tx.Model(&model.Course{}).Where("LOWER(TRIM(name)) = LOWER(TRIM(?))", course.Name).Pluck("id", &siblingIDs).Error
+		if len(siblingIDs) == 0 {
+			siblingIDs = []uint{course.ID}
+		}
+
+		if tx.Migrator().HasTable(&model.CourseMajor{}) {
+			if err := tx.Where("course_id IN ?", siblingIDs).Delete(&model.CourseMajor{}).Error; err != nil {
+				return err
+			}
+		}
+
+		// When downgrading a GENERAL/nil-major course to major/shared, re-anchor its primary major_id
+		// to the first selected major so GENERAL doesn't force it back to "all".
+		targetPrimaryMajorID := course.MajorID
+		if scope != model.CourseShareAll && (targetPrimaryMajorID == nil || (generalID > 0 && *targetPrimaryMajorID == generalID)) {
+			if len(sharedIDs) > 0 {
+				first := sharedIDs[0]
+				targetPrimaryMajorID = &first
+			}
+		}
+
+		effScope := scope
+		if scope == model.CourseShareShared && len(sharedIDs) == 1 && targetPrimaryMajorID != nil && sharedIDs[0] == *targetPrimaryMajorID {
+			effScope = model.CourseShareMajor
+		}
+
+		if err := tx.Model(&model.Course{}).Where("id = ?", course.ID).Updates(map[string]any{
+			"share_scope": effScope,
+			"major_id":    targetPrimaryMajorID,
+		}).Error; err != nil {
+			return err
+		}
+		if len(siblingIDs) > 1 {
+			_ = tx.Model(&model.Course{}).Where("id IN ? AND id != ?", siblingIDs, course.ID).Updates(map[string]any{
+				"share_scope": effScope,
+				"major_id":    targetPrimaryMajorID,
+			}).Error
+		}
+		course.ShareScope = effScope
+		course.MajorID = targetPrimaryMajorID
+
+		if effScope == model.CourseShareShared && tx.Migrator().HasTable(&model.CourseMajor{}) {
+			for _, mid := range sharedIDs {
+				if targetPrimaryMajorID != nil && *targetPrimaryMajorID == mid {
+					continue
+				}
+				if err := tx.Clauses(clause.OnConflict{
+					Columns:   []clause.Column{{Name: "course_id"}, {Name: "major_id"}},
+					DoNothing: true,
+				}).Create(&model.CourseMajor{
+					CourseID:  course.ID,
+					MajorID:   mid,
+					CreatedBy: adminUID,
+				}).Error; err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	}); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "更新课程共享设置失败"})
+		return
+	}
+
+	var majors []model.Major
+	_ = h.db.Order("sort_order ASC, id ASC").Find(&majors).Error
+	majorMap := make(map[uint]model.Major, len(majors))
+	for _, m := range majors {
+		majorMap[m.ID] = m
+	}
+	dtos := hydrateCourseDTOs(h.db, []model.Course{course}, majorMap, generalID)
+	c.JSON(http.StatusOK, gin.H{
+		"message": "已更新课程共享设置",
+		"item":    dtos[0],
+	})
+}
+
+func (h *AdminHandler) DeleteCourse(c *gin.Context) {
+	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
+	if err != nil || id == 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "无效的课程 ID"})
+		return
+	}
+	var course model.Course
+	if err := h.db.First(&course, id).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			c.JSON(http.StatusNotFound, gin.H{"error": "课程不存在"})
+			return
+		}
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "查询课程失败"})
+		return
+	}
+	if err := h.db.Transaction(func(tx *gorm.DB) error {
+		if tx.Migrator().HasTable(&model.CourseMajor{}) {
+			if err := tx.Where("course_id = ?", course.ID).Delete(&model.CourseMajor{}).Error; err != nil {
+				return err
+			}
+		}
+		if err := tx.Model(&model.Material{}).Where("course_id = ?", course.ID).Update("course_id", nil).Error; err != nil {
+			return err
+		}
+		return tx.Delete(&course).Error
+	}); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "删除课程记录失败"})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"message": "已删除课程记录"})
 }
 
 type batchIDsReq struct {

@@ -96,6 +96,7 @@ func TestMaterialHandlerValidation(t *testing.T) {
 		{"report invalid reason", http.MethodPost, "/materials/1/report", `{"reason_type":"invalid_reason"}`},
 		{"presign whitespace course_name", http.MethodPost, "/materials/presign-upload", `{"major_id":1,"course_name":"   ","grade":1,"file_name":"note.pdf","file_size":1024}`},
 		{"presign invalid grade", http.MethodPost, "/materials/presign-upload", `{"major_id":1,"course_name":"高数","grade":9,"file_name":"note.pdf","file_size":1024}`},
+		{"presign invalid share_scope", http.MethodPost, "/materials/presign-upload", `{"major_id":1,"course_name":"高数","grade":1,"share_scope":"planet","file_name":"note.pdf","file_size":1024}`},
 		{"presign zero size", http.MethodPost, "/materials/presign-upload", `{"major_id":1,"course_name":"高数","grade":1,"file_name":"note.pdf","file_size":0}`},
 		{"presign oversize", http.MethodPost, "/materials/presign-upload", `{"major_id":1,"course_name":"高数","grade":1,"file_name":"note.pdf","file_size":999999999}`},
 		{"presign unsupported ext", http.MethodPost, "/materials/presign-upload", `{"major_id":1,"course_name":"高数","grade":1,"file_name":"malware.exe","file_size":1024}`},

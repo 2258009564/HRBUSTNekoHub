@@ -113,10 +113,35 @@ export interface BatchResult {
   total: number
 }
 
+export type CourseShareScope = 'major' | 'shared' | 'all'
+
+export interface CourseMajorBrief {
+  id: number
+  name: string
+  college: string
+}
+
+export interface AdminCourse {
+  id: number
+  major_id: number | null
+  major_name?: string
+  college?: string
+  grade: number
+  name: string
+  share_scope: CourseShareScope
+  shared_major_ids?: number[]
+  shared_majors?: CourseMajorBrief[]
+  material_count: number
+  is_custom: boolean
+  created_at: string
+}
+
 export interface CourseImportItem {
   major_code?: string
   grade: number
   name: string
+  share_scope?: CourseShareScope
+  shared_major_codes?: string[]
 }
 
 export interface DashboardBucketStat {

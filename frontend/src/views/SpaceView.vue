@@ -2,6 +2,7 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { apiRequest, resolveApiUrl } from '../api/client'
+import CourseSharingDialog from '../components/CourseSharingDialog.vue'
 import DeleteMaterialDialog from '../components/DeleteMaterialDialog.vue'
 import PreviewDialog from '../components/PreviewDialog.vue'
 import {
@@ -59,6 +60,16 @@ const loadError = ref('')
 const downloadingId = ref<number | null>(null)
 const deleteTarget = ref<Material | null>(null)
 const previewTarget = ref<Material | null>(null)
+const sharingTarget = ref<{ courseName: string; courseId?: number; majorId: number } | null>(null)
+
+function openCourseSharing(item: Material) {
+  catalog.loadMajors()
+  sharingTarget.value = {
+    courseName: item.course_name,
+    courseId: item.course_id,
+    majorId: item.major_id,
+  }
+}
 
 // 上传列表筛选与批量选择状态
 const uploadSearch = ref('')
@@ -544,6 +555,7 @@ watch(
 )
 
 onMounted(() => {
+  catalog.loadMajors()
   loadSpaceData()
 })
 </script>
@@ -801,6 +813,15 @@ onMounted(() => {
               </div>
 
               <div class="flex shrink-0 flex-wrap items-center justify-end gap-1.5 pl-8 sm:pl-0">
+                <MButton
+                  v-if="item.status !== 'pending' && auth.canUpload"
+                  variant="tonal"
+                  size="xs"
+                  icon="school"
+                  @click="openCourseSharing(item)"
+                >
+                  共享专业
+                </MButton>
                 <MButton
                   variant="tonal"
                   size="xs"
@@ -1398,6 +1419,16 @@ onMounted(() => {
       :material="previewTarget"
       @update:open="!$event && (previewTarget = null)"
       @download="handleDownload($event)"
+    />
+
+    <CourseSharingDialog
+      :open="!!sharingTarget"
+      :course-name="sharingTarget?.courseName || ''"
+      :course-id="sharingTarget?.courseId"
+      :anchor-major-id="sharingTarget?.majorId"
+      :majors="catalog.majors"
+      @update:open="!$event && (sharingTarget = null)"
+      @updated="catalog.notifyUploaded(); loadSpaceData()"
     />
   </div>
 </template>

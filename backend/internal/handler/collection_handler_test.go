@@ -7,6 +7,7 @@ import (
 	"hrbust-nekohub/internal/config"
 	"hrbust-nekohub/internal/middleware"
 	"hrbust-nekohub/internal/model"
+	"hrbust-nekohub/internal/pkg/s3util"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -26,6 +27,8 @@ func openHandlerTestDB(t *testing.T) *gorm.DB {
 		&model.User{},
 		&model.Major{},
 		&model.Course{},
+		&model.CourseMajor{},
+		&model.StorageBucket{},
 		&model.Material{},
 		&model.MaterialLike{},
 		&model.MaterialFavorite{},
@@ -345,5 +348,221 @@ func TestCollectionsBatchAndMyLikes(t *testing.T) {
 	_ = json.Unmarshal(w7.Body.Bytes(), &likesResp)
 	if len(likesResp.Items) != 1 || likesResp.Items[0].ID != m2.ID || !likesResp.Items[0].LikedByMe {
 		t.Fatalf("expected m2 in /my/likes, got %+v", likesResp.Items)
+	}
+}
+
+func TestCourseSharingUploadAndZeroDuplicateLinking(t *testing.T) {
+	db := openHandlerTestDB(t)
+
+	// Stub S3 server so PresignUpload + ConfirmUpload (HeadObject) run end-to-end.
+	s3Stub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Length", "1024")
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer s3Stub.Close()
+
+	if err := db.Create(&model.StorageBucket{
+		ID: "b-test", Name: "测试桶", Endpoint: s3Stub.URL, Region: "us-east-1", Bucket: "bucket",
+		AccessKeyID: "ak", SecretAccessKey: "sk", ForcePathStyle: true, QuotaBytes: 1024 * 1024 * 10, Enabled: true,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	general := model.Major{College: "公共基础与通识", Code: "GENERAL", Name: "公共基础课 / 通识课程"}
+	cs := model.Major{College: "计算机学院", Code: "080901", Name: "计算机科学与技术"}
+	se := model.Major{College: "计算机学院", Code: "080902", Name: "软件工程"}
+	net := model.Major{College: "计算机学院", Code: "080903", Name: "网络工程"}
+	law := model.Major{College: "马克思主义学院", Code: "030101K", Name: "法学"}
+	db.Create(&[]model.Major{general, cs, se, net, law})
+	db.Where("code = ?", "GENERAL").First(&general)
+	db.Where("code = ?", "080901").First(&cs)
+	db.Where("code = ?", "080902").First(&se)
+	db.Where("code = ?", "080903").First(&net)
+	db.Where("code = ?", "030101K").First(&law)
+
+	uCS := model.User{Email: "cs2@test.cn", PasswordHash: "x", Nickname: "计科A", MajorID: &cs.ID, Grade: 2, IsVerified: true, Role: model.RoleUser}
+	uSE := model.User{Email: "se2@test.cn", PasswordHash: "x", Nickname: "软工B", MajorID: &se.ID, Grade: 2, IsVerified: true, Role: model.RoleUser}
+	uOther := model.User{Email: "other@test.cn", PasswordHash: "x", Nickname: "路人C", MajorID: &net.ID, Grade: 2, IsVerified: true, Role: model.RoleUser}
+	db.Create(&uCS)
+	db.Create(&uSE)
+	db.Create(&uOther)
+
+	activeUser := &uCS
+	catH := NewCatalogHandler(db)
+	matH := NewMaterialHandler(db, &config.Config{MaxUploadSizeBytes: 10 * 1024 * 1024}, s3util.NewPool(db))
+
+	r := gin.New()
+	r.Use(func(c *gin.Context) {
+		c.Set(middleware.ContextUserKey, activeUser)
+		c.Next()
+	})
+	r.GET("/courses", catH.ListCourses)
+	r.POST("/courses", catH.CreateCourse)
+	r.POST("/courses/link-majors", catH.LinkCourseMajors)
+	r.DELETE("/courses/:id/majors/:majorId", catH.UnlinkCourseMajor)
+	r.GET("/materials", matH.List)
+	r.POST("/materials/presign-upload", matH.PresignUpload)
+	r.POST("/materials/:id/confirm", matH.ConfirmUpload)
+
+	upload := func(payload map[string]any) uint {
+		raw, _ := json.Marshal(payload)
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, "/materials/presign-upload", bytes.NewReader(raw))
+		req.Header.Set("Content-Type", "application/json")
+		r.ServeHTTP(w, req)
+		if w.Code != http.StatusOK {
+			t.Fatalf("presign status=%d body=%s", w.Code, w.Body.String())
+		}
+		var pRes struct {
+			MaterialID uint `json:"material_id"`
+		}
+		_ = json.Unmarshal(w.Body.Bytes(), &pRes)
+		w2 := httptest.NewRecorder()
+		r.ServeHTTP(w2, httptest.NewRequest(http.MethodPost, fmt.Sprintf("/materials/%d/confirm", pRes.MaterialID), nil))
+		if w2.Code != http.StatusOK {
+			t.Fatalf("confirm status=%d body=%s", w2.Code, w2.Body.String())
+		}
+		return pRes.MaterialID
+	}
+
+	// 1) CS uploads "数据结构" and shares it with SE (without SE uploading anything!)
+	upload(map[string]any{
+		"major_id":         cs.ID,
+		"course_name":      "数据结构",
+		"grade":            2,
+		"file_name":        "ds-notes.pdf",
+		"file_size":        1024,
+		"share_scope":      "shared",
+		"shared_major_ids": []uint{se.ID},
+	})
+
+	// SE should immediately see "数据结构" in only_materials=1 course chips AND in /materials!
+	wCoursesSE := httptest.NewRecorder()
+	r.ServeHTTP(wCoursesSE, httptest.NewRequest(http.MethodGet, fmt.Sprintf("/courses?major_id=%d&only_materials=1", se.ID), nil))
+	if wCoursesSE.Code != http.StatusOK {
+		t.Fatalf("se courses status=%d body=%s", wCoursesSE.Code, wCoursesSE.Body.String())
+	}
+	var cRespSE struct {
+		Items []courseDTO `json:"items"`
+	}
+	_ = json.Unmarshal(wCoursesSE.Body.Bytes(), &cRespSE)
+	if len(cRespSE.Items) != 1 || cRespSE.Items[0].Name != "数据结构" || cRespSE.Items[0].ShareScope != model.CourseShareShared || cRespSE.Items[0].MaterialCount != 1 {
+		t.Fatalf("expected SE to see shared 数据结构 with count=1, got %+v", cRespSE.Items)
+	}
+
+	wMatsSE := httptest.NewRecorder()
+	r.ServeHTTP(wMatsSE, httptest.NewRequest(http.MethodGet, fmt.Sprintf("/materials?major_id=%d", se.ID), nil))
+	var mRespSE struct {
+		Items []materialPublicDTO `json:"items"`
+	}
+	_ = json.Unmarshal(wMatsSE.Body.Bytes(), &mRespSE)
+	if len(mRespSE.Items) != 1 || mRespSE.Items[0].Title != "ds-notes" {
+		t.Fatalf("expected SE to see ds-notes material, got %+v", mRespSE.Items)
+	}
+
+	// Unrelated Law major must NOT see "数据结构".
+	wMatsLaw := httptest.NewRecorder()
+	r.ServeHTTP(wMatsLaw, httptest.NewRequest(http.MethodGet, fmt.Sprintf("/materials?major_id=%d", law.ID), nil))
+	var mRespLaw struct {
+		Items []materialPublicDTO `json:"items"`
+	}
+	_ = json.Unmarshal(wMatsLaw.Body.Bytes(), &mRespLaw)
+	if len(mRespLaw.Items) != 0 {
+		t.Fatalf("expected Law not to see CS/SE 数据结构, got %+v", mRespLaw.Items)
+	}
+
+	// 2) Later single-major upload by NetEng to "数据结构" must merge additively without stripping SE's link!
+	activeUser = &uOther
+	upload(map[string]any{
+		"major_id":    net.ID,
+		"course_name": "数据结构",
+		"grade":       2,
+		"file_name":   "ds-net.pdf",
+		"file_size":   1024,
+		"share_scope": "major",
+	})
+	wMatsSE2 := httptest.NewRecorder()
+	r.ServeHTTP(wMatsSE2, httptest.NewRequest(http.MethodGet, fmt.Sprintf("/materials?major_id=%d", se.ID), nil))
+	var mRespSE2 struct {
+		Items []materialPublicDTO `json:"items"`
+	}
+	_ = json.Unmarshal(wMatsSE2.Body.Bytes(), &mRespSE2)
+	if len(mRespSE2.Items) != 2 {
+		t.Fatalf("expected SE to still see all 2 shared materials after NetEng upload, got %d", len(mRespSE2.Items))
+	}
+
+	// 3) Upload under share_scope="all" makes course immediately visible to Law (even in only_materials=1!)
+	activeUser = &uCS
+	upload(map[string]any{
+		"major_id":    cs.ID,
+		"course_name": "高等数学 A（上）",
+		"grade":       1,
+		"file_name":   "math.pdf",
+		"file_size":   1024,
+		"share_scope": "all",
+	})
+	wCoursesLaw := httptest.NewRecorder()
+	r.ServeHTTP(wCoursesLaw, httptest.NewRequest(http.MethodGet, fmt.Sprintf("/courses?major_id=%d&only_materials=1", law.ID), nil))
+	var cRespLaw struct {
+		Items []courseDTO `json:"items"`
+	}
+	_ = json.Unmarshal(wCoursesLaw.Body.Bytes(), &cRespLaw)
+	if len(cRespLaw.Items) != 1 || cRespLaw.Items[0].Name != "高等数学 A（上）" || cRespLaw.Items[0].ShareScope != model.CourseShareAll {
+		t.Fatalf("expected Law to see school-wide 高等数学 in only_materials=1, got %+v", cRespLaw.Items)
+	}
+
+	// 4) Zero-upload linking of a legacy material-only course (CourseID == nil) via course_name
+	db.Create(&model.Material{
+		Title: "运筹学课件", MajorID: cs.ID, CourseName: "运筹学", Grade: 3,
+		FileName: "or.pdf", FileSize: 512, FileExt: "pdf", BucketID: "b-test", StorageKey: "k-or",
+		UploaderID: uCS.ID, Status: model.MaterialStatusActive,
+	})
+	activeUser = &uSE
+	linkBody, _ := json.Marshal(map[string]any{
+		"course_name":      "运筹学",
+		"shared_major_ids": []uint{se.ID},
+	})
+	wLink := httptest.NewRecorder()
+	reqLink := httptest.NewRequest(http.MethodPost, "/courses/link-majors", bytes.NewReader(linkBody))
+	reqLink.Header.Set("Content-Type", "application/json")
+	r.ServeHTTP(wLink, reqLink)
+	if wLink.Code != http.StatusOK {
+		t.Fatalf("link-majors status=%d body=%s", wLink.Code, wLink.Body.String())
+	}
+	var linkResp struct {
+		Item courseDTO `json:"item"`
+	}
+	_ = json.Unmarshal(wLink.Body.Bytes(), &linkResp)
+	if linkResp.Item.ID == 0 || linkResp.Item.ShareScope != model.CourseShareShared {
+		t.Fatalf("expected created Course with shared scope, got %+v", linkResp.Item)
+	}
+	wMatsOR := httptest.NewRecorder()
+	r.ServeHTTP(wMatsOR, httptest.NewRequest(http.MethodGet, fmt.Sprintf("/materials?major_id=%d&q=运筹学", se.ID), nil))
+	var mRespOR struct {
+		Items []materialPublicDTO `json:"items"`
+	}
+	_ = json.Unmarshal(wMatsOR.Body.Bytes(), &mRespOR)
+	if len(mRespOR.Items) != 1 || mRespOR.Items[0].Title != "运筹学课件" {
+		t.Fatalf("expected SE to see 运筹学课件 after zero-upload link, got %+v", mRespOR.Items)
+	}
+
+	// 5) UnlinkCourseMajor permission boundary: unrelated uOther gets 403; creator uSE succeeds & reverts scope to major
+	activeUser = &uOther
+	wUnlinkForbid := httptest.NewRecorder()
+	r.ServeHTTP(wUnlinkForbid, httptest.NewRequest(http.MethodDelete, fmt.Sprintf("/courses/%d/majors/%d", linkResp.Item.ID, se.ID), nil))
+	if wUnlinkForbid.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 when non-creator unlinks, got %d (%s)", wUnlinkForbid.Code, wUnlinkForbid.Body.String())
+	}
+
+	activeUser = &uSE
+	wUnlinkOK := httptest.NewRecorder()
+	r.ServeHTTP(wUnlinkOK, httptest.NewRequest(http.MethodDelete, fmt.Sprintf("/courses/%d/majors/%d", linkResp.Item.ID, se.ID), nil))
+	if wUnlinkOK.Code != http.StatusOK {
+		t.Fatalf("expected 200 when link creator unlinks, got %d (%s)", wUnlinkOK.Code, wUnlinkOK.Body.String())
+	}
+	var reloadedOR model.Course
+	db.First(&reloadedOR, linkResp.Item.ID)
+	if reloadedOR.ShareScope != model.CourseShareMajor {
+		t.Fatalf("expected share_scope reverted to major after unlinking only extra major, got %q", reloadedOR.ShareScope)
 	}
 }

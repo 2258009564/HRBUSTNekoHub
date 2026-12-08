@@ -3,6 +3,7 @@ import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { apiRequest, resolveApiUrl } from '../api/client'
 import DeleteMaterialDialog from '../components/DeleteMaterialDialog.vue'
+import LinkCourseDialog from '../components/LinkCourseDialog.vue'
 import PreviewDialog from '../components/PreviewDialog.vue'
 import ReportDialog from '../components/ReportDialog.vue'
 import ShareDialog from '../components/ShareDialog.vue'
@@ -26,6 +27,7 @@ import {
 import { useAuthStore } from '../stores/auth'
 import { useCatalogStore } from '../stores/catalog'
 import type { CollectionPublic, CommentItem, Course, Material, MaterialPage } from '../types'
+import { formatCourseShareLabel, isCourseVisibleToMajor } from '../utils/catalog'
 import { downloadMaterialDirect } from '../utils/download'
 import { canPreviewExt, formatBytes, gradeLabel } from '../utils/format'
 
@@ -52,6 +54,9 @@ const reporting = ref<Material | null>(null)
 const deleting = ref<Material | null>(null)
 const downloadingId = ref<number | null>(null)
 const previewTarget = ref<Material | null>(null)
+const linkCourseOpen = ref(false)
+const viewedCourseMeta = ref<Course | null>(null)
+const syncingCourseToMyMajor = ref(false)
 const shareTarget = ref<{
   title: string
   subtitle?: string
@@ -111,12 +116,36 @@ const hasActiveFilters = computed(
 )
 
 const displayCourseChips = computed(() => {
-  const names = majorCourses.value.map((c) => c.name)
-  if (courseName.value && !names.some((n) => n.toLowerCase() === courseName.value.toLowerCase())) {
-    names.unshift(courseName.value)
+  const list = [...majorCourses.value]
+  if (courseName.value && !list.some((c) => c.name.toLowerCase() === courseName.value.toLowerCase())) {
+    list.unshift({
+      id: 0,
+      major_id: majorId.value,
+      grade: 0,
+      name: courseName.value,
+      is_custom: true,
+    })
   }
-  return names
+  return list
 })
+
+const activeMajorObj = computed(() =>
+  majorId.value ? catalog.majors.find((m) => m.id === majorId.value) ?? null : null,
+)
+const userOwnMajor = computed(() =>
+  auth.user?.major_id ? catalog.majors.find((m) => m.id === auth.user?.major_id) ?? null : null,
+)
+const canSyncViewedCourseToMyMajor = computed(
+  () =>
+    Boolean(
+      courseName.value &&
+        auth.canUpload &&
+        userOwnMajor.value &&
+        userOwnMajor.value.code !== 'GENERAL' &&
+        viewedCourseMeta.value &&
+        !isCourseVisibleToMajor(viewedCourseMeta.value, userOwnMajor.value.id),
+    ),
+)
 
 function setQuery(patch: Record<string, string | number | null | undefined>) {
   const merged: Record<string, unknown> = { ...route.query, ...patch }
@@ -147,6 +176,53 @@ async function loadMajorCourses() {
   } catch {
     majorCourses.value = []
   }
+}
+
+async function loadViewedCourseMeta() {
+  if (!courseName.value) {
+    viewedCourseMeta.value = null
+    return
+  }
+  try {
+    const params = new URLSearchParams({
+      scope: 'all',
+      include_materials: '1',
+      q: courseName.value,
+    })
+    const res = await apiRequest<{ items: Course[] }>(`/api/courses?${params.toString()}`)
+    const norm = courseName.value.toLowerCase()
+    viewedCourseMeta.value = res.items.find((c) => c.name.trim().toLowerCase() === norm) ?? null
+  } catch {
+    viewedCourseMeta.value = null
+  }
+}
+
+async function syncViewedCourseToMyMajor() {
+  if (!courseName.value || !userOwnMajor.value || syncingCourseToMyMajor.value) return
+  syncingCourseToMyMajor.value = true
+  try {
+    await apiRequest('/api/courses/link-majors', {
+      method: 'POST',
+      body: JSON.stringify({
+        course_id: viewedCourseMeta.value?.id ? viewedCourseMeta.value.id : undefined,
+        course_name: courseName.value,
+        share_scope: 'shared',
+        shared_major_ids: [userOwnMajor.value.id],
+      }),
+    })
+    snackbar.show(`已将「${courseName.value}」同步到「${userOwnMajor.value.name}」目录，无需重复上传`)
+    await Promise.all([loadViewedCourseMeta(), loadMajorCourses()])
+  } catch (e) {
+    snackbar.error((e as Error).message || '同步课程失败')
+  } finally {
+    syncingCourseToMyMajor.value = false
+  }
+}
+
+function onCourseLinked() {
+  loadMajorCourses()
+  loadMaterials()
+  loadViewedCourseMeta()
 }
 
 function measureCourseChipsOverflow() {
@@ -407,11 +483,20 @@ watch(
 )
 
 watch(
+  courseName,
+  () => {
+    loadViewedCourseMeta()
+  },
+  { immediate: true },
+)
+
+watch(
   () => [catalog.uploadSeq, catalog.collectionSeq],
   () => {
     loadMaterials()
     loadMajorCourses()
     loadCollectionMeta()
+    loadViewedCourseMeta()
   },
 )
 
@@ -567,7 +652,7 @@ onUnmounted(() => {
 
     <!-- 跨专业同课程快速筛选条 -->
     <div
-      v-else-if="(majorId || courseName) && displayCourseChips.length > 0"
+      v-else-if="majorId || courseName"
       class="space-y-2 rounded-2xl border border-outline-variant/40 bg-surface-container-low/60 px-4 py-3"
     >
       <div class="flex flex-wrap items-center justify-between gap-2">
@@ -575,17 +660,43 @@ onUnmounted(() => {
           <MIcon name="menu_book" :size="16" class="text-primary" />
           <span>
             <template v-if="courseName">
-              正在查看「<strong class="text-on-surface">{{ courseName }}</strong>」跨专业共享资料（含其他专业同学上传）
+              正在查看「<strong class="text-on-surface">{{ courseName }}</strong>」跨专业共享资料
+              <template v-if="viewedCourseMeta">（{{ formatCourseShareLabel(viewedCourseMeta) }}）</template>
+            </template>
+            <template v-else-if="displayCourseChips.length > 0">
+              按课程筛选（同课程自动汇聚全校共享资料）
             </template>
             <template v-else>
-              按课程筛选（仅显示已上传资料的课程，同课程自动汇聚全校同学资料）
+              当前专业下暂无已上传课程，可直接关联其他专业已有课程
             </template>
           </span>
-          <span class="rounded-full bg-surface-container-high px-2 py-0.5 typescale-label-sm tabular-nums text-on-surface-variant">
+          <span
+            v-if="displayCourseChips.length > 0"
+            class="rounded-full bg-surface-container-high px-2 py-0.5 typescale-label-sm tabular-nums text-on-surface-variant"
+          >
             {{ displayCourseChips.length }} 门课程
           </span>
         </div>
-        <div class="flex shrink-0 items-center gap-1">
+        <div class="flex shrink-0 flex-wrap items-center gap-1.5">
+          <MButton
+            v-if="canSyncViewedCourseToMyMajor && userOwnMajor"
+            variant="tonal"
+            size="xs"
+            icon="link"
+            :loading="syncingCourseToMyMajor"
+            @click="syncViewedCourseToMyMajor"
+          >
+            同步到「{{ userOwnMajor.name }}」
+          </MButton>
+          <MButton
+            v-if="activeMajorObj && activeMajorObj.code !== 'GENERAL'"
+            variant="tonal"
+            size="xs"
+            icon="link"
+            @click="linkCourseOpen = true"
+          >
+            关联跨专业课程
+          </MButton>
           <MButton v-if="courseName" variant="text" size="xs" icon="close" @click="selectCourse(null)">
             全部课程
           </MButton>
@@ -603,6 +714,7 @@ onUnmounted(() => {
         </div>
       </div>
       <div
+        v-if="displayCourseChips.length > 0"
         id="home-course-chips"
         ref="courseChipsRef"
         :class="[
@@ -619,12 +731,13 @@ onUnmounted(() => {
           @update:selected="selectCourse(null)"
         />
         <MChip
-          v-for="cName in displayCourseChips"
-          :key="cName"
+          v-for="courseItem in displayCourseChips"
+          :key="courseItem.name"
           variant="filter"
-          :label="cName"
-          :selected="courseName === cName"
-          @update:selected="selectCourse(cName)"
+          :label="courseItem.name"
+          :title="formatCourseShareLabel(courseItem)"
+          :selected="courseName === courseItem.name"
+          @update:selected="selectCourse(courseItem.name)"
         />
       </div>
     </div>
@@ -649,11 +762,19 @@ onUnmounted(() => {
       v-else-if="!loadError && materials.length === 0"
       icon="folder_open"
       title="当前筛选条件下暂无资料"
-      description="试试切换专业或年级，或成为第一个分享该课程资料的同学"
+      description="可以直接关联其他专业已有课程到本目录，或成为第一个分享该课程资料的同学"
     >
       <template #actions>
         <MButton v-if="hasActiveFilters" variant="tonal" @click="resetAllFilters">
           查看全部资料
+        </MButton>
+        <MButton
+          v-if="activeMajorObj && activeMajorObj.code !== 'GENERAL'"
+          variant="tonal"
+          icon="link"
+          @click="linkCourseOpen = true"
+        >
+          关联跨专业课程
         </MButton>
         <MButton variant="filled" icon="upload" @click="catalog.requestUpload()">
           上传资料
@@ -890,6 +1011,12 @@ onUnmounted(() => {
       :share-api-path="shareTarget?.shareApiPath || ''"
       @update:open="!$event && (shareTarget = null)"
       @shared="shareTarget?.onShared($event)"
+    />
+
+    <LinkCourseDialog
+      v-model:open="linkCourseOpen"
+      :target-major="activeMajorObj"
+      @linked="onCourseLinked"
     />
   </div>
 </template>

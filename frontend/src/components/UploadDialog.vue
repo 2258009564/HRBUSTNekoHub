@@ -17,13 +17,22 @@ import {
   MProgressLinear,
   MSegmentedButton,
   MSelect,
+  MTag,
   MTextField,
   useDebouncedFn,
   useSnackbar,
 } from '../m3'
 import type { CollectionSummary, Course, Major, Material } from '../types'
-import { ACADEMIC_GRADES, filterMajorsByCollege, listColleges } from '../utils/catalog'
+import {
+  ACADEMIC_GRADES,
+  filterMajorsByCollege,
+  formatCourseShareLabel,
+  isCourseVisibleToMajor,
+  listColleges,
+  looksLikeGeneralCourseName,
+} from '../utils/catalog'
 import { computeFileSHA256, formatBytes, gradeLabel, MATERIAL_TAGS, SEMESTER_OPTIONS } from '../utils/format'
+import MajorMultiPicker from './MajorMultiPicker.vue'
 
 /** 与后端 material_handler.go 的 allowedExtensions 保持一致 */
 const ACCEPT = [
@@ -75,6 +84,11 @@ const selectedCourseSnapshot = ref<Course | null>(null)
 const selectedCourseId = ref<number | undefined>(undefined)
 const courseName = ref('')
 const courseNameSuggestions = ref<Course[]>([])
+
+type UploadShareMode = 'major' | 'college' | 'shared' | 'all'
+const shareMode = ref<UploadShareMode>('major')
+const sharedMajorIds = ref<number[]>([])
+const linkingExistingCourse = ref(false)
 
 const myCollections = ref<CollectionSummary[]>([])
 const selectedCollectionId = ref<number | ''>('')
@@ -139,9 +153,85 @@ const collegeOptions = computed(() => colleges.value.map((college) => ({ value: 
 const majorOptions = computed(() => filteredMajors.value.map((major) => ({ value: major.id, label: major.name })))
 
 function formatCourseHint(course: Course): string {
-  const scope = course.major_name || '公共基础'
-  return `${scope} · ${gradeLabel(course.grade)}`
+  const scope = formatCourseShareLabel(course)
+  const countPart = course.material_count ? ` · ${course.material_count} 份` : ''
+  return `${scope} · ${gradeLabel(course.grade)}${countPart}`
 }
+
+const selectedMajorObj = computed(
+  () => props.majors.find((major) => major.id === majorId.value) ?? null,
+)
+const isSelectedGeneralMajor = computed(() => selectedMajorObj.value?.code === 'GENERAL')
+const sameCollegeMajors = computed(() =>
+  filterMajorsByCollege(props.majors, selectedCollege.value).filter((m) => m.code !== 'GENERAL'),
+)
+
+const shareScopeOptions = computed(() => [
+  { value: 'major', label: '仅本专业', disabled: isSelectedGeneralMajor.value },
+  {
+    value: 'college',
+    label: sameCollegeMajors.value.length > 1 ? `同学院 (${sameCollegeMajors.value.length})` : '同学院共享',
+    disabled: isSelectedGeneralMajor.value || sameCollegeMajors.value.length <= 1,
+  },
+  { value: 'shared', label: '指定多专业', disabled: isSelectedGeneralMajor.value },
+  { value: 'all', label: '全校通用' },
+])
+
+const matchedExistingCourse = computed<Course | null>(() => {
+  const norm = courseName.value.trim().toLowerCase()
+  if (!norm) return null
+  if (selectedCourseSnapshot.value && selectedCourseSnapshot.value.name.trim().toLowerCase() === norm) {
+    return selectedCourseSnapshot.value
+  }
+  const pool = [...courses.value, ...courseSearchResults.value, ...courseNameSuggestions.value]
+  return pool.find((c) => c.name.trim().toLowerCase() === norm) ?? null
+})
+
+const matchedCourseCoversSelectedMajor = computed(() =>
+  matchedExistingCourse.value ? isCourseVisibleToMajor(matchedExistingCourse.value, majorId.value) : false,
+)
+
+const showGeneralCourseHint = computed(
+  () =>
+    !isSelectedGeneralMajor.value &&
+    shareMode.value === 'major' &&
+    !matchedExistingCourse.value &&
+    looksLikeGeneralCourseName(courseName.value),
+)
+
+const effectiveUploadSharePayload = computed(() => {
+  if (isSelectedGeneralMajor.value || shareMode.value === 'all') {
+    return { share_scope: 'all' as const, shared_major_ids: [] as number[] }
+  }
+  if (shareMode.value === 'college') {
+    return {
+      share_scope: 'shared' as const,
+      shared_major_ids: sameCollegeMajors.value.map((m) => m.id),
+    }
+  }
+  if (shareMode.value === 'shared') {
+    const ids = Array.from(new Set([majorId.value, ...sharedMajorIds.value].filter((id) => id > 0)))
+    return {
+      share_scope: ids.length > 1 ? ('shared' as const) : ('major' as const),
+      shared_major_ids: ids.length > 1 ? ids : [],
+    }
+  }
+  return { share_scope: 'major' as const, shared_major_ids: [] as number[] }
+})
+
+const shareScopeSummaryText = computed(() => {
+  if (isSelectedGeneralMajor.value || shareMode.value === 'all') {
+    return '全校通用（全部专业可见）'
+  }
+  if (shareMode.value === 'college') {
+    return `${selectedCollege.value}全部专业 (${sameCollegeMajors.value.length} 个)`
+  }
+  if (shareMode.value === 'shared') {
+    const count = new Set([majorId.value, ...sharedMajorIds.value].filter((id) => id > 0)).size
+    return count > 1 ? `多专业共享 (${count} 个专业)` : selectedMajorName.value
+  }
+  return selectedMajorName.value
+})
 
 const activeCourseList = computed(() => {
   const base = courseSearchQuery.value.trim() ? courseSearchResults.value : courses.value
@@ -278,6 +368,9 @@ watch(
     courseSearchQuery.value = ''
     courseSearchResults.value = []
     courseNameSuggestions.value = []
+    shareMode.value = 'major'
+    sharedMajorIds.value = []
+    linkingExistingCourse.value = false
     selectedCollectionId.value = ''
     showAddCollection.value = false
     newCollectionTitle.value = ''
@@ -317,6 +410,9 @@ watch(
     }
     await nextTick()
     syncingDefaults = false
+    if (isSelectedGeneralMajor.value) {
+      shareMode.value = 'all'
+    }
     await Promise.all([loadCourses(), loadMyCollections()])
 
     pendingResumeSession.value = await loadUploadSession()
@@ -331,6 +427,8 @@ async function persistSession() {
     grade: grade.value,
     courseId: selectedCourseId.value,
     courseName: courseName.value.trim(),
+    shareScope: shareMode.value,
+    sharedMajorIds: [...sharedMajorIds.value],
     collectionId: selectedCollectionId.value ? Number(selectedCollectionId.value) : undefined,
     semester: semester.value,
     tags: [...selectedTags.value],
@@ -353,6 +451,8 @@ async function resumeFromSession() {
   grade.value = saved.grade
   selectedCourseId.value = saved.courseId
   courseName.value = saved.courseName
+  shareMode.value = saved.shareScope ?? 'major'
+  sharedMajorIds.value = [...(saved.sharedMajorIds || [])]
   selectedCollectionId.value = saved.collectionId ?? ''
   semester.value = saved.semester || '通用'
   selectedTags.value = [...(saved.tags || [])]
@@ -424,7 +524,15 @@ watch(files, async (nextFiles) => {
 })
 
 watch([majorId, grade], () => {
-  if (props.open && !syncingDefaults) loadCourses()
+  if (props.open && !syncingDefaults) {
+    if (isSelectedGeneralMajor.value) {
+      shareMode.value = 'all'
+    } else if (shareMode.value === 'all' && !matchedExistingCourse.value) {
+      shareMode.value = 'major'
+    }
+    sharedMajorIds.value = sharedMajorIds.value.filter((id) => id !== majorId.value)
+    loadCourses()
+  }
 })
 
 watch(selectedCollege, () => {
@@ -433,6 +541,16 @@ watch(selectedCollege, () => {
     majorId.value = first.id
   }
 })
+
+function syncShareModeFromCourse(course: Course) {
+  if (isSelectedGeneralMajor.value || course.share_scope === 'all') {
+    shareMode.value = 'all'
+    sharedMajorIds.value = []
+  } else if (course.share_scope === 'shared' && course.shared_major_ids && course.shared_major_ids.length > 0) {
+    shareMode.value = 'shared'
+    sharedMajorIds.value = course.shared_major_ids.filter((id) => id !== majorId.value)
+  }
+}
 
 function onSelectCourse(value: string | number) {
   const found =
@@ -443,6 +561,7 @@ function onSelectCourse(value: string | number) {
   if (found) {
     courseName.value = found.name
     courseNameSuggestions.value = []
+    syncShareModeFromCourse(found)
   }
 }
 
@@ -451,10 +570,17 @@ function onClearCourse() {
   selectedCourseSnapshot.value = null
   courseName.value = ''
   courseNameSuggestions.value = []
+  if (!isSelectedGeneralMajor.value) {
+    shareMode.value = 'major'
+    sharedMajorIds.value = []
+  }
 }
 
 function onCourseNameInput(value: string) {
   courseName.value = value
+  if (!value.trim()) {
+    courseNameSuggestions.value = []
+  }
   if (selectedCourseId.value) {
     const matched = selectedCourseSnapshot.value ?? activeCourseList.value.find((course) => course.id === selectedCourseId.value)
     if (!matched || matched.name !== value.trim()) {
@@ -463,6 +589,38 @@ function onCourseNameInput(value: string) {
     }
   }
   debouncedSuggestCourseNames.run()
+}
+
+async function linkMatchedCourseToCurrentMajor(targetCourseName?: string, targetCourseId?: number, removeDupFileName?: string) {
+  const name = (targetCourseName || courseName.value).trim()
+  if (!majorId.value || !name || linkingExistingCourse.value) return
+  linkingExistingCourse.value = true
+  error.value = ''
+  try {
+    await apiRequest('/api/courses/link-majors', {
+      method: 'POST',
+      body: JSON.stringify({
+        course_id: targetCourseId && targetCourseId > 0 ? targetCourseId : undefined,
+        course_name: name,
+        share_scope: 'shared',
+        shared_major_ids: [majorId.value],
+      }),
+    })
+    emit('uploaded')
+    snackbar.show(`已将「${name}」关联到「${selectedMajorName.value}」目录，无需重复上传`)
+    if (removeDupFileName) {
+      files.value = files.value.filter((f) => f.name !== removeDupFileName)
+      if (files.value.length === 0) {
+        close()
+      }
+    } else {
+      close()
+    }
+  } catch (e) {
+    error.value = (e as Error).message || '关联课程失败'
+  } finally {
+    linkingExistingCourse.value = false
+  }
 }
 
 async function createCollectionInline() {
@@ -529,6 +687,8 @@ async function addCourse() {
         major_id: majorId.value || null,
         grade: grade.value,
         name: newCourseName.value.trim(),
+        share_scope: effectiveUploadSharePayload.value.share_scope,
+        shared_major_ids: effectiveUploadSharePayload.value.shared_major_ids,
       }),
     })
     await loadCourses()
@@ -536,6 +696,7 @@ async function addCourse() {
     selectedCourseSnapshot.value = res.item
     courseName.value = res.item.name
     courseNameSuggestions.value = []
+    syncShareModeFromCourse(res.item)
     showAddCourse.value = false
     newCourseName.value = ''
     if (res.existed) snackbar.show('该课程已存在，已为你选中')
@@ -597,6 +758,8 @@ async function runTasks(retryOnlyFailed = false) {
             course_id: selectedCourseId.value,
             course_name: courseName.value.trim(),
             grade: grade.value,
+            share_scope: effectiveUploadSharePayload.value.share_scope,
+            shared_major_ids: effectiveUploadSharePayload.value.shared_major_ids,
             title: deriveTitle(task.file.name),
             description: '',
             file_name: task.file.name,
@@ -800,6 +963,92 @@ async function submitUpload() {
         </div>
       </div>
 
+      <!-- 智能识别已有跨专业课程：支持直接关联免重复上传 -->
+      <MBanner
+        v-if="matchedExistingCourse"
+        :tone="matchedCourseCoversSelectedMajor ? 'info' : 'warning'"
+        :title="
+          matchedCourseCoversSelectedMajor
+            ? `课程「${matchedExistingCourse.name}」已关联当前专业`
+            : `其他专业已有课程「${matchedExistingCourse.name}」`
+        "
+      >
+        <div class="flex flex-wrap items-center justify-between gap-2.5">
+          <span class="typescale-body-sm">
+            <template v-if="matchedCourseCoversSelectedMajor">
+              当前可见范围：<strong>{{ formatCourseShareLabel(matchedExistingCourse) }}</strong>
+              <template v-if="matchedExistingCourse.material_count"> · 已有 {{ matchedExistingCourse.material_count }} 份资料</template>
+              ，本次上传将自动归入该共享课程目录。
+            </template>
+            <template v-else>
+              当前归属：<strong>{{ formatCourseShareLabel(matchedExistingCourse) }}</strong>
+              <template v-if="matchedExistingCourse.material_count">（已有 {{ matchedExistingCourse.material_count }} 份资料）</template>。
+              如果只是想让「{{ selectedMajorName }}」同学看到已有资料，可直接关联，无需重复上传！
+            </template>
+          </span>
+          <MButton
+            v-if="!matchedCourseCoversSelectedMajor && majorId"
+            type="button"
+            variant="tonal"
+            size="xs"
+            icon="link"
+            :loading="linkingExistingCourse"
+            @click="linkMatchedCourseToCurrentMajor(matchedExistingCourse.name, matchedExistingCourse.id)"
+          >
+            直接关联到「{{ selectedMajorName }}」（无需重传）
+          </MButton>
+        </div>
+      </MBanner>
+
+      <MBanner v-else-if="showGeneralCourseHint" tone="info">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <span class="typescale-body-sm">
+            「<strong>{{ courseName.trim() }}</strong>」通常是多专业公共基础课，设为共享后其他专业同学无需再重复上传。
+          </span>
+          <div class="flex flex-wrap items-center gap-1.5">
+            <MButton type="button" variant="tonal" size="xs" @click="shareMode = 'all'">
+              设为全校通用
+            </MButton>
+            <MButton
+              v-if="sameCollegeMajors.length > 1"
+              type="button"
+              variant="text"
+              size="xs"
+              @click="shareMode = 'college'"
+            >
+              设为同学院共享
+            </MButton>
+          </div>
+        </div>
+      </MBanner>
+
+      <!-- 课程适用专业 / 跨专业共享范围 -->
+      <div class="space-y-2.5">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <span class="typescale-label-lg text-on-surface">谁可以看到这门课程的资料？</span>
+          <MTag :label="shareScopeSummaryText" tone="secondary" icon="school" />
+        </div>
+        <MSegmentedButton
+          v-model="shareMode"
+          :items="shareScopeOptions"
+          density="compact"
+          aria-label="选择课程共享范围"
+        />
+        <p v-if="shareMode === 'all' || isSelectedGeneralMajor" class="typescale-body-sm text-on-surface-variant">
+          全校所有专业目录下都能直接看到这门课程和本次上传的资料，其他专业同学无需再上传一遍。
+        </p>
+        <p v-else-if="shareMode === 'college'" class="typescale-body-sm text-on-surface-variant">
+          将自动同步到「{{ selectedCollege }}」全部 {{ sameCollegeMajors.length }} 个专业目录下：{{ sameCollegeMajors.map((m) => m.name).join('、') }}。
+        </p>
+        <MajorMultiPicker
+          v-else-if="shareMode === 'shared'"
+          v-model="sharedMajorIds"
+          :majors="majors"
+          :locked-major-ids="majorId ? [majorId] : []"
+          :primary-college="selectedCollege"
+        />
+      </div>
+
       <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <div class="space-y-1.5">
           <MSelect
@@ -858,6 +1107,7 @@ async function submitUpload() {
           {{ selectedCollege }} · {{ selectedMajorName }} · {{ gradeLabel(grade) }} · {{ courseName.trim() }}
           <template v-if="selectedCollectionTitle"> · 合集「{{ selectedCollectionTitle }}」</template>
         </span>
+        <MTag :label="`可见：${shareScopeSummaryText}`" tone="secondary" />
       </div>
 
       <MFileDropzone
@@ -878,14 +1128,31 @@ async function submitUpload() {
         title="检测到平台已有相同文件（SHA-256 匹配）"
       >
         <div class="space-y-2 typescale-body-sm">
-          <p>为避免重复占用存储空间，请确认是否仍需上传：</p>
-          <ul class="list-disc space-y-1 pl-4">
-            <li v-for="entry in duplicateMatches" :key="entry.fileName">
-              <span class="font-medium">{{ entry.fileName }}</span>：与
-              <span v-for="(m, idx) in entry.matches" :key="m.id">
-                《{{ m.title }}》（{{ m.major_name }} · {{ m.course_name }}）<template v-if="idx < entry.matches.length - 1">、</template>
-              </span>
-              相同
+          <p>为避免重复占用存储空间，你可以直接将已有课程关联到「{{ selectedMajorName }}」（无需再上传），或确认后继续上传：</p>
+          <ul class="space-y-2 pl-1">
+            <li
+              v-for="entry in duplicateMatches"
+              :key="entry.fileName"
+              class="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-surface/60 px-2.5 py-1.5"
+            >
+              <div>
+                <span class="font-medium">{{ entry.fileName }}</span>：与
+                <span v-for="(m, idx) in entry.matches" :key="m.id">
+                  《{{ m.title }}》（{{ m.major_name }} · {{ m.course_name }}）<template v-if="idx < entry.matches.length - 1">、</template>
+                </span>
+                相同
+              </div>
+              <MButton
+                v-if="entry.matches[0] && entry.matches[0].major_id !== majorId"
+                type="button"
+                variant="tonal"
+                size="xs"
+                icon="link"
+                :loading="linkingExistingCourse"
+                @click="linkMatchedCourseToCurrentMajor(entry.matches[0].course_name, entry.matches[0].course_id, entry.fileName)"
+              >
+                直接关联「{{ entry.matches[0].course_name }}」免重传
+              </MButton>
             </li>
           </ul>
         </div>
@@ -899,7 +1166,7 @@ async function submitUpload() {
           共 {{ uploadTasks.length }} 个文件 · 已完成 {{ succeededCount }} 个
         </p>
         <p class="mt-1 typescale-body-sm text-on-surface-variant">
-          {{ selectedMajorName }} · {{ gradeLabel(grade) }} · {{ courseName.trim() }}
+          {{ selectedMajorName }} · {{ gradeLabel(grade) }} · {{ courseName.trim() }} · 可见范围：{{ shareScopeSummaryText }}
         </p>
       </div>
 

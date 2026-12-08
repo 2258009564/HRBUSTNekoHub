@@ -3,6 +3,7 @@ package handler
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"hrbust-nekohub/internal/middleware"
 	"hrbust-nekohub/internal/model"
 	"hrbust-nekohub/internal/verification"
@@ -171,6 +172,7 @@ func openAdminDashboardTestDB(t *testing.T) *gorm.DB {
 		&model.User{},
 		&model.Major{},
 		&model.Course{},
+		&model.CourseMajor{},
 		&model.StorageBucket{},
 		&model.Material{},
 		&model.Collection{},
@@ -373,5 +375,113 @@ func TestAdminDashboardFeaturedAndCommentReports(t *testing.T) {
 	db.First(&reloadedRep, repCmt.ID)
 	if reloadedRep.Status != model.ReportStatusResolvedDeleted || reloadedRep.CreatedAt.Equal(time.Time{}) {
 		t.Fatalf("expected report resolved_deleted, got %+v", reloadedRep)
+	}
+}
+
+func TestAdminCoursesListUpdateSharingAndImport(t *testing.T) {
+	db := openAdminDashboardTestDB(t)
+	h := NewAdminHandler(db, nil, nil)
+
+	general := model.Major{College: "公共基础与通识", Code: "GENERAL", Name: "公共基础课 / 通识课程"}
+	cs := model.Major{College: "计算机学院", Code: "080901", Name: "计算机科学与技术"}
+	se := model.Major{College: "计算机学院", Code: "080902", Name: "软件工程"}
+	db.Create(&[]model.Major{general, cs, se})
+	db.Where("code = ?", "GENERAL").First(&general)
+	db.Where("code = ?", "080901").First(&cs)
+	db.Where("code = ?", "080902").First(&se)
+
+	adminUser := model.User{Email: "adm3@qq.com", PasswordHash: "x", Nickname: "超管", Role: model.RoleAdmin, IsVerified: true}
+	db.Create(&adminUser)
+	db.Create(&model.Material{
+		Title: "算法导论笔记", MajorID: cs.ID, CourseName: "算法设计与分析", Grade: 3,
+		FileName: "algo.pdf", FileSize: 120, FileExt: "pdf", BucketID: "r2-1", StorageKey: "k-algo",
+		UploaderID: adminUser.ID, Status: model.MaterialStatusActive,
+	})
+
+	r := gin.New()
+	r.Use(func(c *gin.Context) {
+		c.Set(middleware.ContextUserKey, &adminUser)
+		c.Next()
+	})
+	r.GET("/admin/courses", h.ListCourses)
+	r.PUT("/admin/courses/:id/sharing", h.UpdateCourseSharing)
+	r.POST("/admin/courses/import", h.ImportCourses)
+	r.DELETE("/admin/courses/:id", h.DeleteCourse)
+
+	// 1) ListCourses backfills material-only course and lists it
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/admin/courses?q=算法", nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("admin list courses status=%d body=%s", w.Code, w.Body.String())
+	}
+	var listResp struct {
+		Items []courseDTO `json:"items"`
+		Total int64       `json:"total"`
+	}
+	_ = json.Unmarshal(w.Body.Bytes(), &listResp)
+	if listResp.Total != 1 || len(listResp.Items) != 1 || listResp.Items[0].Name != "算法设计与分析" {
+		t.Fatalf("expected backfilled course 算法设计与分析, got %+v", listResp)
+	}
+	cid := listResp.Items[0].ID
+
+	// 2) Admin updates sharing to school-wide, then adjusts back to CS+SE shared
+	bodyAll := `{"share_scope":"all"}`
+	w2 := httptest.NewRecorder()
+	req2 := httptest.NewRequest(http.MethodPut, fmt.Sprintf("/admin/courses/%d/sharing", cid), bytes.NewBufferString(bodyAll))
+	req2.Header.Set("Content-Type", "application/json")
+	r.ServeHTTP(w2, req2)
+	if w2.Code != http.StatusOK {
+		t.Fatalf("update sharing all status=%d body=%s", w2.Code, w2.Body.String())
+	}
+
+	bodyShared, _ := json.Marshal(map[string]any{
+		"share_scope":      "shared",
+		"shared_major_ids": []uint{cs.ID, se.ID},
+	})
+	w3 := httptest.NewRecorder()
+	req3 := httptest.NewRequest(http.MethodPut, fmt.Sprintf("/admin/courses/%d/sharing", cid), bytes.NewReader(bodyShared))
+	req3.Header.Set("Content-Type", "application/json")
+	r.ServeHTTP(w3, req3)
+	if w3.Code != http.StatusOK {
+		t.Fatalf("update sharing shared status=%d body=%s", w3.Code, w3.Body.String())
+	}
+	var updResp struct {
+		Item courseDTO `json:"item"`
+	}
+	_ = json.Unmarshal(w3.Body.Bytes(), &updResp)
+	if updResp.Item.ShareScope != model.CourseShareShared || len(updResp.Item.SharedMajorIDs) != 2 {
+		t.Fatalf("expected shared scope with 2 majors, got %+v", updResp.Item)
+	}
+
+	// 3) ImportCourses supports shared_major_codes
+	importBody := `[{"major_code":"080901","grade":2,"name":"计算机网络","share_scope":"shared","shared_major_codes":["080902"]}]`
+	w4 := httptest.NewRecorder()
+	req4 := httptest.NewRequest(http.MethodPost, "/admin/courses/import", bytes.NewBufferString(importBody))
+	req4.Header.Set("Content-Type", "application/json")
+	r.ServeHTTP(w4, req4)
+	if w4.Code != http.StatusOK {
+		t.Fatalf("import courses status=%d body=%s", w4.Code, w4.Body.String())
+	}
+	names := resolveVisibleCourseNamesForMajors(db, []uint{se.ID})
+	foundNet := false
+	for _, n := range names {
+		if n == "计算机网络" {
+			foundNet = true
+		}
+	}
+	if !foundNet {
+		t.Fatalf("expected imported shared course 计算机网络 to be visible to SE, got %v", names)
+	}
+
+	// 4) DeleteCourse cleanly removes course row while keeping material intact
+	w5 := httptest.NewRecorder()
+	r.ServeHTTP(w5, httptest.NewRequest(http.MethodDelete, fmt.Sprintf("/admin/courses/%d", cid), nil))
+	if w5.Code != http.StatusOK {
+		t.Fatalf("delete course status=%d body=%s", w5.Code, w5.Body.String())
+	}
+	var matCount int64
+	db.Model(&model.Material{}).Where("course_name = ?", "算法设计与分析").Count(&matCount)
+	if matCount != 1 {
+		t.Fatalf("expected underlying material preserved after course delete, count=%d", matCount)
 	}
 }

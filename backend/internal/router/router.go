@@ -118,6 +118,8 @@ func New(db *gorm.DB, cfg *config.Config, m *mailer.Mailer, pool *s3util.Pool) *
 			{
 				uploaders.POST("/majors", catalogH.CreateMajor)
 				uploaders.POST("/courses", catalogH.CreateCourse)
+				uploaders.POST("/courses/link-majors", catalogH.LinkCourseMajors)
+				uploaders.DELETE("/courses/:id/majors/:majorId", catalogH.UnlinkCourseMajor)
 				uploaders.POST("/materials/check-duplicate", matH.CheckDuplicate)
 				uploaders.POST("/materials/presign-upload", matH.PresignUpload)
 				uploaders.POST("/materials/:id/confirm", matH.ConfirmUpload)
@@ -144,6 +146,9 @@ func New(db *gorm.DB, cfg *config.Config, m *mailer.Mailer, pool *s3util.Pool) *
 				admin.POST("/buckets", adminH.CreateBucket)
 				admin.PATCH("/buckets/:id", adminH.UpdateBucket)
 				admin.POST("/buckets/:id/recalculate", adminH.RecalculateBucket)
+				admin.GET("/courses", adminH.ListCourses)
+				admin.PUT("/courses/:id/sharing", adminH.UpdateCourseSharing)
+				admin.DELETE("/courses/:id", adminH.DeleteCourse)
 				admin.POST("/courses/import", adminH.ImportCourses)
 			}
 		}

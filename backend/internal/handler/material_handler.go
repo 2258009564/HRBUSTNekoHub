@@ -357,60 +357,7 @@ func (h *MaterialHandler) attachUserStates(c *gin.Context, items []materialPubli
 }
 
 func (h *MaterialHandler) resolveSharedCourseNamesForMajors(majorIDs []uint) []string {
-	if h.db == nil || len(majorIDs) == 0 {
-		return nil
-	}
-	courseMajorIDs := make([]uint, 0, len(majorIDs)+1)
-	seenMajor := make(map[uint]bool, len(majorIDs)+1)
-	for _, mid := range majorIDs {
-		if mid > 0 && !seenMajor[mid] {
-			seenMajor[mid] = true
-			courseMajorIDs = append(courseMajorIDs, mid)
-		}
-	}
-
-	var general model.Major
-	if err := h.db.Select("id").Where("code = ?", "GENERAL").First(&general).Error; err == nil && general.ID > 0 {
-		if !seenMajor[general.ID] {
-			courseMajorIDs = append(courseMajorIDs, general.ID)
-		}
-	}
-
-	nameSet := make(map[string]struct{})
-	var presetNames []string
-	if len(courseMajorIDs) > 0 {
-		_ = h.db.Model(&model.Course{}).
-			Where("major_id IN ? OR major_id IS NULL", courseMajorIDs).
-			Pluck("LOWER(TRIM(name))", &presetNames).Error
-	} else {
-		_ = h.db.Model(&model.Course{}).
-			Where("major_id IS NULL").
-			Pluck("LOWER(TRIM(name))", &presetNames).Error
-	}
-	for _, n := range presetNames {
-		if trimmed := strings.TrimSpace(n); trimmed != "" {
-			nameSet[trimmed] = struct{}{}
-		}
-	}
-
-	var activeMatNames []string
-	_ = h.db.Model(&model.Material{}).
-		Where("status = ? AND major_id IN ?", model.MaterialStatusActive, majorIDs).
-		Pluck("LOWER(TRIM(course_name))", &activeMatNames).Error
-	for _, n := range activeMatNames {
-		if trimmed := strings.TrimSpace(n); trimmed != "" {
-			nameSet[trimmed] = struct{}{}
-		}
-	}
-
-	if len(nameSet) == 0 {
-		return nil
-	}
-	out := make([]string, 0, len(nameSet))
-	for n := range nameSet {
-		out = append(out, n)
-	}
-	return out
+	return resolveVisibleCourseNamesForMajors(h.db, majorIDs)
 }
 
 func (h *MaterialHandler) List(c *gin.Context) {
@@ -556,19 +503,21 @@ func (h *MaterialHandler) ListMine(c *gin.Context) {
 }
 
 type presignUploadReq struct {
-	MajorID      uint     `json:"major_id" binding:"required"`
-	CourseID     *uint    `json:"course_id"`
-	CourseName   string   `json:"course_name" binding:"required"`
-	Grade        int      `json:"grade"`
-	Title        string   `json:"title"`
-	Description  string   `json:"description"`
-	FileName     string   `json:"file_name" binding:"required"`
-	FileSize     int64    `json:"file_size" binding:"required"`
-	ContentType  string   `json:"content_type"`
-	FileHash     string   `json:"file_hash"`
-	Semester     string   `json:"semester"`
-	Tags         []string `json:"tags"`
-	CollectionID *uint    `json:"collection_id"`
+	MajorID        uint     `json:"major_id" binding:"required"`
+	CourseID       *uint    `json:"course_id"`
+	CourseName     string   `json:"course_name" binding:"required"`
+	Grade          int      `json:"grade"`
+	ShareScope     string   `json:"share_scope"`
+	SharedMajorIDs []uint   `json:"shared_major_ids"`
+	Title          string   `json:"title"`
+	Description    string   `json:"description"`
+	FileName       string   `json:"file_name" binding:"required"`
+	FileSize       int64    `json:"file_size" binding:"required"`
+	ContentType    string   `json:"content_type"`
+	FileHash       string   `json:"file_hash"`
+	Semester       string   `json:"semester"`
+	Tags           []string `json:"tags"`
+	CollectionID   *uint    `json:"collection_id"`
 }
 
 func (h *MaterialHandler) PresignUpload(c *gin.Context) {
@@ -583,6 +532,11 @@ func (h *MaterialHandler) PresignUpload(c *gin.Context) {
 	}
 	if req.Grade < 0 || req.Grade > 4 {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "年级必须为 0（通用）或 1~4（大一~大四）"})
+		return
+	}
+	shareScope := strings.TrimSpace(req.ShareScope)
+	if !isValidCourseShareScope(shareScope) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "课程共享范围参数无效"})
 		return
 	}
 	if req.FileSize <= 0 {
@@ -615,6 +569,22 @@ func (h *MaterialHandler) PresignUpload(c *gin.Context) {
 	if err := h.db.First(&major, req.MajorID).Error; err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "所选专业不存在"})
 		return
+	}
+
+	sharedMajorIDs, hasGeneralInShared, err := validateSharedMajorIDs(h.db, req.SharedMajorIDs)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	if hasGeneralInShared || major.Code == "GENERAL" {
+		shareScope = model.CourseShareAll
+	}
+	if shareScope == "" {
+		if len(sharedMajorIDs) > 0 {
+			shareScope = model.CourseShareShared
+		} else {
+			shareScope = model.CourseShareMajor
+		}
 	}
 
 	user := middleware.CurrentUser(c)
@@ -663,22 +633,24 @@ func (h *MaterialHandler) PresignUpload(c *gin.Context) {
 	tags := normalizeTags(req.Tags)
 
 	mat := model.Material{
-		Title:       title,
-		Description: strings.TrimSpace(req.Description),
-		MajorID:     req.MajorID,
-		CourseID:    req.CourseID,
-		CourseName:  strings.TrimSpace(req.CourseName),
-		Grade:       req.Grade,
-		FileName:    safeName,
-		FileSize:    req.FileSize,
-		FileExt:     strings.TrimPrefix(ext, "."),
-		FileHash:    fileHash,
-		Semester:    semester,
-		Tags:        strings.Join(tags, ","),
-		BucketID:    bucket.ID,
-		StorageKey:  storageKey,
-		UploaderID:  user.ID,
-		Status:      model.MaterialStatusPending,
+		Title:               title,
+		Description:         strings.TrimSpace(req.Description),
+		MajorID:             req.MajorID,
+		CourseID:            req.CourseID,
+		CourseName:          strings.TrimSpace(req.CourseName),
+		Grade:               req.Grade,
+		FileName:            safeName,
+		FileSize:            req.FileSize,
+		FileExt:             strings.TrimPrefix(ext, "."),
+		FileHash:            fileHash,
+		Semester:            semester,
+		Tags:                strings.Join(tags, ","),
+		BucketID:            bucket.ID,
+		StorageKey:          storageKey,
+		UploaderID:          user.ID,
+		PendingShareScope:   shareScope,
+		PendingSharedMajors: formatUintIDsCSV(sharedMajorIDs),
+		Status:              model.MaterialStatusPending,
 	}
 	if err := h.db.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Create(&mat).Error; err != nil {
@@ -762,9 +734,34 @@ func (h *MaterialHandler) ConfirmUpload(c *gin.Context) {
 			alreadyActive = true
 			return nil
 		}
-		return tx.Model(&model.StorageBucket{}).
+		if err := tx.Model(&model.StorageBucket{}).
 			Where("id = ?", mat.BucketID).
-			Update("used_bytes", gorm.Expr("used_bytes + ?", mat.FileSize)).Error
+			Update("used_bytes", gorm.Expr("used_bytes + ?", mat.FileSize)).Error; err != nil {
+			return err
+		}
+		anchorMajorID := mat.MajorID
+		uid := mat.UploaderID
+		course, _, err := ensureAndSyncCourseSharingTx(tx, syncCourseSharingParams{
+			CourseID:       mat.CourseID,
+			CourseName:     mat.CourseName,
+			AnchorMajorID:  &anchorMajorID,
+			Grade:          mat.Grade,
+			ShareScope:     mat.PendingShareScope,
+			SharedMajorIDs: parseUintIDsCSV(mat.PendingSharedMajors),
+			UserID:         &uid,
+			IsCustom:       true,
+			BackfillMats:   true,
+		})
+		if err != nil {
+			return err
+		}
+		if course != nil && (mat.CourseID == nil || *mat.CourseID != course.ID) {
+			if err := tx.Model(&model.Material{}).Where("id = ?", mat.ID).Update("course_id", course.ID).Error; err != nil {
+				return err
+			}
+			mat.CourseID = &course.ID
+		}
+		return nil
 	}); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "确认发布失败"})
 		return
@@ -777,6 +774,7 @@ func (h *MaterialHandler) ConfirmUpload(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{
 		"message":     "资料已发布",
 		"material_id": mat.ID,
+		"course_id":   mat.CourseID,
 	})
 }
 

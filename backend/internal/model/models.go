@@ -41,6 +41,10 @@ const (
 	EmailCodePurposeLogin         = "login"
 	EmailCodePurposeResetPassword = "reset_password"
 	EmailCodePurposeEduVerify     = "edu_verify"
+
+	CourseShareMajor  = "major"
+	CourseShareShared = "shared"
+	CourseShareAll    = "all"
 )
 
 // User represents a registered platform account.
@@ -133,13 +137,24 @@ type Major struct {
 	CreatedAt time.Time `json:"created_at"`
 }
 
-// Course represents a course under a major/grade or general education.
+// Course represents a course under a major/grade or shared across majors/all majors.
 type Course struct {
+	ID         uint      `gorm:"primaryKey" json:"id"`
+	MajorID    *uint     `gorm:"index" json:"major_id"`
+	Grade      int       `gorm:"index;not null;default:0" json:"grade"` // 0=通用, 1=大一..4=大四
+	Name       string    `gorm:"index;size:128;not null" json:"name"`
+	ShareScope string    `gorm:"index;size:16;not null;default:major" json:"share_scope"` // major | shared | all
+	IsCustom   bool      `gorm:"not null;default:false" json:"is_custom"`
+	CreatedBy  *uint     `json:"created_by,omitempty"`
+	CreatedAt  time.Time `json:"created_at"`
+}
+
+// CourseMajor links a course to additional majors that share its materials without duplicate uploads.
+type CourseMajor struct {
 	ID        uint      `gorm:"primaryKey" json:"id"`
-	MajorID   *uint     `gorm:"index" json:"major_id"`
-	Grade     int       `gorm:"index;not null;default:0" json:"grade"` // 0=通用, 1=大一..4=大四
-	Name      string    `gorm:"index;size:128;not null" json:"name"`
-	IsCustom  bool      `gorm:"not null;default:false" json:"is_custom"`
+	CourseID  uint      `gorm:"uniqueIndex:idx_course_major;not null" json:"course_id"`
+	MajorID   uint      `gorm:"uniqueIndex:idx_course_major;index;not null" json:"major_id"`
+	Grade     int       `gorm:"not null;default:0" json:"grade"`
 	CreatedBy *uint     `json:"created_by,omitempty"`
 	CreatedAt time.Time `json:"created_at"`
 }
@@ -187,9 +202,11 @@ type Material struct {
 	CommentCount  int64      `gorm:"not null;default:0" json:"comment_count"`
 	ShareCount    int64      `gorm:"not null;default:0" json:"share_count"`
 	IsFeatured    bool       `gorm:"index;not null;default:false" json:"is_featured"`
-	FeaturedAt    *time.Time `gorm:"index" json:"featured_at,omitempty"`
-	FeaturedBy    *uint      `json:"featured_by,omitempty"`
-	Status        string     `gorm:"index;size:16;not null;default:pending" json:"status"`
+	FeaturedAt          *time.Time `gorm:"index" json:"featured_at,omitempty"`
+	FeaturedBy          *uint      `json:"featured_by,omitempty"`
+	PendingShareScope   string     `gorm:"size:16;not null;default:''" json:"-"`
+	PendingSharedMajors string     `gorm:"size:512;not null;default:''" json:"-"`
+	Status              string     `gorm:"index;size:16;not null;default:pending" json:"status"`
 	CreatedAt     time.Time  `gorm:"index" json:"created_at"`
 	UpdatedAt     time.Time  `json:"updated_at"`
 }
