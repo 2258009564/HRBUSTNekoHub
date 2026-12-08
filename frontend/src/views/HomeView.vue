@@ -441,29 +441,32 @@ onUnmounted(() => {
           {{ item.description }}
         </p>
 
-        <div class="mt-3 flex flex-wrap items-center gap-x-2 gap-y-1 typescale-body-sm text-on-surface-variant">
+        <p
+          class="mt-3 truncate typescale-body-sm text-on-surface-variant"
+          :title="`${item.major_name} · ${gradeLabel(item.grade)} · ${item.course_name} · ${formatBytes(item.file_size)} · ${item.download_count} 次下载${item.semester ? ` · ${item.semester}` : ''}`"
+        >
           <span class="font-medium text-on-surface">{{ item.major_name }}</span>
-          <span aria-hidden="true">·</span>
+          <span aria-hidden="true"> · </span>
           <span>{{ gradeLabel(item.grade) }}</span>
-          <span aria-hidden="true">·</span>
+          <span aria-hidden="true"> · </span>
           <span>{{ item.course_name }}</span>
-          <span aria-hidden="true">·</span>
+          <span aria-hidden="true"> · </span>
           <span>{{ formatBytes(item.file_size) }}</span>
-          <span aria-hidden="true">·</span>
+          <span aria-hidden="true"> · </span>
           <span class="tabular-nums">{{ item.download_count }} 次下载</span>
           <template v-if="item.semester">
-            <span aria-hidden="true">·</span>
+            <span aria-hidden="true"> · </span>
             <span>{{ item.semester }}</span>
           </template>
-        </div>
+        </p>
 
         <div v-if="item.tags && item.tags.length > 0" class="mt-2.5 flex flex-wrap gap-1.5">
           <MTag v-for="tag in item.tags" :key="tag" :label="tag" tone="neutral" />
         </div>
 
         <div class="mt-auto pt-4 space-y-2.5">
-          <div class="flex flex-wrap items-center justify-between gap-2">
-            <div class="flex min-w-0 items-center gap-1.5 typescale-body-sm text-on-surface-variant">
+          <div class="flex items-center justify-between gap-2">
+            <div class="flex min-w-0 flex-1 items-center gap-1.5 typescale-body-sm text-on-surface-variant">
               <MAvatar
                 :src="resolveApiUrl(item.uploader_avatar_url)"
                 :name="item.uploader_nickname"
@@ -537,7 +540,7 @@ onUnmounted(() => {
             </div>
           </div>
 
-          <div class="flex flex-wrap items-center justify-end gap-1.5">
+          <div class="flex items-center justify-end gap-1.5">
             <MButton
               v-if="canPreviewExt(item.file_ext)"
               variant="tonal"

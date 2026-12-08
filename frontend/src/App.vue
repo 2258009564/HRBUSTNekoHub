@@ -302,7 +302,7 @@ onUnmounted(() => {
       :inert="catalog.sidebarCollapsed || undefined"
       :class="[
         'hidden h-dvh shrink-0 overflow-hidden rounded-tr-3xl rounded-br-3xl bg-surface-container-low md:block',
-        'transition-[width,opacity,border-color] spring-spatial-default',
+        'transition-[width,opacity,border-color] duration-300 ease-emphasized',
         catalog.sidebarCollapsed
           ? 'pointer-events-none w-0 border-r-0 opacity-0'
           : 'w-64 border-r border-outline-variant/30 opacity-100 lg:w-72 xl:w-80',
@@ -310,7 +310,7 @@ onUnmounted(() => {
     >
       <div
         :class="[
-          'flex h-full w-64 flex-col transition-transform spring-spatial-default lg:w-72 xl:w-80',
+          'flex h-full w-64 flex-col transition-transform duration-300 ease-emphasized lg:w-72 xl:w-80',
           catalog.sidebarCollapsed ? '-translate-x-4' : 'translate-x-0',
         ]"
       >
@@ -768,7 +768,7 @@ onUnmounted(() => {
         'md:static md:z-auto md:h-dvh md:shrink-0 md:!translate-y-0',
         commentSheetDragging
           ? ''
-          : 'transition-[width,height,opacity,transform,border-color] spring-spatial-default',
+          : 'transition-[width,height,opacity,transform,border-color] duration-300 ease-emphasized',
         !catalog.commentTarget
           ? 'pointer-events-none h-0 translate-y-full border-t-0 opacity-0 md:h-dvh md:w-0 md:translate-y-0 md:border-l-0'
           : [
