@@ -21,6 +21,13 @@ const (
 	BadgeVerifiedBanned = "verified_banned"
 	BadgeBanned         = "banned"
 	BadgeNone           = "none"
+
+	VerificationMethodEduEmail = "edu_email"
+	VerificationMethodSSO      = "sso"
+	VerificationMethodManual   = "manual"
+
+	EmailCodePurposeRegister  = "register"
+	EmailCodePurposeEduVerify = "edu_verify"
 )
 
 // User represents a registered platform account.
@@ -33,9 +40,11 @@ type User struct {
 	Major        *Major     `gorm:"foreignKey:MajorID" json:"major,omitempty"`
 	Grade        int        `gorm:"not null;default:0" json:"grade"` // 0=未设置, 1=大一..4=大四
 	Role         string     `gorm:"size:16;not null;default:user" json:"role"`
-	IsVerified   bool       `gorm:"not null;default:false" json:"is_verified"`
-	VerifiedAt   *time.Time `json:"verified_at,omitempty"`
-	IsBanned     bool       `gorm:"not null;default:false" json:"is_banned"`
+	IsVerified         bool       `gorm:"not null;default:false" json:"is_verified"`
+	VerifiedAt         *time.Time `json:"verified_at,omitempty"`
+	StudentIDHash      *string    `gorm:"uniqueIndex;size:64" json:"-"`
+	VerificationMethod string     `gorm:"size:32;not null;default:''" json:"verification_method"`
+	IsBanned           bool       `gorm:"not null;default:false" json:"is_banned"`
 	BannedAt     *time.Time `json:"banned_at,omitempty"`
 	CreatedAt    time.Time  `json:"created_at"`
 	UpdatedAt    time.Time  `json:"updated_at"`
@@ -71,11 +80,14 @@ func (u User) BadgeKind() string {
 }
 
 // EmailCode stores short-lived email verification codes (hashed).
+// For campus edu_verify purpose, Email stores a salted hash target key ("edu:<student_id_hash>")
+// so plaintext student IDs and campus emails are never persisted.
 type EmailCode struct {
 	ID        uint      `gorm:"primaryKey"`
+	UserID    *uint     `gorm:"index"`
 	Email     string    `gorm:"index;size:255;not null"`
 	CodeHash  string    `gorm:"size:255;not null"`
-	Purpose   string    `gorm:"size:32;not null;default:register"`
+	Purpose   string    `gorm:"index;size:32;not null;default:register"`
 	ExpiresAt time.Time `gorm:"index;not null"`
 	Used      bool      `gorm:"not null;default:false"`
 	CreatedAt time.Time

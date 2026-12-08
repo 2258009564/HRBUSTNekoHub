@@ -6,6 +6,7 @@ import (
 	"hrbust-nekohub/internal/middleware"
 	"hrbust-nekohub/internal/model"
 	"hrbust-nekohub/internal/pkg/s3util"
+	"hrbust-nekohub/internal/verification"
 	"net/http"
 	"strconv"
 	"strings"
@@ -16,12 +17,13 @@ import (
 )
 
 type AdminHandler struct {
-	db     *gorm.DB
-	s3Pool *s3util.Pool
+	db        *gorm.DB
+	s3Pool    *s3util.Pool
+	verifySvc *verification.Service
 }
 
-func NewAdminHandler(db *gorm.DB, pool *s3util.Pool) *AdminHandler {
-	return &AdminHandler{db: db, s3Pool: pool}
+func NewAdminHandler(db *gorm.DB, pool *s3util.Pool, verifySvc *verification.Service) *AdminHandler {
+	return &AdminHandler{db: db, s3Pool: pool, verifySvc: verifySvc}
 }
 
 type listParams struct {
@@ -321,7 +323,9 @@ func (h *AdminHandler) ListUsers(c *gin.Context) {
 }
 
 type setVerifiedReq struct {
-	IsVerified bool `json:"is_verified"`
+	IsVerified bool   `json:"is_verified"`
+	StudentID  string `json:"student_id"`
+	Exempt     bool   `json:"exempt"`
 }
 
 func (h *AdminHandler) SetUserVerified(c *gin.Context) {
@@ -335,24 +339,51 @@ func (h *AdminHandler) SetUserVerified(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "请求参数错误"})
 		return
 	}
-	var verifiedAt *time.Time
+	if h.verifySvc == nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "认证服务未初始化"})
+		return
+	}
+
+	var target model.User
+	if err := h.db.First(&target, id).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			c.JSON(http.StatusNotFound, gin.H{"error": "用户不存在"})
+			return
+		}
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "查询用户失败"})
+		return
+	}
+
 	if req.IsVerified {
-		now := time.Now()
-		verifiedAt = &now
-	}
-	res := h.db.Model(&model.User{}).Where("id = ?", id).Updates(map[string]any{
-		"is_verified": req.IsVerified,
-		"verified_at": verifiedAt,
-	})
-	if res.Error != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "更新认证状态失败"})
+		studentID := strings.TrimSpace(req.StudentID)
+		if studentID != "" {
+			updated, err := h.verifySvc.VerifyUserWithStudentID(c.Request.Context(), uint(id), studentID, model.VerificationMethodManual)
+			if err != nil {
+				writeVerificationError(c, err)
+				return
+			}
+			c.JSON(http.StatusOK, gin.H{"message": "已绑定学号并授予认证状态", "user": userDTO(updated)})
+			return
+		}
+		if req.Exempt || target.Role == model.RoleAdmin {
+			updated, err := h.verifySvc.AdminExemptVerify(c.Request.Context(), uint(id))
+			if err != nil {
+				writeVerificationError(c, err)
+				return
+			}
+			c.JSON(http.StatusOK, gin.H{"message": "已通过无学号特批授予认证状态", "user": userDTO(updated)})
+			return
+		}
+		c.JSON(http.StatusBadRequest, gin.H{"error": "请填写学号以绑定校园身份，或勾选无学号特批"})
 		return
 	}
-	if res.RowsAffected == 0 {
-		c.JSON(http.StatusNotFound, gin.H{"error": "用户不存在"})
+
+	updated, err := h.verifySvc.AdminRevokeVerification(c.Request.Context(), uint(id))
+	if err != nil {
+		writeVerificationError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"message": "已更新认证状态"})
+	c.JSON(http.StatusOK, gin.H{"message": "已撤销认证状态", "user": userDTO(updated)})
 }
 
 type setBannedReq struct {

@@ -70,3 +70,11 @@ func TestBuildMessageEncodesUTF8Base64(t *testing.T) {
 		t.Fatalf("decoded body = %q, want %q", string(decoded), body)
 	}
 }
+
+func TestSendCampusVerificationCodeNilMailer(t *testing.T) {
+	var m *Mailer
+	err := m.SendCampusVerificationCode(context.Background(), "2023010101@stu.hrbust.edu.cn", "654321")
+	if !errors.Is(err, ErrNotConfigured) {
+		t.Fatalf("got err=%v, want ErrNotConfigured", err)
+	}
+}

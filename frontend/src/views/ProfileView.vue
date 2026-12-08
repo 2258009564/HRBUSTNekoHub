@@ -2,6 +2,7 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { apiRequest } from '../api/client'
+import CampusVerificationCard from '../components/CampusVerificationCard.vue'
 import DeleteMaterialDialog from '../components/DeleteMaterialDialog.vue'
 import {
   MAvatar,
@@ -354,11 +355,13 @@ onMounted(async () => {
           v-else-if="!auth.user.is_verified"
           tone="warning"
           class="mt-4"
-          title="账号尚未认证"
+          title="账号尚未完成校园认证"
         >
-          你可以正常下载全站资料；如需上传分享资料，请联系管理员为你开启认证。
+          你可以正常下载全站资料；完成下方「校园身份认证」或联系管理员核验后即可上传分享资料。
         </MBanner>
       </MCard>
+
+      <CampusVerificationCard />
 
       <MCard variant="outlined" padding="lg">
         <div class="space-y-1">

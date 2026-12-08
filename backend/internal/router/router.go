@@ -6,6 +6,7 @@ import (
 	"hrbust-nekohub/internal/middleware"
 	"hrbust-nekohub/internal/pkg/mailer"
 	"hrbust-nekohub/internal/pkg/s3util"
+	"hrbust-nekohub/internal/verification"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
@@ -19,11 +20,18 @@ func New(db *gorm.DB, cfg *config.Config, m *mailer.Mailer, pool *s3util.Pool) *
 	r := gin.New()
 	r.Use(gin.Logger(), gin.Recovery(), middleware.CORS(cfg.CORSAllowOrigins))
 
+	var mailSender verification.MailSender
+	if m != nil {
+		mailSender = m
+	}
+	verifySvc := verification.NewService(db, cfg.StudentIDHashSalt, mailSender)
+
 	authH := handler.NewAuthHandler(db, cfg, m)
+	verifyH := handler.NewVerificationHandler(verifySvc)
 	catalogH := handler.NewCatalogHandler(db)
 	matH := handler.NewMaterialHandler(db, cfg, pool)
 	cmtH := handler.NewCommentHandler(db)
-	adminH := handler.NewAdminHandler(db, pool)
+	adminH := handler.NewAdminHandler(db, pool, verifySvc)
 
 	api := r.Group("/api")
 	{
@@ -57,6 +65,9 @@ func New(db *gorm.DB, cfg *config.Config, m *mailer.Mailer, pool *s3util.Pool) *
 		{
 			authed.GET("/auth/me", authH.Me)
 			authed.PATCH("/auth/profile", authH.UpdateProfile)
+			authed.GET("/auth/verification/methods", verifyH.ListMethods)
+			authed.POST("/auth/verification/edu/send-code", verifyH.SendEduCode)
+			authed.POST("/auth/verification/verify", verifyH.Verify)
 			authed.GET("/my/stats", authH.MyStats)
 			authed.GET("/my/materials", matH.ListMine)
 			authed.GET("/my/favorites", matH.ListFavorites)

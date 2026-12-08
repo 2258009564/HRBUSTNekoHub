@@ -2,12 +2,16 @@ package config
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"log"
 	"os"
 	"strconv"
 	"strings"
 	"time"
 )
+
+const defaultDevStudentIDHashSalt = "dev-insecure-student-id-salt-change-me"
 
 // BucketSeed represents a single S3-compatible bucket node in S3_POOL_JSON or single-bucket fallback.
 type BucketSeed struct {
@@ -25,11 +29,12 @@ type BucketSeed struct {
 
 // Config holds all runtime configuration loaded from environment variables.
 type Config struct {
-	AppPort          string
-	AppEnv           string
-	DatabaseURL      string
-	JWTSecret        string
-	CORSAllowOrigins []string
+	AppPort           string
+	AppEnv            string
+	DatabaseURL       string
+	JWTSecret         string
+	StudentIDHashSalt string
+	CORSAllowOrigins  []string
 
 	AdminEmail    string
 	AdminPassword string
@@ -70,11 +75,23 @@ func Load() (*Config, error) {
 		}
 	}
 
+	appEnv := getEnv("APP_ENV", "development")
+	studentIDSalt := strings.TrimSpace(os.Getenv("STUDENT_ID_HASH_SALT"))
+	if strings.EqualFold(appEnv, "production") {
+		if studentIDSalt == "" || studentIDSalt == defaultDevStudentIDHashSalt {
+			return nil, errors.New("STUDENT_ID_HASH_SALT must be configured with a non-default secret in production")
+		}
+	} else if studentIDSalt == "" {
+		log.Println("WARNING: STUDENT_ID_HASH_SALT is not set; using insecure development default")
+		studentIDSalt = defaultDevStudentIDHashSalt
+	}
+
 	cfg := &Config{
 		AppPort:            getEnv("APP_PORT", "8080"),
-		AppEnv:             getEnv("APP_ENV", "development"),
+		AppEnv:             appEnv,
 		DatabaseURL:        getEnv("DATABASE_URL", "postgres://nekohub:nekohub_change_me_in_prod@localhost:25432/nekohub?sslmode=disable"),
 		JWTSecret:          getEnv("JWT_SECRET", "dev-insecure-jwt-secret-change-me"),
+		StudentIDHashSalt:  studentIDSalt,
 		CORSAllowOrigins:   origins,
 		AdminEmail:         strings.TrimSpace(getEnv("ADMIN_EMAIL", "admin@hrbust-nekohub.local")),
 		AdminPassword:      getEnv("ADMIN_PASSWORD", "AdminChangeMe123!"),

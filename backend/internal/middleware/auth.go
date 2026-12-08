@@ -83,7 +83,7 @@ func VerifiedAndNotBanned() gin.HandlerFunc {
 			return
 		}
 		if !user.IsVerified {
-			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "上传资料需要先完成账号认证，请联系管理员认证后再试"})
+			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "上传资料需要先完成校园身份认证，请前往个人中心完成认证后再试"})
 			return
 		}
 		c.Next()

@@ -82,10 +82,16 @@ export function listUsers(params: ListParams = {}) {
   return apiRequest<Paged<User>>(`/api/admin/users${toQuery(params)}`, { signal: params.signal })
 }
 
-export function setUserVerified(id: number, isVerified: boolean) {
-  return apiRequest<{ message: string }>(`/api/admin/users/${id}/verify`, {
+export interface VerifyUserPayload {
+  is_verified: boolean
+  student_id?: string
+  exempt?: boolean
+}
+
+export function setUserVerified(id: number, payload: VerifyUserPayload) {
+  return apiRequest<{ message: string; user?: User }>(`/api/admin/users/${id}/verify`, {
     method: 'PATCH',
-    body: JSON.stringify({ is_verified: isVerified }),
+    body: JSON.stringify(payload),
   })
 }
 

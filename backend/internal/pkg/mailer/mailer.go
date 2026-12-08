@@ -52,8 +52,27 @@ func New(cfg Config) *Mailer {
 func (m *Mailer) Enabled() bool { return m != nil }
 
 func (m *Mailer) SendVerificationCode(ctx context.Context, to, code string) error {
-	subject := "【HRBUSTNekoHub】邮箱注册验证码"
-	body := fmt.Sprintf("你好！\n\n你正在注册 HRBUSTNekoHub（哈尔滨理工大学资料共享平台），验证码为：\n\n    %s\n\n验证码 10 分钟内有效，请勿泄露给他人。\n如非本人操作，请忽略此邮件。\n", code)
+	return m.sendCodeEmail(
+		ctx,
+		to,
+		"【HRBUSTNekoHub】邮箱注册验证码",
+		"你正在注册 HRBUSTNekoHub（哈尔滨理工大学资料共享平台）",
+		code,
+	)
+}
+
+func (m *Mailer) SendCampusVerificationCode(ctx context.Context, to, code string) error {
+	return m.sendCodeEmail(
+		ctx,
+		to,
+		"【HRBUSTNekoHub】校园身份认证验证码",
+		"你正在进行 HRBUSTNekoHub（哈尔滨理工大学资料共享平台）校园身份认证",
+		code,
+	)
+}
+
+func (m *Mailer) sendCodeEmail(ctx context.Context, to, subject, intro, code string) error {
+	body := fmt.Sprintf("你好！\n\n%s，验证码为：\n\n    %s\n\n验证码 10 分钟内有效，请勿泄露给他人。\n如非本人操作，请忽略此邮件。\n", intro, code)
 	return m.Send(ctx, to, subject, body)
 }
 
