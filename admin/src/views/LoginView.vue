@@ -29,7 +29,7 @@ async function submitLogin() {
       return
     }
     auth.setSession(res.token, res.user)
-    router.push({ name: 'reports' })
+    router.push({ name: 'dashboard' })
   } catch (e) {
     error.value = (e as Error).message || '登录失败'
   } finally {

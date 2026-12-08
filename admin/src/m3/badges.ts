@@ -51,7 +51,7 @@ export interface StatusMeta {
 
 export const REPORT_STATUS_META: Record<ReportStatus, StatusMeta> = {
   pending: { label: '待处理', icon: 'schedule', tone: 'warning' },
-  resolved_deleted: { label: '已删资料', icon: 'delete', tone: 'error' },
+  resolved_deleted: { label: '已删内容', icon: 'delete', tone: 'error' },
   dismissed: { label: '已驳回', icon: 'check', tone: 'neutral' },
 }
 

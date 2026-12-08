@@ -6,6 +6,7 @@ import { apiRequest } from './client'
 import type {
   BatchResult,
   CourseImportItem,
+  DashboardData,
   Major,
   Material,
   Paged,
@@ -21,6 +22,9 @@ export interface ListParams {
   order?: 'asc' | 'desc'
   q?: string
   status?: string
+  featured?: string
+  target_type?: string
+  appeal_status?: string
   signal?: AbortSignal
 }
 
@@ -32,11 +36,19 @@ function toQuery(params: ListParams): string {
   if (params.order) search.set('order', params.order)
   if (params.q?.trim()) search.set('q', params.q.trim())
   if (params.status) search.set('status', params.status)
+  if (params.featured !== undefined && params.featured !== '') search.set('featured', params.featured)
+  if (params.target_type) search.set('target_type', params.target_type)
+  if (params.appeal_status) search.set('appeal_status', params.appeal_status)
   const query = search.toString()
   return query ? `?${query}` : ''
 }
 
-export type ResolveAction = 'delete_material' | 'dismiss'
+export type ResolveAction = 'delete_material' | 'delete_comment' | 'delete_target' | 'dismiss'
+
+/* ------------------------------------------------------------------ 概览看板 */
+export function getDashboard() {
+  return apiRequest<DashboardData>('/api/admin/dashboard')
+}
 
 /* ------------------------------------------------------------------ 举报 */
 export function listReports(params: ListParams = {}) {
@@ -59,6 +71,13 @@ export function batchResolveReports(ids: number[], action: ResolveAction, adminN
   })
 }
 
+export function resolveReportAppeal(id: number, action: 'approve' | 'reject', adminNote = '') {
+  return apiRequest<{ message: string; restored?: boolean }>(`/api/admin/reports/${id}/appeal`, {
+    method: 'POST',
+    body: JSON.stringify({ action, admin_note: adminNote }),
+  })
+}
+
 /* ------------------------------------------------------------------ 资料 */
 export function listMaterials(params: ListParams = {}) {
   return apiRequest<Paged<Material>>(`/api/admin/materials${toQuery(params)}`, {
@@ -74,6 +93,20 @@ export function batchDeleteMaterials(ids: number[]) {
   return apiRequest<BatchResult>('/api/admin/materials/batch-delete', {
     method: 'POST',
     body: JSON.stringify({ ids }),
+  })
+}
+
+export function setMaterialFeatured(id: number, isFeatured: boolean) {
+  return apiRequest<{ message: string; is_featured: boolean }>(`/api/admin/materials/${id}/feature`, {
+    method: 'PATCH',
+    body: JSON.stringify({ is_featured: isFeatured }),
+  })
+}
+
+export function batchSetMaterialsFeatured(ids: number[], isFeatured: boolean) {
+  return apiRequest<BatchResult>('/api/admin/materials/batch-feature', {
+    method: 'POST',
+    body: JSON.stringify({ ids, is_featured: isFeatured }),
   })
 }
 

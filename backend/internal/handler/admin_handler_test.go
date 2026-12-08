@@ -2,14 +2,18 @@ package handler
 
 import (
 	"bytes"
+	"encoding/json"
 	"hrbust-nekohub/internal/middleware"
 	"hrbust-nekohub/internal/model"
 	"hrbust-nekohub/internal/verification"
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/glebarez/sqlite"
+	"gorm.io/gorm"
 )
 
 func TestParseListParams(t *testing.T) {
@@ -154,5 +158,220 @@ func TestAdminSetUserVerifiedUnifiedChain(t *testing.T) {
 	}
 	if w := doPatch("/users/3/verify", `{"is_verified":true}`); w.Code != http.StatusOK {
 		t.Fatalf("expected 200 on admin verify without student_id, got %d (%s)", w.Code, w.Body.String())
+	}
+}
+
+func openAdminDashboardTestDB(t *testing.T) *gorm.DB {
+	t.Helper()
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatalf("open sqlite db failed: %v", err)
+	}
+	if err := db.AutoMigrate(
+		&model.User{},
+		&model.Major{},
+		&model.Course{},
+		&model.StorageBucket{},
+		&model.Material{},
+		&model.Collection{},
+		&model.CollectionItem{},
+		&model.Comment{},
+		&model.Report{},
+	); err != nil {
+		t.Fatalf("automigrate failed: %v", err)
+	}
+	return db
+}
+
+func TestAdminDashboardFeaturedAndCommentReports(t *testing.T) {
+	db := openAdminDashboardTestDB(t)
+	h := NewAdminHandler(db, nil, nil)
+
+	major := model.Major{College: "计算机学院", Code: "080901", Name: "计算机科学与技术"}
+	if err := db.Create(&major).Error; err != nil {
+		t.Fatal(err)
+	}
+	user := model.User{Email: "stu@qq.com", PasswordHash: "x", Nickname: "同学", Role: model.RoleUser, IsVerified: true}
+	adminUser := model.User{Email: "adm2@qq.com", PasswordHash: "x", Nickname: "管理", Role: model.RoleAdmin, IsVerified: true}
+	if err := db.Create(&user).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&adminUser).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.StorageBucket{
+		ID: "r2-1", Name: "主存储桶", Endpoint: "https://r2.example.com", Bucket: "b1",
+		AccessKeyID: "ak", SecretAccessKey: "sk", QuotaBytes: 1000, UsedBytes: 350, Enabled: true,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	lowMat := model.Material{
+		Title: "普通资料", MajorID: major.ID, CourseName: "高数", Grade: 1,
+		FileName: "a.pdf", FileSize: 100, FileExt: "pdf", BucketID: "r2-1", StorageKey: "k1",
+		UploaderID: user.ID, DownloadCount: 1, LikeCount: 0, FavoriteCount: 0, Status: model.MaterialStatusActive,
+	}
+	hotMat := model.Material{
+		Title: "高赞笔记", MajorID: major.ID, CourseName: "操作系统", Grade: 2,
+		FileName: "b.docx", FileSize: 250, FileExt: "docx", BucketID: "r2-1", StorageKey: "k2",
+		UploaderID: user.ID, DownloadCount: 20, LikeCount: 15, FavoriteCount: 10, CommentCount: 1, Status: model.MaterialStatusActive,
+	}
+	pendingMat := model.Material{
+		Title: "待确认", MajorID: major.ID, CourseName: "高数", Grade: 1,
+		FileName: "c.pdf", FileSize: 50, FileExt: "pdf", BucketID: "r2-1", StorageKey: "k3",
+		UploaderID: user.ID, Status: model.MaterialStatusPending,
+	}
+	for _, m := range []*model.Material{&lowMat, &hotMat, &pendingMat} {
+		if err := db.Create(m).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	cmt := model.Comment{
+		MaterialID: hotMat.ID, UserID: user.ID, Content: "不当广告评论", Status: model.CommentStatusActive,
+	}
+	if err := db.Create(&cmt).Error; err != nil {
+		t.Fatal(err)
+	}
+	repMat := model.Report{
+		TargetType: model.ReportTargetMaterial, MaterialID: lowMat.ID, ReporterID: user.ID, ReasonType: "spam", Status: model.ReportStatusPending,
+	}
+	repCmt := model.Report{
+		TargetType: model.ReportTargetComment, MaterialID: hotMat.ID, CommentID: &cmt.ID, ReporterID: user.ID, ReasonType: "abuse", Status: model.ReportStatusPending,
+	}
+	if err := db.Create(&repMat).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&repCmt).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	r := gin.New()
+	r.Use(func(c *gin.Context) {
+		c.Set(middleware.ContextUserKey, &adminUser)
+		c.Next()
+	})
+	r.GET("/dashboard", h.Dashboard)
+	r.GET("/materials", h.ListMaterials)
+	r.PATCH("/materials/:id/feature", h.SetMaterialFeatured)
+	r.POST("/materials/batch-feature", h.BatchSetMaterialsFeatured)
+	r.GET("/reports", h.ListReports)
+	r.POST("/reports/:id/resolve", h.ResolveReport)
+	r.POST("/reports/batch-resolve", h.BatchResolveReports)
+
+	// 1. Recommend sorting places high-engagement material first
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/materials?status=active&featured=false&sort=recommend&order=desc", nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("list recommend status=%d body=%s", w.Code, w.Body.String())
+	}
+	var matResp struct {
+		Items []struct {
+			ID         uint `json:"id"`
+			IsFeatured bool `json:"is_featured"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &matResp); err != nil {
+		t.Fatal(err)
+	}
+	if len(matResp.Items) != 2 || matResp.Items[0].ID != hotMat.ID {
+		t.Fatalf("expected hotMat(%d) first in recommend order, got %+v", hotMat.ID, matResp.Items)
+	}
+
+	// 2. Feature hotMat, reject pendingMat, then un-feature hotMat
+	featureBody, _ := json.Marshal(map[string]any{"is_featured": true})
+	w = httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPatch, "/materials/2/feature", bytes.NewReader(featureBody))
+	req.Header.Set("Content-Type", "application/json")
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("feature hotMat status=%d body=%s", w.Code, w.Body.String())
+	}
+	var featuredCount int64
+	db.Model(&model.Material{}).Where("id = ? AND is_featured = ?", hotMat.ID, true).Count(&featuredCount)
+	if featuredCount != 1 {
+		t.Fatal("expected hotMat to be marked featured")
+	}
+
+	// Pending material cannot be featured
+	w = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodPatch, "/materials/3/feature", bytes.NewReader(featureBody))
+	req.Header.Set("Content-Type", "application/json")
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("featuring pending material should fail 400, got %d", w.Code)
+	}
+
+	// Dashboard reflects capacity, counts, and featured=1
+	w = httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/dashboard", nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("dashboard status=%d body=%s", w.Code, w.Body.String())
+	}
+	var dash struct {
+		Storage struct {
+			TotalQuotaBytes int64 `json:"total_quota_bytes"`
+			TotalUsedBytes  int64 `json:"total_used_bytes"`
+		} `json:"storage"`
+		Summary struct {
+			ActiveMaterials        int64 `json:"active_materials"`
+			FeaturedMaterials      int64 `json:"featured_materials"`
+			PendingMaterialReports int64 `json:"pending_material_reports"`
+			PendingCommentReports  int64 `json:"pending_comment_reports"`
+			TotalDownloads         int64 `json:"total_downloads"`
+		} `json:"summary"`
+		DailyTrend []struct {
+			Date string `json:"date"`
+		} `json:"daily_trend"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &dash); err != nil {
+		t.Fatal(err)
+	}
+	if dash.Storage.TotalQuotaBytes != 1000 || dash.Storage.TotalUsedBytes != 350 {
+		t.Fatalf("unexpected storage totals: %+v", dash.Storage)
+	}
+	if dash.Summary.ActiveMaterials != 2 || dash.Summary.FeaturedMaterials != 1 ||
+		dash.Summary.PendingMaterialReports != 1 || dash.Summary.PendingCommentReports != 1 ||
+		dash.Summary.TotalDownloads != 21 || len(dash.DailyTrend) != 7 {
+		t.Fatalf("unexpected dashboard summary: %+v trendLen=%d", dash.Summary, len(dash.DailyTrend))
+	}
+
+	// Batch un-feature hotMat
+	batchUnfeature, _ := json.Marshal(map[string]any{"ids": []uint{hotMat.ID}, "is_featured": false})
+	w = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodPost, "/materials/batch-feature", bytes.NewReader(batchUnfeature))
+	req.Header.Set("Content-Type", "application/json")
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("batch unfeature status=%d body=%s", w.Code, w.Body.String())
+	}
+	var reloaded model.Material
+	db.First(&reloaded, hotMat.ID)
+	if reloaded.IsFeatured {
+		t.Fatal("expected hotMat to be unfeatured")
+	}
+
+	// 3. Resolve comment report via delete_comment, and check comment/report statuses update cleanly
+	resolveBody := `{"action":"delete_comment","admin_note":"广告清理"}`
+	w = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodPost, "/reports/2/resolve", bytes.NewBufferString(resolveBody))
+	req.Header.Set("Content-Type", "application/json")
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("resolve comment report status=%d body=%s", w.Code, w.Body.String())
+	}
+	var reloadedCmt model.Comment
+	db.First(&reloadedCmt, cmt.ID)
+	if reloadedCmt.Status != model.CommentStatusDeleted {
+		t.Fatalf("expected comment status deleted, got %s", reloadedCmt.Status)
+	}
+	db.First(&reloaded, hotMat.ID)
+	if reloaded.CommentCount != 0 {
+		t.Fatalf("expected hotMat comment_count decremented to 0, got %d", reloaded.CommentCount)
+	}
+	var reloadedRep model.Report
+	db.First(&reloadedRep, repCmt.ID)
+	if reloadedRep.Status != model.ReportStatusResolvedDeleted || reloadedRep.CreatedAt.Equal(time.Time{}) {
+		t.Fatalf("expected report resolved_deleted, got %+v", reloadedRep)
 	}
 }

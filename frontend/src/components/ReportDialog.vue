@@ -1,19 +1,25 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { apiRequest } from '../api/client'
 import { MBanner, MButton, MDialog, MRadioGroup, MTextarea } from '../m3'
-import type { Material } from '../types'
+import type { CommentItem, Material } from '../types'
 
-const props = defineProps<{ material: Material | null }>()
+const props = defineProps<{
+  material?: Material | null
+  comment?: CommentItem | null
+}>()
 
 const emit = defineEmits<{ close: []; submitted: [] }>()
+
+const isCommentMode = computed(() => Boolean(props.comment))
+const isOpen = computed(() => Boolean(props.material || props.comment))
 
 const reasonType = ref('mismatch')
 const detail = ref('')
 const submitting = ref(false)
 const error = ref('')
 
-const reasons = [
+const materialReasons = [
   { value: 'mismatch', label: '内容与标题/专业不符' },
   { value: 'copyright', label: '侵权或未经授权转载' },
   { value: 'spam', label: '广告、引流或垃圾文件' },
@@ -21,22 +27,35 @@ const reasons = [
   { value: 'other', label: '其他问题' },
 ]
 
+const commentReasons = [
+  { value: 'abuse', label: '人身攻击、辱骂或不友善言论' },
+  { value: 'spam', label: '广告、引流或无意义刷屏' },
+  { value: 'illegal', label: '违法违规或不良内容' },
+  { value: 'misleading', label: '误导信息或虚假内容' },
+  { value: 'other', label: '其他问题' },
+]
+
+const reasons = computed(() => (isCommentMode.value ? commentReasons : materialReasons))
+
 watch(
-  () => props.material,
-  (material) => {
-    if (!material) return
-    reasonType.value = 'mismatch'
+  () => [props.material, props.comment] as const,
+  ([material, comment]) => {
+    if (!material && !comment) return
+    reasonType.value = comment ? 'abuse' : 'mismatch'
     detail.value = ''
     error.value = ''
   },
 )
 
 async function submitReport() {
-  if (!props.material) return
+  if (!props.material && !props.comment) return
   submitting.value = true
   error.value = ''
   try {
-    await apiRequest(`/api/materials/${props.material.id}/report`, {
+    const endpoint = props.comment
+      ? `/api/comments/${props.comment.id}/report`
+      : `/api/materials/${props.material!.id}/report`
+    await apiRequest(endpoint, {
       method: 'POST',
       body: JSON.stringify({ reason_type: reasonType.value, detail: detail.value }),
     })
@@ -51,9 +70,20 @@ async function submitReport() {
 </script>
 
 <template>
-  <MDialog :open="!!material" title="举报资料" icon="flag" @update:open="emit('close')">
+  <MDialog
+    :open="isOpen"
+    :title="isCommentMode ? '举报评论' : '举报资料'"
+    icon="flag"
+    @update:open="emit('close')"
+  >
     <div class="space-y-4">
-      <div v-if="material" class="rounded-lg bg-surface-container-low p-4">
+      <div v-if="comment" class="rounded-lg bg-surface-container-low p-4">
+        <p class="typescale-label-md text-on-surface-variant">@{{ comment.user_nickname }} 的评论</p>
+        <p class="mt-1 line-clamp-3 whitespace-pre-wrap break-words typescale-body-md text-on-surface">
+          {{ comment.content }}
+        </p>
+      </div>
+      <div v-else-if="material" class="rounded-lg bg-surface-container-low p-4">
         <p class="typescale-title-sm text-on-surface">{{ material.title }}</p>
         <p class="mt-1 typescale-body-sm text-on-surface-variant">
           {{ material.major_name }} · {{ material.course_name }}

@@ -11,12 +11,24 @@ const router = createRouter({
       component: () => import('../layouts/AdminLayout.vue'),
       meta: { requiresAdmin: true },
       children: [
-        { path: '', redirect: { name: 'reports' } },
+        { path: '', redirect: { name: 'dashboard' } },
+        {
+          path: 'dashboard',
+          name: 'dashboard',
+          component: () => import('../views/DashboardView.vue'),
+          meta: { title: '概览看板' },
+        },
         {
           path: 'reports',
           name: 'reports',
           component: () => import('../views/ReportsView.vue'),
           meta: { title: '举报审核' },
+        },
+        {
+          path: 'featured',
+          name: 'featured',
+          component: () => import('../views/FeaturedView.vue'),
+          meta: { title: '精选管理' },
         },
         {
           path: 'materials',
@@ -64,7 +76,7 @@ router.beforeEach(async (to) => {
     return { name: 'login' }
   }
   if (to.name === 'login' && auth.isAdmin) {
-    return { name: 'reports' }
+    return { name: 'dashboard' }
   }
   return true
 })

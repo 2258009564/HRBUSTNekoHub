@@ -77,6 +77,9 @@ const homeTag = computed(() =>
 const homeSemester = computed(() =>
   showSidebar.value && typeof route.query.semester === 'string' ? route.query.semester : '',
 )
+const homeFeatured = computed(() =>
+  showSidebar.value && (route.query.featured === '1' || route.query.featured === 'true'),
+)
 const homeSortBy = computed(() => {
   const s = showSidebar.value && typeof route.query.sort === 'string' ? route.query.sort : 'latest'
   return s === 'hot' || s === 'likes' ? s : 'latest'
@@ -99,6 +102,7 @@ const activeFilterCount = computed(() => {
   if (homeGrade.value !== null) count += 1
   if (homeTag.value) count += 1
   if (homeSemester.value) count += 1
+  if (homeFeatured.value) count += 1
   if (homeSortBy.value !== 'latest') count += 1
   return count
 })
@@ -114,6 +118,7 @@ const hasAnyHomeFilter = computed(
         homeKeyword.value.trim() ||
         homeTag.value ||
         homeSemester.value ||
+        homeFeatured.value ||
         homeSortBy.value !== 'latest',
     ),
 )
@@ -805,6 +810,19 @@ onUnmounted(() => {
               @update:model-value="setHomeQuery({ semester: $event ? String($event) : null, page: null })"
             />
           </div>
+
+          <div class="space-y-1.5">
+            <span class="block typescale-label-md text-on-surface-variant">内容精选</span>
+            <div class="flex flex-wrap gap-1.5">
+              <MChip
+                variant="filter"
+                label="仅看管理员精选"
+                icon="workspace_premium"
+                :selected="homeFeatured"
+                @update:selected="setHomeQuery({ featured: homeFeatured ? null : '1', page: null })"
+              />
+            </div>
+          </div>
         </div>
       </div>
 
@@ -820,16 +838,6 @@ onUnmounted(() => {
         >
           <RouterView />
         </div>
-
-        <footer
-          v-if="!isProfile && !isSpace"
-          :class="[
-            'border-t border-outline-variant/30 bg-surface-container-low px-4 py-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] text-center typescale-body-sm text-on-surface-variant',
-            showSidebar && !catalog.sidebarCollapsed ? 'md:hidden' : '',
-          ]"
-        >
-          喵喵枢纽 · 哈尔滨理工大学同学互助资料共享平台
-        </footer>
       </main>
     </div>
 

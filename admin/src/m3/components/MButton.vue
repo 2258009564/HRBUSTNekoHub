@@ -9,8 +9,9 @@ const props = withDefaults(
   defineProps<{
     variant?: MButtonVariant
     size?: MButtonSize
-    tone?: 'primary' | 'error'
+    tone?: 'primary' | 'error' | 'neutral'
     icon?: string
+    iconFilled?: boolean
     trailingIcon?: string
     loading?: boolean
     disabled?: boolean
@@ -36,6 +37,14 @@ const ERROR_VARIANT: Record<MButtonVariant, string> = {
   elevated: 'bg-surface-container-low text-error shadow-xs hover:shadow-sm',
   outlined: 'border border-error bg-transparent text-error',
   text: 'bg-transparent text-error',
+}
+
+const NEUTRAL_VARIANT: Record<MButtonVariant, string> = {
+  filled: 'bg-surface-container-high text-on-surface',
+  tonal: 'bg-secondary-container text-on-secondary-container',
+  elevated: 'bg-surface-container-low text-on-surface-variant shadow-xs hover:shadow-sm',
+  outlined: 'border border-outline bg-transparent text-on-surface-variant',
+  text: 'bg-transparent text-on-surface-variant',
 }
 
 const DISABLED_VARIANT: Record<MButtonVariant, string> = {
@@ -66,7 +75,13 @@ const classes = computed(() => [
   SIZE[props.size],
   isDisabled.value
     ? `${DISABLED_VARIANT[props.variant]} cursor-not-allowed`
-    : `${props.tone === 'error' ? ERROR_VARIANT[props.variant] : VARIANT[props.variant]} cursor-pointer`,
+    : `${
+        props.tone === 'error'
+          ? ERROR_VARIANT[props.variant]
+          : props.tone === 'neutral'
+            ? NEUTRAL_VARIANT[props.variant]
+            : VARIANT[props.variant]
+      } cursor-pointer`,
 ])
 </script>
 
@@ -83,7 +98,7 @@ const classes = computed(() => [
     :tabindex="href && isDisabled ? -1 : undefined"
   >
     <MLoadingIndicator v-if="loading" :size="ICON_SIZE[size]" color="current" label="处理中" />
-    <MIcon v-else-if="icon" :name="icon" :size="ICON_SIZE[size]" />
+    <MIcon v-else-if="icon" :name="icon" :size="ICON_SIZE[size]" :filled="iconFilled" />
     <slot />
     <MIcon v-if="trailingIcon" :name="trailingIcon" :size="ICON_SIZE[size]" />
   </component>

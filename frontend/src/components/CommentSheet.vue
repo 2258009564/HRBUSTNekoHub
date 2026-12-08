@@ -2,6 +2,7 @@
 import { computed, nextTick, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { apiRequest, resolveApiUrl } from '../api/client'
+import ReportDialog from './ReportDialog.vue'
 import {
   MAvatar,
   MBanner,
@@ -56,6 +57,7 @@ let measureCanvas: CanvasRenderingContext2D | null = null
 
 const expandedReplies = ref<Record<number, CommentItem[]>>({})
 const loadingReplies = ref<Record<number, boolean>>({})
+const reportingComment = ref<CommentItem | null>(null)
 
 const sortOptions = [
   { value: 'hot' as const, label: '按热度', desc: '点赞与回复多的评论优先' },
@@ -187,6 +189,10 @@ async function loadComments() {
 watch(
   () => [props.open, props.material?.id, sort.value],
   () => {
+    if (!props.open) {
+      reportingComment.value = null
+      return
+    }
     if (props.open && props.material) {
       replyTarget.value = null
       loadComments()
@@ -285,23 +291,31 @@ async function toggleLike(item: CommentItem) {
   }
 }
 
-async function toggleFavorite(item: CommentItem) {
-  if (!requireLogin()) return
-  try {
-    const res = await apiRequest<{ favorited: boolean; favorite_count: number }>(
-      `/api/comments/${item.id}/favorite`,
-      { method: 'POST' },
-    )
-    item.favorited_by_me = res.favorited
-    item.favorite_count = res.favorite_count
-    snackbar.show(res.favorited ? '已收藏该评论' : '已取消收藏评论')
-  } catch (e) {
-    snackbar.error((e as Error).message || '收藏失败')
-  }
+function hasVerificationBadge(
+  userRole?: string,
+  badgeKind?: string,
+  badgeLabel?: string,
+): boolean {
+  return (
+    userRole === 'admin' ||
+    (Boolean(badgeKind) && badgeKind !== 'none') ||
+    badgeLabel === '已认证' ||
+    badgeLabel === '已禁言' ||
+    badgeLabel === '已认证 · 禁言'
+  )
 }
 
 function canDelete(item: CommentItem): boolean {
   return !!auth.user && (auth.user.id === item.user_id || auth.isAdmin)
+}
+
+function canReport(item: CommentItem): boolean {
+  return !auth.user || auth.user.id !== item.user_id
+}
+
+function openReportComment(item: CommentItem) {
+  if (!requireLogin()) return
+  reportingComment.value = item
 }
 
 async function deleteComment(item: CommentItem, root?: CommentItem) {
@@ -445,9 +459,15 @@ function visibleReplies(root: CommentItem): CommentItem[] {
             <MAvatar :src="resolveApiUrl(item.user_avatar_url)" :name="item.user_nickname" size="s" />
             <div class="min-w-0 flex-1">
               <div class="flex flex-wrap items-center gap-1.5">
-                <span class="typescale-label-lg text-on-surface">{{ item.user_nickname }}</span>
+                <span class="min-w-0 truncate typescale-label-lg text-on-surface">{{ item.user_nickname }}</span>
+                <MStatusPill
+                  v-if="hasVerificationBadge(item.user_role, item.user_badge_kind, item.user_badge)"
+                  icon-only
+                  :badge="item.user_badge_kind"
+                  :label="item.user_badge"
+                  :role="item.user_role"
+                />
                 <MTag v-if="item.is_uploader" label="作者" tone="primary" />
-                <MStatusPill :badge="item.user_badge_kind" :label="item.user_badge" :role="item.user_role" />
               </div>
               <p class="mt-1.5 whitespace-pre-wrap break-words typescale-body-md text-on-surface">
                 {{ item.content }}
@@ -456,39 +476,53 @@ function visibleReplies(root: CommentItem): CommentItem[] {
               <p class="mt-1.5 typescale-label-sm text-on-surface-variant">
                 {{ formatDateTime(item.created_at) }}
               </p>
-              <div class="mt-1 flex flex-nowrap items-center justify-end gap-0.5 text-on-surface-variant">
-                <MButton
-                  variant="text"
-                  size="xs"
-                  :icon="item.liked_by_me ? 'favorite' : 'favorite_border'"
-                  :class="item.liked_by_me ? 'text-error' : ''"
-                  @click="toggleLike(item)"
-                >
-                  {{ item.like_count || '赞' }}
-                </MButton>
-                <MButton variant="text" size="xs" icon="reply" @click="startReply(item.id, item)">
-                  回复
-                </MButton>
-                <MIconButton
-                  :icon="item.favorited_by_me ? 'bookmark' : 'bookmark_border'"
-                  size="xs"
-                  :aria-label="item.favorited_by_me ? '取消收藏评论' : '收藏评论'"
-                  :class="item.favorited_by_me ? 'text-primary' : ''"
-                  @click="toggleFavorite(item)"
-                />
-                <MIconButton
-                  icon="share"
-                  size="xs"
-                  aria-label="分享评论"
-                  @click="emit('shareComment', item)"
-                />
-                <MIconButton
-                  v-if="canDelete(item)"
-                  icon="delete_outline"
-                  size="xs"
-                  aria-label="删除评论"
-                  @click="deleteComment(item)"
-                />
+              <div class="mt-1 flex flex-wrap items-center justify-between gap-1 text-on-surface-variant">
+                <div class="-ml-3 flex items-center gap-0.5">
+                  <MButton
+                    variant="text"
+                    size="xs"
+                    :icon="item.liked_by_me ? 'favorite' : 'favorite_border'"
+                    :icon-filled="Boolean(item.liked_by_me)"
+                    :tone="item.liked_by_me ? 'error' : 'neutral'"
+                    class="tabular-nums"
+                    :aria-label="`点赞 (${item.like_count})`"
+                    @click="toggleLike(item)"
+                  >
+                    {{ item.like_count }}
+                  </MButton>
+                  <MButton
+                    variant="text"
+                    size="xs"
+                    tone="neutral"
+                    icon="reply"
+                    @click="startReply(item.id, item)"
+                  >
+                    回复
+                  </MButton>
+                </div>
+                <div class="flex shrink-0 items-center gap-0.5">
+                  <MIconButton
+                    icon="share"
+                    size="xs"
+                    aria-label="分享评论"
+                    @click="emit('shareComment', item)"
+                  />
+                  <MIconButton
+                    v-if="canReport(item)"
+                    icon="flag"
+                    size="xs"
+                    tone="error"
+                    aria-label="举报评论"
+                    @click="openReportComment(item)"
+                  />
+                  <MIconButton
+                    v-if="canDelete(item)"
+                    icon="delete_outline"
+                    size="xs"
+                    aria-label="删除评论"
+                    @click="deleteComment(item)"
+                  />
+                </div>
               </div>
 
               <!-- 楼中楼回复 -->
@@ -512,9 +546,15 @@ function visibleReplies(root: CommentItem): CommentItem[] {
                       size="s"
                       class="!h-5 !w-5 !typescale-label-sm"
                     />
-                    <span class="text-on-surface">{{ reply.user_nickname }}</span>
+                    <span class="min-w-0 truncate text-on-surface">{{ reply.user_nickname }}</span>
+                    <MStatusPill
+                      v-if="hasVerificationBadge(reply.user_role, reply.user_badge_kind, reply.user_badge)"
+                      icon-only
+                      :badge="reply.user_badge_kind"
+                      :label="reply.user_badge"
+                      :role="reply.user_role"
+                    />
                     <MTag v-if="reply.is_uploader" label="作者" tone="primary" />
-                    <MStatusPill v-if="reply.user_role === 'admin'" :role="reply.user_role" />
                     <template v-if="reply.reply_to_nickname">
                       <span class="text-on-surface-variant">回复</span>
                       <span class="text-primary">@{{ reply.reply_to_nickname }}</span>
@@ -526,39 +566,53 @@ function visibleReplies(root: CommentItem): CommentItem[] {
                   <p class="mt-1 typescale-label-sm text-on-surface-variant">
                     {{ formatDateTime(reply.created_at) }}
                   </p>
-                  <div class="mt-0.5 flex flex-nowrap items-center justify-end gap-0.5 text-on-surface-variant">
-                    <MButton
-                      variant="text"
-                      size="xs"
-                      :icon="reply.liked_by_me ? 'favorite' : 'favorite_border'"
-                      :class="reply.liked_by_me ? 'text-error' : ''"
-                      @click="toggleLike(reply)"
-                    >
-                      {{ reply.like_count || '赞' }}
-                    </MButton>
-                    <MButton variant="text" size="xs" @click="startReply(item.id, reply)">
-                      回复
-                    </MButton>
-                    <MIconButton
-                      :icon="reply.favorited_by_me ? 'bookmark' : 'bookmark_border'"
-                      size="xs"
-                      aria-label="收藏回复"
-                      :class="reply.favorited_by_me ? 'text-primary' : ''"
-                      @click="toggleFavorite(reply)"
-                    />
-                    <MIconButton
-                      icon="share"
-                      size="xs"
-                      aria-label="分享回复"
-                      @click="emit('shareComment', reply)"
-                    />
-                    <MIconButton
-                      v-if="canDelete(reply)"
-                      icon="delete_outline"
-                      size="xs"
-                      aria-label="删除回复"
-                      @click="deleteComment(reply, item)"
-                    />
+                  <div class="mt-0.5 flex flex-wrap items-center justify-between gap-1 text-on-surface-variant">
+                    <div class="-ml-3 flex items-center gap-0.5">
+                      <MButton
+                        variant="text"
+                        size="xs"
+                        :icon="reply.liked_by_me ? 'favorite' : 'favorite_border'"
+                        :icon-filled="Boolean(reply.liked_by_me)"
+                        :tone="reply.liked_by_me ? 'error' : 'neutral'"
+                        class="tabular-nums"
+                        :aria-label="`点赞 (${reply.like_count})`"
+                        @click="toggleLike(reply)"
+                      >
+                        {{ reply.like_count }}
+                      </MButton>
+                      <MButton
+                        variant="text"
+                        size="xs"
+                        tone="neutral"
+                        icon="reply"
+                        @click="startReply(item.id, reply)"
+                      >
+                        回复
+                      </MButton>
+                    </div>
+                    <div class="flex shrink-0 items-center gap-0.5">
+                      <MIconButton
+                        icon="share"
+                        size="xs"
+                        aria-label="分享回复"
+                        @click="emit('shareComment', reply)"
+                      />
+                      <MIconButton
+                        v-if="canReport(reply)"
+                        icon="flag"
+                        size="xs"
+                        tone="error"
+                        aria-label="举报回复"
+                        @click="openReportComment(reply)"
+                      />
+                      <MIconButton
+                        v-if="canDelete(reply)"
+                        icon="delete_outline"
+                        size="xs"
+                        aria-label="删除回复"
+                        @click="deleteComment(reply, item)"
+                      />
+                    </div>
                   </div>
                 </div>
 
@@ -625,6 +679,12 @@ function visibleReplies(root: CommentItem): CommentItem[] {
         </div>
       </div>
     </div>
+
+    <ReportDialog
+      :comment="reportingComment"
+      @close="reportingComment = null"
+      @submitted="snackbar.show('评论举报已提交，感谢反馈')"
+    />
   </div>
 </template>
 

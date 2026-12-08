@@ -45,16 +45,29 @@ export interface Material {
   uploader_badge: string
   uploader_badge_kind?: BadgeKind
   download_count: number
+  like_count?: number
+  favorite_count?: number
+  comment_count?: number
+  share_count?: number
+  is_featured?: boolean
+  featured_at?: string | null
   created_at: string
 }
 
 export interface ReportItem {
   id: number
+  target_type?: 'material' | 'comment'
   material_id: number
   material_title: string
   material_status: string
   material_course: string
   material_major: string
+  comment_id?: number | null
+  comment_content?: string
+  comment_status?: string
+  comment_author_name?: string
+  comment_author_badge?: string
+  comment_author_badge_kind?: BadgeKind
   uploader_name: string
   uploader_badge: string
   uploader_badge_kind?: BadgeKind
@@ -65,6 +78,11 @@ export interface ReportItem {
   status: 'pending' | 'resolved_deleted' | 'dismissed'
   admin_note: string
   handled_at?: string
+  appeal_status?: '' | 'pending' | 'approved' | 'rejected'
+  appeal_tag?: string
+  appeal_detail?: string
+  appealed_at?: string | null
+  appeal_note?: string
   created_at: string
 }
 
@@ -99,4 +117,93 @@ export interface CourseImportItem {
   major_code?: string
   grade: number
   name: string
+}
+
+export interface DashboardBucketStat {
+  id: string
+  name: string
+  enabled: boolean
+  used_bytes: number
+  quota_bytes: number
+  available_bytes: number
+  usage_percent: number
+  material_count: number
+}
+
+export interface DashboardDailyPoint {
+  date: string
+  label: string
+  materials: number
+  users: number
+  comments: number
+}
+
+export interface DashboardFileExtStat {
+  file_ext: string
+  count: number
+  total_bytes: number
+}
+
+export interface DashboardTopMajor {
+  major_id: number
+  major_name: string
+  college: string
+  material_count: number
+  download_count: number
+}
+
+export interface DashboardTopMaterial {
+  id: number
+  title: string
+  course_name: string
+  major_name: string
+  file_ext: string
+  file_size: number
+  download_count: number
+  like_count: number
+  favorite_count: number
+  comment_count: number
+  is_featured: boolean
+}
+
+export interface DashboardData {
+  generated_at: string
+  storage: {
+    total_quota_bytes: number
+    total_used_bytes: number
+    total_available_bytes: number
+    usage_percent: number
+    bucket_count: number
+    enabled_bucket_count: number
+    buckets: DashboardBucketStat[]
+  }
+  summary: {
+    active_materials: number
+    pending_materials: number
+    deleted_materials: number
+    featured_materials: number
+    total_downloads: number
+    total_likes: number
+    total_favorites: number
+    total_shares: number
+    total_users: number
+    verified_users: number
+    banned_users: number
+    admin_users: number
+    total_comments: number
+    total_collections: number
+    pending_reports: number
+    pending_material_reports: number
+    pending_comment_reports: number
+    resolved_reports: number
+    pending_appeals?: number
+    new_materials_7d: number
+    new_users_7d: number
+    new_comments_7d: number
+    new_reports_7d: number
+  }
+  daily_trend: DashboardDailyPoint[]
+  file_ext_breakdown: DashboardFileExtStat[]
+  top_majors: DashboardTopMajor[]
+  top_materials: DashboardTopMaterial[]
 }

@@ -17,6 +17,14 @@ const (
 	ReportStatusResolvedDeleted = "resolved_deleted"
 	ReportStatusDismissed       = "dismissed"
 
+	ReportTargetMaterial = "material"
+	ReportTargetComment  = "comment"
+
+	AppealStatusNone     = ""
+	AppealStatusPending  = "pending"
+	AppealStatusApproved = "approved"
+	AppealStatusRejected = "rejected"
+
 	CommentStatusActive  = "active"
 	CommentStatusDeleted = "deleted"
 
@@ -176,11 +184,14 @@ type Material struct {
 	DownloadCount int64     `gorm:"not null;default:0" json:"download_count"`
 	LikeCount     int64     `gorm:"not null;default:0" json:"like_count"`
 	FavoriteCount int64     `gorm:"not null;default:0" json:"favorite_count"`
-	CommentCount  int64     `gorm:"not null;default:0" json:"comment_count"`
-	ShareCount    int64     `gorm:"not null;default:0" json:"share_count"`
-	Status        string    `gorm:"index;size:16;not null;default:pending" json:"status"`
-	CreatedAt     time.Time `gorm:"index" json:"created_at"`
-	UpdatedAt     time.Time `json:"updated_at"`
+	CommentCount  int64      `gorm:"not null;default:0" json:"comment_count"`
+	ShareCount    int64      `gorm:"not null;default:0" json:"share_count"`
+	IsFeatured    bool       `gorm:"index;not null;default:false" json:"is_featured"`
+	FeaturedAt    *time.Time `gorm:"index" json:"featured_at,omitempty"`
+	FeaturedBy    *uint      `json:"featured_by,omitempty"`
+	Status        string     `gorm:"index;size:16;not null;default:pending" json:"status"`
+	CreatedAt     time.Time  `gorm:"index" json:"created_at"`
+	UpdatedAt     time.Time  `json:"updated_at"`
 }
 
 // MaterialLike records a user's like on a material.
@@ -236,20 +247,31 @@ type CommentFavorite struct {
 	CreatedAt time.Time
 }
 
-// Report represents a user report against a material.
+// Report represents a user report against a material or a comment.
 type Report struct {
-	ID         uint       `gorm:"primaryKey" json:"id"`
-	MaterialID uint       `gorm:"index;not null" json:"material_id"`
-	Material   Material   `gorm:"foreignKey:MaterialID" json:"material,omitempty"`
-	ReporterID uint       `gorm:"index;not null" json:"reporter_id"`
-	Reporter   User       `gorm:"foreignKey:ReporterID" json:"reporter,omitempty"`
-	ReasonType string     `gorm:"size:32;not null" json:"reason_type"`
-	Detail     string     `gorm:"type:text" json:"detail"`
-	Status     string     `gorm:"index;size:32;not null;default:pending" json:"status"`
-	HandledBy  *uint      `json:"handled_by,omitempty"`
-	HandledAt  *time.Time `json:"handled_at,omitempty"`
-	AdminNote  string     `gorm:"type:text" json:"admin_note"`
-	CreatedAt  time.Time  `gorm:"index" json:"created_at"`
+	ID             uint       `gorm:"primaryKey" json:"id"`
+	TargetType     string     `gorm:"index;size:16;not null;default:material" json:"target_type"`
+	MaterialID     uint       `gorm:"index;not null" json:"material_id"`
+	Material       Material   `gorm:"foreignKey:MaterialID" json:"material,omitempty"`
+	CommentID      *uint      `gorm:"index" json:"comment_id,omitempty"`
+	Comment        *Comment   `gorm:"foreignKey:CommentID" json:"-"`
+	TargetAuthorID uint       `gorm:"index;not null;default:0" json:"target_author_id"`
+	TargetTitle    string     `gorm:"size:255" json:"target_title"`
+	TargetSnippet  string     `gorm:"type:text" json:"target_snippet"`
+	ReporterID     uint       `gorm:"index;not null" json:"reporter_id"`
+	Reporter       User       `gorm:"foreignKey:ReporterID" json:"reporter,omitempty"`
+	ReasonType     string     `gorm:"size:32;not null" json:"reason_type"`
+	Detail         string     `gorm:"type:text" json:"detail"`
+	Status         string     `gorm:"index;size:32;not null;default:pending" json:"status"`
+	HandledBy      *uint      `json:"handled_by,omitempty"`
+	HandledAt      *time.Time `json:"handled_at,omitempty"`
+	AdminNote      string     `gorm:"type:text" json:"admin_note"`
+	AppealStatus   string     `gorm:"index;size:16;not null;default:''" json:"appeal_status"`
+	AppealTag      string     `gorm:"size:64" json:"appeal_tag"`
+	AppealDetail   string     `gorm:"type:text" json:"appeal_detail"`
+	AppealedAt     *time.Time `json:"appealed_at,omitempty"`
+	AppealNote     string     `gorm:"type:text" json:"appeal_note"`
+	CreatedAt      time.Time  `gorm:"index" json:"created_at"`
 }
 
 // Collection represents a user-created study material collection/series.

@@ -230,6 +230,8 @@ type materialPublicDTO struct {
 	FavoriteCount     int64                   `json:"favorite_count"`
 	CommentCount      int64                   `json:"comment_count"`
 	ShareCount        int64                   `json:"share_count"`
+	IsFeatured        bool                    `json:"is_featured"`
+	FeaturedAt        *time.Time              `json:"featured_at,omitempty"`
 	LikedByMe         bool                    `json:"liked_by_me"`
 	FavoritedByMe     bool                    `json:"favorited_by_me"`
 	Status            string                  `json:"status"`
@@ -273,6 +275,8 @@ func toMaterialPublicDTO(m *model.Material) materialPublicDTO {
 		FavoriteCount:     m.FavoriteCount,
 		CommentCount:      m.CommentCount,
 		ShareCount:        m.ShareCount,
+		IsFeatured:        m.IsFeatured,
+		FeaturedAt:        m.FeaturedAt,
 		Status:            m.Status,
 		CreatedAt:         m.CreatedAt,
 	}
@@ -426,6 +430,7 @@ func (h *MaterialHandler) List(c *gin.Context) {
 	gradeStr := strings.TrimSpace(c.Query("grade"))
 	tag := strings.TrimSpace(c.Query("tag"))
 	semester := strings.TrimSpace(c.Query("semester"))
+	featured := strings.TrimSpace(c.Query("featured"))
 	sortBy := strings.TrimSpace(c.Query("sort"))
 	q := strings.TrimSpace(c.Query("q"))
 
@@ -472,6 +477,9 @@ func (h *MaterialHandler) List(c *gin.Context) {
 	}
 	if semester != "" {
 		query = query.Where("materials.semester = ?", semester)
+	}
+	if featured == "1" || strings.EqualFold(featured, "true") {
+		query = query.Where("materials.is_featured = ?", true)
 	}
 	if q != "" {
 		like := "%" + escapeLike(q) + "%"
@@ -832,7 +840,12 @@ func softDeleteMaterial(ctx context.Context, db *gorm.DB, pool *s3util.Pool, mat
 		wasActive := mat.Status == model.MaterialStatusActive
 		res := tx.Model(&model.Material{}).
 			Where("id = ? AND status != ?", mat.ID, model.MaterialStatusDeleted).
-			Update("status", model.MaterialStatusDeleted)
+			Updates(map[string]any{
+				"status":      model.MaterialStatusDeleted,
+				"is_featured": false,
+				"featured_at": nil,
+				"featured_by": nil,
+			})
 		if res.Error != nil {
 			return res.Error
 		}
@@ -849,13 +862,27 @@ func softDeleteMaterial(ctx context.Context, db *gorm.DB, pool *s3util.Pool, mat
 		if err := tx.Where("material_id = ?", mat.ID).Delete(&model.CollectionItem{}).Error; err != nil {
 			return err
 		}
-		return tx.Model(&model.Report{}).
-			Where("material_id = ? AND status = ?", mat.ID, model.ReportStatusPending).
+		if err := tx.Model(&model.Report{}).
+			Where("material_id = ? AND (target_type = ? OR target_type = '') AND status = ?", mat.ID, model.ReportTargetMaterial, model.ReportStatusPending).
 			Updates(map[string]any{
-				"status":     model.ReportStatusResolvedDeleted,
-				"handled_by": handledBy,
-				"handled_at": &now,
-				"admin_note": reportNote,
+				"status":        model.ReportStatusResolvedDeleted,
+				"handled_by":    handledBy,
+				"handled_at":    &now,
+				"admin_note":    reportNote,
+				"appeal_status": gorm.Expr("CASE WHEN appeal_status = ? THEN ? ELSE appeal_status END", model.AppealStatusPending, model.AppealStatusRejected),
+				"appeal_note":   gorm.Expr("CASE WHEN appeal_status = ? THEN ? ELSE appeal_note END", model.AppealStatusPending, reportNote),
+			}).Error; err != nil {
+			return err
+		}
+		return tx.Model(&model.Report{}).
+			Where("material_id = ? AND target_type = ? AND status = ?", mat.ID, model.ReportTargetComment, model.ReportStatusPending).
+			Updates(map[string]any{
+				"status":        model.ReportStatusResolvedDeleted,
+				"handled_by":    handledBy,
+				"handled_at":    &now,
+				"admin_note":    "所属资料已被删除，评论举报同步关闭",
+				"appeal_status": gorm.Expr("CASE WHEN appeal_status = ? THEN ? ELSE appeal_status END", model.AppealStatusPending, model.AppealStatusRejected),
+				"appeal_note":   gorm.Expr("CASE WHEN appeal_status = ? THEN ? ELSE appeal_note END", model.AppealStatusPending, "所属资料已被删除，申诉同步关闭"),
 			}).Error
 	})
 }
@@ -925,11 +952,15 @@ func (h *MaterialHandler) Report(c *gin.Context) {
 
 	user := middleware.CurrentUser(c)
 	report := model.Report{
-		MaterialID: mat.ID,
-		ReporterID: user.ID,
-		ReasonType: reasonType,
-		Detail:     strings.TrimSpace(req.Detail),
-		Status:     model.ReportStatusPending,
+		TargetType:     model.ReportTargetMaterial,
+		MaterialID:     mat.ID,
+		TargetAuthorID: mat.UploaderID,
+		TargetTitle:    mat.Title,
+		TargetSnippet:  mat.CourseName,
+		ReporterID:     user.ID,
+		ReasonType:     reasonType,
+		Detail:         strings.TrimSpace(req.Detail),
+		Status:         model.ReportStatusPending,
 	}
 	if err := h.db.Create(&report).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "提交举报失败"})

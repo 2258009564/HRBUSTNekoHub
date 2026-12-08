@@ -7,7 +7,9 @@ import (
 	"hrbust-nekohub/internal/model"
 	"hrbust-nekohub/internal/pkg/s3util"
 	"hrbust-nekohub/internal/verification"
+	"math"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -60,8 +62,343 @@ func parseListParams(c *gin.Context, allowedSorts map[string]string, defaultSort
 	return listParams{Page: page, PageSize: pageSize, Sort: column, Order: order, HasSort: ok}
 }
 
+func (h *AdminHandler) Dashboard(c *gin.Context) {
+	ctx := c.Request.Context()
+
+	// 1. Storage capacity across buckets
+	var buckets []model.StorageBucket
+	if err := h.db.WithContext(ctx).Order("created_at ASC").Find(&buckets).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "读取存储池统计失败"})
+		return
+	}
+	var bucketCountRows []struct {
+		BucketID string
+		Count    int64
+	}
+	_ = h.db.WithContext(ctx).Model(&model.Material{}).
+		Select("bucket_id, COUNT(*) AS count").
+		Where("status = ?", model.MaterialStatusActive).
+		Group("bucket_id").
+		Scan(&bucketCountRows).Error
+	bucketMatCount := make(map[string]int64, len(bucketCountRows))
+	for _, r := range bucketCountRows {
+		bucketMatCount[r.BucketID] = r.Count
+	}
+
+	var totalQuota, totalUsed int64
+	enabledBuckets := 0
+	bucketStats := make([]gin.H, 0, len(buckets))
+	for _, b := range buckets {
+		totalQuota += b.QuotaBytes
+		totalUsed += b.UsedBytes
+		if b.Enabled {
+			enabledBuckets++
+		}
+		avail := b.QuotaBytes - b.UsedBytes
+		if avail < 0 {
+			avail = 0
+		}
+		pct := 0.0
+		if b.QuotaBytes > 0 {
+			pct = math.Round((float64(b.UsedBytes)/float64(b.QuotaBytes))*1000) / 10
+		}
+		bucketStats = append(bucketStats, gin.H{
+			"id":              b.ID,
+			"name":            b.Name,
+			"enabled":         b.Enabled,
+			"used_bytes":      b.UsedBytes,
+			"quota_bytes":     b.QuotaBytes,
+			"available_bytes": avail,
+			"usage_percent":   pct,
+			"material_count":  bucketMatCount[b.ID],
+		})
+	}
+	totalAvail := totalQuota - totalUsed
+	if totalAvail < 0 {
+		totalAvail = 0
+	}
+	totalStoragePct := 0.0
+	if totalQuota > 0 {
+		totalStoragePct = math.Round((float64(totalUsed)/float64(totalQuota))*1000) / 10
+	}
+
+	// 2. Core counts and engagement aggregates
+	var matStatusRows []struct {
+		Status string
+		Count  int64
+	}
+	_ = h.db.WithContext(ctx).Model(&model.Material{}).
+		Select("status, COUNT(*) AS count").
+		Group("status").
+		Scan(&matStatusRows).Error
+	var activeMaterials, pendingMaterials, deletedMaterials int64
+	for _, r := range matStatusRows {
+		switch r.Status {
+		case model.MaterialStatusActive:
+			activeMaterials = r.Count
+		case model.MaterialStatusPending:
+			pendingMaterials = r.Count
+		case model.MaterialStatusDeleted:
+			deletedMaterials = r.Count
+		}
+	}
+
+	var featuredMaterials int64
+	_ = h.db.WithContext(ctx).Model(&model.Material{}).
+		Where("status = ? AND is_featured = ?", model.MaterialStatusActive, true).
+		Count(&featuredMaterials).Error
+
+	var matAgg struct {
+		Downloads int64
+		Likes     int64
+		Favorites int64
+		Shares    int64
+	}
+	_ = h.db.WithContext(ctx).Model(&model.Material{}).
+		Where("status = ?", model.MaterialStatusActive).
+		Select("COALESCE(SUM(download_count), 0) AS downloads, COALESCE(SUM(like_count), 0) AS likes, COALESCE(SUM(favorite_count), 0) AS favorites, COALESCE(SUM(share_count), 0) AS shares").
+		Scan(&matAgg).Error
+
+	var totalUsers, verifiedUsers, bannedUsers, adminUsers int64
+	_ = h.db.WithContext(ctx).Model(&model.User{}).Count(&totalUsers).Error
+	_ = h.db.WithContext(ctx).Model(&model.User{}).Where("is_verified = ?", true).Count(&verifiedUsers).Error
+	_ = h.db.WithContext(ctx).Model(&model.User{}).Where("is_banned = ?", true).Count(&bannedUsers).Error
+	_ = h.db.WithContext(ctx).Model(&model.User{}).Where("role = ?", model.RoleAdmin).Count(&adminUsers).Error
+
+	var totalComments, totalCollections int64
+	_ = h.db.WithContext(ctx).Model(&model.Comment{}).Where("status = ?", model.CommentStatusActive).Count(&totalComments).Error
+	_ = h.db.WithContext(ctx).Model(&model.Collection{}).Count(&totalCollections).Error
+
+	var pendingMaterialReports, pendingCommentReports, resolvedReports, pendingAppeals int64
+	_ = h.db.WithContext(ctx).Model(&model.Report{}).
+		Where("status = ? AND (target_type = ? OR target_type = '')", model.ReportStatusPending, model.ReportTargetMaterial).
+		Count(&pendingMaterialReports).Error
+	_ = h.db.WithContext(ctx).Model(&model.Report{}).
+		Where("status = ? AND target_type = ?", model.ReportStatusPending, model.ReportTargetComment).
+		Count(&pendingCommentReports).Error
+	_ = h.db.WithContext(ctx).Model(&model.Report{}).
+		Where("status != ?", model.ReportStatusPending).
+		Count(&resolvedReports).Error
+	_ = h.db.WithContext(ctx).Model(&model.Report{}).
+		Where("appeal_status = ?", model.AppealStatusPending).
+		Count(&pendingAppeals).Error
+
+	// 3. Last 7 days trend computed in Go for cross-dialect Postgres/SQLite parity
+	now := time.Now()
+	loc := now.Location()
+	todayStart := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, loc)
+	since := todayStart.AddDate(0, 0, -6)
+
+	type dayBucket struct {
+		Date      string `json:"date"`
+		Label     string `json:"label"`
+		Materials int64  `json:"materials"`
+		Users     int64  `json:"users"`
+		Comments  int64  `json:"comments"`
+	}
+	trend := make([]dayBucket, 7)
+	dayIndex := make(map[string]int, 7)
+	for i := 0; i < 7; i++ {
+		d := since.AddDate(0, 0, i)
+		key := d.Format("2006-01-02")
+		trend[i] = dayBucket{
+			Date:  key,
+			Label: d.Format("01-02"),
+		}
+		dayIndex[key] = i
+	}
+
+	var recentMatTimes, recentUserTimes, recentCommentTimes []time.Time
+	_ = h.db.WithContext(ctx).Model(&model.Material{}).
+		Where("status != ? AND created_at >= ?", model.MaterialStatusDeleted, since).
+		Pluck("created_at", &recentMatTimes).Error
+	for _, ts := range recentMatTimes {
+		if idx, ok := dayIndex[ts.In(loc).Format("2006-01-02")]; ok {
+			trend[idx].Materials++
+		}
+	}
+	_ = h.db.WithContext(ctx).Model(&model.User{}).
+		Where("created_at >= ?", since).
+		Pluck("created_at", &recentUserTimes).Error
+	for _, ts := range recentUserTimes {
+		if idx, ok := dayIndex[ts.In(loc).Format("2006-01-02")]; ok {
+			trend[idx].Users++
+		}
+	}
+	_ = h.db.WithContext(ctx).Model(&model.Comment{}).
+		Where("status = ? AND created_at >= ?", model.CommentStatusActive, since).
+		Pluck("created_at", &recentCommentTimes).Error
+	for _, ts := range recentCommentTimes {
+		if idx, ok := dayIndex[ts.In(loc).Format("2006-01-02")]; ok {
+			trend[idx].Comments++
+		}
+	}
+	var newReports7d int64
+	_ = h.db.WithContext(ctx).Model(&model.Report{}).Where("created_at >= ?", since).Count(&newReports7d).Error
+
+	// 4. File format distribution
+	var extRaw []struct {
+		FileExt    string
+		Count      int64
+		TotalBytes int64
+	}
+	_ = h.db.WithContext(ctx).Model(&model.Material{}).
+		Select("file_ext, COUNT(*) AS count, COALESCE(SUM(file_size), 0) AS total_bytes").
+		Where("status = ?", model.MaterialStatusActive).
+		Group("file_ext").
+		Scan(&extRaw).Error
+	type extAggItem struct {
+		FileExt    string `json:"file_ext"`
+		Count      int64  `json:"count"`
+		TotalBytes int64  `json:"total_bytes"`
+	}
+	extMap := make(map[string]*extAggItem)
+	for _, r := range extRaw {
+		key := strings.ToUpper(strings.TrimSpace(r.FileExt))
+		if key == "" {
+			key = "OTHER"
+		}
+		if cur, ok := extMap[key]; ok {
+			cur.Count += r.Count
+			cur.TotalBytes += r.TotalBytes
+		} else {
+			extMap[key] = &extAggItem{FileExt: key, Count: r.Count, TotalBytes: r.TotalBytes}
+		}
+	}
+	extBreakdown := make([]extAggItem, 0, len(extMap))
+	for _, v := range extMap {
+		extBreakdown = append(extBreakdown, *v)
+	}
+	sort.Slice(extBreakdown, func(i, j int) bool {
+		if extBreakdown[i].Count != extBreakdown[j].Count {
+			return extBreakdown[i].Count > extBreakdown[j].Count
+		}
+		return extBreakdown[i].TotalBytes > extBreakdown[j].TotalBytes
+	})
+	if len(extBreakdown) > 8 {
+		extBreakdown = extBreakdown[:8]
+	}
+
+	// 5. Top majors by active material count
+	var majorAggRaw []struct {
+		MajorID       uint
+		MaterialCount int64
+		DownloadCount int64
+	}
+	_ = h.db.WithContext(ctx).Model(&model.Material{}).
+		Select("major_id, COUNT(*) AS material_count, COALESCE(SUM(download_count), 0) AS download_count").
+		Where("status = ?", model.MaterialStatusActive).
+		Group("major_id").
+		Scan(&majorAggRaw).Error
+	var allMajors []model.Major
+	_ = h.db.WithContext(ctx).Find(&allMajors).Error
+	majorMap := make(map[uint]model.Major, len(allMajors))
+	for _, m := range allMajors {
+		majorMap[m.ID] = m
+	}
+	type topMajorItem struct {
+		MajorID       uint   `json:"major_id"`
+		MajorName     string `json:"major_name"`
+		College       string `json:"college"`
+		MaterialCount int64  `json:"material_count"`
+		DownloadCount int64  `json:"download_count"`
+	}
+	topMajors := make([]topMajorItem, 0, len(majorAggRaw))
+	for _, r := range majorAggRaw {
+		m := majorMap[r.MajorID]
+		name := m.Name
+		if name == "" {
+			name = "未知专业"
+		}
+		topMajors = append(topMajors, topMajorItem{
+			MajorID:       r.MajorID,
+			MajorName:     name,
+			College:       m.College,
+			MaterialCount: r.MaterialCount,
+			DownloadCount: r.DownloadCount,
+		})
+	}
+	sort.Slice(topMajors, func(i, j int) bool {
+		if topMajors[i].MaterialCount != topMajors[j].MaterialCount {
+			return topMajors[i].MaterialCount > topMajors[j].MaterialCount
+		}
+		return topMajors[i].DownloadCount > topMajors[j].DownloadCount
+	})
+	if len(topMajors) > 6 {
+		topMajors = topMajors[:6]
+	}
+
+	// 6. Top engagement materials
+	var hotRows []model.Material
+	_ = h.db.WithContext(ctx).Model(&model.Material{}).
+		Preload("Major").
+		Where("status = ?", model.MaterialStatusActive).
+		Order("(like_count * 3 + favorite_count * 3 + download_count) DESC, created_at DESC").
+		Limit(5).
+		Find(&hotRows).Error
+	topMaterials := make([]gin.H, 0, len(hotRows))
+	for _, m := range hotRows {
+		topMaterials = append(topMaterials, gin.H{
+			"id":             m.ID,
+			"title":          m.Title,
+			"course_name":    m.CourseName,
+			"major_name":     m.Major.Name,
+			"file_ext":       m.FileExt,
+			"file_size":      m.FileSize,
+			"download_count": m.DownloadCount,
+			"like_count":     m.LikeCount,
+			"favorite_count": m.FavoriteCount,
+			"comment_count":  m.CommentCount,
+			"is_featured":    m.IsFeatured,
+		})
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"generated_at": time.Now(),
+		"storage": gin.H{
+			"total_quota_bytes":     totalQuota,
+			"total_used_bytes":      totalUsed,
+			"total_available_bytes": totalAvail,
+			"usage_percent":         totalStoragePct,
+			"bucket_count":          len(buckets),
+			"enabled_bucket_count":  enabledBuckets,
+			"buckets":               bucketStats,
+		},
+		"summary": gin.H{
+			"active_materials":         activeMaterials,
+			"pending_materials":        pendingMaterials,
+			"deleted_materials":        deletedMaterials,
+			"featured_materials":       featuredMaterials,
+			"total_downloads":          matAgg.Downloads,
+			"total_likes":              matAgg.Likes,
+			"total_favorites":          matAgg.Favorites,
+			"total_shares":             matAgg.Shares,
+			"total_users":              totalUsers,
+			"verified_users":           verifiedUsers,
+			"banned_users":             bannedUsers,
+			"admin_users":              adminUsers,
+			"total_comments":           totalComments,
+			"total_collections":        totalCollections,
+			"pending_reports":          pendingMaterialReports + pendingCommentReports,
+			"pending_material_reports": pendingMaterialReports,
+			"pending_comment_reports":  pendingCommentReports,
+			"resolved_reports":         resolvedReports,
+			"pending_appeals":          pendingAppeals,
+			"new_materials_7d":         int64(len(recentMatTimes)),
+			"new_users_7d":             int64(len(recentUserTimes)),
+			"new_comments_7d":          int64(len(recentCommentTimes)),
+			"new_reports_7d":           newReports7d,
+		},
+		"daily_trend":         trend,
+		"file_ext_breakdown":  extBreakdown,
+		"top_majors":          topMajors,
+		"top_materials":       topMaterials,
+	})
+}
+
 func (h *AdminHandler) ListMaterials(c *gin.Context) {
 	status := strings.TrimSpace(c.Query("status"))
+	featured := strings.TrimSpace(c.Query("featured"))
 	q := strings.TrimSpace(c.Query("q"))
 
 	params := parseListParams(c, map[string]string{
@@ -69,17 +406,26 @@ func (h *AdminHandler) ListMaterials(c *gin.Context) {
 		"title":          "materials.title",
 		"file_size":      "materials.file_size",
 		"download_count": "materials.download_count",
+		"like_count":     "materials.like_count",
+		"favorite_count": "materials.favorite_count",
+		"featured_at":    "materials.featured_at",
+		"recommend":      "(materials.like_count * 3 + materials.favorite_count * 3 + materials.download_count)",
 	}, "created_at")
 
-	query := h.db.Model(&model.Material{}).Preload("Major").Preload("Uploader")
+	query := h.db.Model(&model.Material{}).Preload("Major").Preload("Uploader").Preload("Uploader.Major")
 	if status != "" {
 		query = query.Where("status = ?", status)
 	} else {
 		query = query.Where("status != ?", model.MaterialStatusDeleted)
 	}
+	if featured == "1" || strings.EqualFold(featured, "true") {
+		query = query.Where("is_featured = ?", true)
+	} else if featured == "0" || strings.EqualFold(featured, "false") {
+		query = query.Where("is_featured = ?", false)
+	}
 	if q != "" {
 		like := "%" + escapeLike(q) + "%"
-		query = query.Where("(title ILIKE ? OR course_name ILIKE ? OR file_name ILIKE ?)", like, like, like)
+		query = query.Where("(LOWER(title) LIKE LOWER(?) OR LOWER(course_name) LIKE LOWER(?) OR LOWER(file_name) LIKE LOWER(?))", like, like, like)
 	}
 
 	var total int64
@@ -89,7 +435,7 @@ func (h *AdminHandler) ListMaterials(c *gin.Context) {
 	}
 
 	var rows []model.Material
-	if err := query.Order(params.Sort + " " + params.Order).
+	if err := query.Order(params.Sort + " " + params.Order + ", materials.created_at DESC").
 		Offset((params.Page - 1) * params.PageSize).
 		Limit(params.PageSize).
 		Find(&rows).Error; err != nil {
@@ -118,6 +464,12 @@ func (h *AdminHandler) ListMaterials(c *gin.Context) {
 			"uploader_badge":      dto.UploaderBadge,
 			"uploader_badge_kind": dto.UploaderBadgeKind,
 			"download_count":      dto.DownloadCount,
+			"like_count":          dto.LikeCount,
+			"favorite_count":      dto.FavoriteCount,
+			"comment_count":       dto.CommentCount,
+			"share_count":         dto.ShareCount,
+			"is_featured":         dto.IsFeatured,
+			"featured_at":         dto.FeaturedAt,
 			"created_at":          dto.CreatedAt,
 		})
 	}
@@ -126,6 +478,93 @@ func (h *AdminHandler) ListMaterials(c *gin.Context) {
 		"total":     total,
 		"page":      params.Page,
 		"page_size": params.PageSize,
+	})
+}
+
+type setFeaturedReq struct {
+	IsFeatured bool `json:"is_featured"`
+}
+
+func (h *AdminHandler) setMaterialFeaturedInternal(ctx context.Context, materialID, adminID uint, isFeatured bool) error {
+	var mat model.Material
+	if err := h.db.WithContext(ctx).First(&mat, materialID).Error; err != nil {
+		return err
+	}
+	if mat.Status == model.MaterialStatusDeleted {
+		return errors.New("资料已删除，无法操作精选状态")
+	}
+	if isFeatured && mat.Status != model.MaterialStatusActive {
+		return errors.New("仅已发布资料可设为精选")
+	}
+	updates := map[string]any{
+		"is_featured": isFeatured,
+		"featured_at": nil,
+		"featured_by": nil,
+	}
+	if isFeatured {
+		now := time.Now()
+		updates["featured_at"] = &now
+		updates["featured_by"] = adminID
+	}
+	return h.db.WithContext(ctx).Model(&mat).Updates(updates).Error
+}
+
+func (h *AdminHandler) SetMaterialFeatured(c *gin.Context) {
+	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "无效的资料 ID"})
+		return
+	}
+	var req setFeaturedReq
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "请求参数错误"})
+		return
+	}
+	admin := middleware.CurrentUser(c)
+	if err := h.setMaterialFeaturedInternal(c.Request.Context(), uint(id), admin.ID, req.IsFeatured); err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			c.JSON(http.StatusNotFound, gin.H{"error": "资料不存在"})
+			return
+		}
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	msg := "已设为精选资料"
+	if !req.IsFeatured {
+		msg = "已取消精选"
+	}
+	c.JSON(http.StatusOK, gin.H{"message": msg, "is_featured": req.IsFeatured})
+}
+
+type batchFeatureReq struct {
+	IDs        []uint `json:"ids" binding:"required,min=1"`
+	IsFeatured bool   `json:"is_featured"`
+}
+
+func (h *AdminHandler) BatchSetMaterialsFeatured(c *gin.Context) {
+	var req batchFeatureReq
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "请提供要操作的资料 ID 列表"})
+		return
+	}
+	admin := middleware.CurrentUser(c)
+	succeeded := make([]uint, 0, len(req.IDs))
+	failed := make([]gin.H, 0)
+	for _, id := range req.IDs {
+		if err := h.setMaterialFeaturedInternal(c.Request.Context(), id, admin.ID, req.IsFeatured); err != nil {
+			msg := err.Error()
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				msg = "资料不存在"
+			}
+			failed = append(failed, gin.H{"id": id, "error": msg})
+			continue
+		}
+		succeeded = append(succeeded, id)
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"succeeded": succeeded,
+		"failed":    failed,
+		"total":     len(req.IDs),
 	})
 }
 
@@ -158,6 +597,8 @@ func (h *AdminHandler) deleteMaterialInternal(ctx context.Context, materialID, a
 
 func (h *AdminHandler) ListReports(c *gin.Context) {
 	status := strings.TrimSpace(c.Query("status"))
+	targetType := strings.TrimSpace(c.Query("target_type"))
+	appealStatus := strings.TrimSpace(c.Query("appeal_status"))
 	params := parseListParams(c, map[string]string{
 		"created_at": "created_at",
 		"status":     "status",
@@ -165,9 +606,22 @@ func (h *AdminHandler) ListReports(c *gin.Context) {
 
 	query := h.db.Model(&model.Report{}).
 		Preload("Material").Preload("Material.Major").Preload("Material.Uploader").
+		Preload("Comment").Preload("Comment.User").
 		Preload("Reporter")
 	if status != "" {
 		query = query.Where("status = ?", status)
+	}
+	switch targetType {
+	case model.ReportTargetMaterial:
+		query = query.Where("(target_type = ? OR target_type = '')", model.ReportTargetMaterial)
+	case model.ReportTargetComment:
+		query = query.Where("target_type = ?", model.ReportTargetComment)
+	}
+	switch appealStatus {
+	case "has_appeal":
+		query = query.Where("appeal_status != ''")
+	case model.AppealStatusPending, model.AppealStatusApproved, model.AppealStatusRejected:
+		query = query.Where("appeal_status = ?", appealStatus)
 	}
 
 	var total int64
@@ -176,8 +630,8 @@ func (h *AdminHandler) ListReports(c *gin.Context) {
 		return
 	}
 
-	// 默认把待处理排在最前；显式指定 sort 时按用户选择排序。
-	order := "CASE WHEN status = 'pending' THEN 0 ELSE 1 END, created_at DESC"
+	// 默认把待处理排在最前，其次待审申诉；显式指定 sort 时按用户选择排序。
+	order := "CASE WHEN status = 'pending' THEN 0 WHEN appeal_status = 'pending' THEN 1 ELSE 2 END, created_at DESC"
 	if params.HasSort {
 		order = params.Sort + " " + params.Order
 	}
@@ -194,24 +648,54 @@ func (h *AdminHandler) ListReports(c *gin.Context) {
 	items := make([]gin.H, 0, len(rows))
 	for i := range rows {
 		r := rows[i]
+		effTarget := r.TargetType
+		if effTarget == "" {
+			effTarget = model.ReportTargetMaterial
+		}
+		matTitle := r.Material.Title
+		if matTitle == "" {
+			matTitle = r.TargetTitle
+		}
+		var commentContent, commentStatus, commentAuthorName, commentAuthorBadge, commentAuthorBadgeKind string
+		if r.Comment != nil {
+			commentContent = r.Comment.Content
+			commentStatus = r.Comment.Status
+			commentAuthorName = r.Comment.User.Nickname
+			commentAuthorBadge = r.Comment.User.BadgeLabel()
+			commentAuthorBadgeKind = r.Comment.User.BadgeKind()
+		} else if effTarget == model.ReportTargetComment {
+			commentContent = r.TargetSnippet
+		}
 		items = append(items, gin.H{
-			"id":                  r.ID,
-			"material_id":         r.MaterialID,
-			"material_title":      r.Material.Title,
-			"material_status":     r.Material.Status,
-			"material_course":     r.Material.CourseName,
-			"material_major":      r.Material.Major.Name,
-			"uploader_name":       r.Material.Uploader.Nickname,
-			"uploader_badge":      r.Material.Uploader.BadgeLabel(),
-			"uploader_badge_kind": r.Material.Uploader.BadgeKind(),
-			"reporter_name":       r.Reporter.Nickname,
-			"reporter_email":      r.Reporter.Email,
-			"reason_type":         r.ReasonType,
-			"detail":              r.Detail,
-			"status":              r.Status,
-			"admin_note":          r.AdminNote,
-			"handled_at":          r.HandledAt,
-			"created_at":          r.CreatedAt,
+			"id":                        r.ID,
+			"target_type":               effTarget,
+			"material_id":               r.MaterialID,
+			"material_title":            matTitle,
+			"material_status":           r.Material.Status,
+			"material_course":           r.Material.CourseName,
+			"material_major":            r.Material.Major.Name,
+			"comment_id":                r.CommentID,
+			"comment_content":           commentContent,
+			"comment_status":            commentStatus,
+			"comment_author_name":       commentAuthorName,
+			"comment_author_badge":      commentAuthorBadge,
+			"comment_author_badge_kind": commentAuthorBadgeKind,
+			"uploader_name":             r.Material.Uploader.Nickname,
+			"uploader_badge":            r.Material.Uploader.BadgeLabel(),
+			"uploader_badge_kind":       r.Material.Uploader.BadgeKind(),
+			"reporter_name":             r.Reporter.Nickname,
+			"reporter_email":            r.Reporter.Email,
+			"reason_type":               r.ReasonType,
+			"detail":                    r.Detail,
+			"status":                    r.Status,
+			"admin_note":                r.AdminNote,
+			"handled_at":                r.HandledAt,
+			"appeal_status":             r.AppealStatus,
+			"appeal_tag":                r.AppealTag,
+			"appeal_detail":             r.AppealDetail,
+			"appealed_at":               r.AppealedAt,
+			"appeal_note":               r.AppealNote,
+			"created_at":                r.CreatedAt,
 		})
 	}
 	c.JSON(http.StatusOK, gin.H{
@@ -223,8 +707,97 @@ func (h *AdminHandler) ListReports(c *gin.Context) {
 }
 
 type resolveReportReq struct {
-	Action    string `json:"action" binding:"required"` // delete_material | dismiss
+	Action    string `json:"action" binding:"required"` // delete_material | delete_comment | delete_target | dismiss
 	AdminNote string `json:"admin_note"`
+}
+
+func isValidResolveAction(action string) bool {
+	switch action {
+	case "delete_material", "delete_comment", "delete_target", "dismiss":
+		return true
+	default:
+		return false
+	}
+}
+
+func (h *AdminHandler) resolveSingleReport(ctx context.Context, rep *model.Report, action string, adminID uint, note string) (string, error) {
+	effTarget := rep.TargetType
+	if effTarget == "" {
+		effTarget = model.ReportTargetMaterial
+	}
+	if action == "delete_target" {
+		if effTarget == model.ReportTargetComment {
+			action = "delete_comment"
+		} else {
+			action = "delete_material"
+		}
+	}
+
+	now := time.Now()
+	switch action {
+	case "delete_material":
+		if effTarget == model.ReportTargetComment {
+			return "", errors.New("评论举报请使用删除评论操作")
+		}
+		if note == "" {
+			note = "经核实违规，已删除资料"
+		}
+		if err := h.deleteMaterialInternal(ctx, rep.MaterialID, adminID, note); err != nil {
+			return "", err
+		}
+		return "已删除被举报资料并完成处理", nil
+	case "delete_comment":
+		if effTarget != model.ReportTargetComment || rep.CommentID == nil {
+			return "", errors.New("该举报目标不是评论")
+		}
+		if note == "" {
+			note = "经核实违规，已删除评论"
+		}
+		err := h.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+			var comment model.Comment
+			if err := tx.First(&comment, *rep.CommentID).Error; err != nil {
+				if errors.Is(err, gorm.ErrRecordNotFound) {
+					updates := map[string]any{
+						"status":     model.ReportStatusResolvedDeleted,
+						"handled_by": adminID,
+						"handled_at": &now,
+						"admin_note": note,
+					}
+					if rep.AppealStatus == model.AppealStatusPending {
+						updates["appeal_status"] = model.AppealStatusRejected
+						updates["appeal_note"] = note
+					}
+					return tx.Model(rep).Updates(updates).Error
+				}
+				return err
+			}
+			return softDeleteCommentTx(tx, &comment, adminID, note)
+		})
+		if err != nil {
+			return "", err
+		}
+		return "已删除被举报评论并完成处理", nil
+	case "dismiss":
+		if note == "" {
+			note = "经核实暂未违规，已驳回举报"
+		}
+		updates := map[string]any{
+			"status":     model.ReportStatusDismissed,
+			"handled_by": adminID,
+			"handled_at": &now,
+			"admin_note": note,
+		}
+		if rep.AppealStatus == model.AppealStatusPending {
+			updates["appeal_status"] = model.AppealStatusApproved
+			updates["appeal_note"] = note
+		}
+		if err := h.db.WithContext(ctx).Model(rep).Updates(updates).Error; err != nil {
+			return "", err
+		}
+		return "已驳回该举报", nil
+	default:
+		return "", errors.New("不支持的处理动作")
+	}
 }
 
 func (h *AdminHandler) ResolveReport(c *gin.Context) {
@@ -236,6 +809,10 @@ func (h *AdminHandler) ResolveReport(c *gin.Context) {
 	var req resolveReportReq
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "请指定处理动作"})
+		return
+	}
+	if !isValidResolveAction(req.Action) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "不支持的处理动作"})
 		return
 	}
 
@@ -250,36 +827,120 @@ func (h *AdminHandler) ResolveReport(c *gin.Context) {
 	}
 
 	admin := middleware.CurrentUser(c)
+	msg, err := h.resolveSingleReport(c.Request.Context(), &rep, req.Action, admin.ID, strings.TrimSpace(req.AdminNote))
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"message": msg})
+}
+
+type resolveAppealReq struct {
+	Action    string `json:"action" binding:"required"` // approve | reject
+	AdminNote string `json:"admin_note"`
+}
+
+func (h *AdminHandler) ResolveAppeal(c *gin.Context) {
+	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "无效的举报 ID"})
+		return
+	}
+	var req resolveAppealReq
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "请指定申诉处理动作"})
+		return
+	}
+	if req.Action != "approve" && req.Action != "reject" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "不支持的申诉处理动作"})
+		return
+	}
+
+	var rep model.Report
+	if err := h.db.First(&rep, id).Error; err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "举报记录不存在"})
+		return
+	}
+	if rep.AppealStatus != model.AppealStatusPending {
+		c.JSON(http.StatusConflict, gin.H{"error": "该举报当前没有待审申诉"})
+		return
+	}
+
+	admin := middleware.CurrentUser(c)
 	note := strings.TrimSpace(req.AdminNote)
 	now := time.Now()
+	effTarget := rep.TargetType
+	if effTarget == "" {
+		effTarget = model.ReportTargetMaterial
+	}
 
-	switch req.Action {
-	case "delete_material":
+	if req.Action == "reject" {
 		if note == "" {
-			note = "经核实违规，已删除资料"
-		}
-		if err := h.deleteMaterialInternal(c.Request.Context(), rep.MaterialID, admin.ID, note); err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "删除资料失败: " + err.Error()})
-			return
-		}
-		c.JSON(http.StatusOK, gin.H{"message": "已删除被举报资料并完成处理"})
-	case "dismiss":
-		if note == "" {
-			note = "经核实暂未违规，已驳回举报"
+			note = "经核实维持原判，驳回申诉"
 		}
 		if err := h.db.Model(&rep).Updates(map[string]any{
-			"status":     model.ReportStatusDismissed,
-			"handled_by": admin.ID,
-			"handled_at": &now,
-			"admin_note": note,
+			"appeal_status": model.AppealStatusRejected,
+			"appeal_note":   note,
 		}).Error; err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "更新举报状态失败"})
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "更新申诉状态失败"})
 			return
 		}
-		c.JSON(http.StatusOK, gin.H{"message": "已驳回该举报"})
-	default:
-		c.JSON(http.StatusBadRequest, gin.H{"error": "不支持的处理动作"})
+		c.JSON(http.StatusOK, gin.H{"message": "已驳回该申诉"})
+		return
 	}
+
+	// approve
+	if note == "" {
+		note = "申诉审核通过"
+	}
+	var restoredComment bool
+	err = h.db.WithContext(c.Request.Context()).Transaction(func(tx *gorm.DB) error {
+		repUpdates := map[string]any{
+			"appeal_status": model.AppealStatusApproved,
+			"appeal_note":   note,
+		}
+		if rep.Status == model.ReportStatusPending {
+			repUpdates["status"] = model.ReportStatusDismissed
+			repUpdates["handled_by"] = admin.ID
+			repUpdates["handled_at"] = &now
+			repUpdates["admin_note"] = note
+		} else if rep.Status == model.ReportStatusResolvedDeleted && effTarget == model.ReportTargetComment && rep.CommentID != nil {
+			var comment model.Comment
+			if err := tx.First(&comment, *rep.CommentID).Error; err == nil && comment.Status == model.CommentStatusDeleted {
+				// Restore comment only when its parent material is still active.
+				var mat model.Material
+				if err := tx.Select("id, status").First(&mat, comment.MaterialID).Error; err == nil && mat.Status == model.MaterialStatusActive {
+					if err := tx.Model(&model.Comment{}).Where("id = ?", comment.ID).Update("status", model.CommentStatusActive).Error; err != nil {
+						return err
+					}
+					if err := tx.Model(&model.Material{}).Where("id = ?", comment.MaterialID).
+						Update("comment_count", gorm.Expr("comment_count + 1")).Error; err != nil {
+						return err
+					}
+					if comment.RootID != nil {
+						if err := tx.Model(&model.Comment{}).Where("id = ?", *comment.RootID).
+							Update("reply_count", gorm.Expr("reply_count + 1")).Error; err != nil {
+							return err
+						}
+					}
+					repUpdates["status"] = model.ReportStatusDismissed
+					repUpdates["handled_by"] = admin.ID
+					repUpdates["handled_at"] = &now
+					restoredComment = true
+				}
+			}
+		}
+		return tx.Model(&rep).Updates(repUpdates).Error
+	})
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "通过申诉处理失败"})
+		return
+	}
+	msg := "已通过申诉"
+	if restoredComment {
+		msg = "已通过申诉并恢复原评论显示"
+	}
+	c.JSON(http.StatusOK, gin.H{"message": msg, "restored": restoredComment})
 }
 
 func (h *AdminHandler) ListUsers(c *gin.Context) {
@@ -293,7 +954,7 @@ func (h *AdminHandler) ListUsers(c *gin.Context) {
 	query := h.db.Model(&model.User{})
 	if q != "" {
 		like := "%" + escapeLike(q) + "%"
-		query = query.Where("(email ILIKE ? OR nickname ILIKE ?)", like, like)
+		query = query.Where("(LOWER(email) LIKE LOWER(?) OR LOWER(nickname) LIKE LOWER(?))", like, like)
 	}
 
 	var total int64
@@ -641,14 +1302,13 @@ func (h *AdminHandler) BatchResolveReports(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "请提供举报 ID 列表与处理动作"})
 		return
 	}
-	if req.Action != "delete_material" && req.Action != "dismiss" {
+	if !isValidResolveAction(req.Action) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "不支持的处理动作"})
 		return
 	}
 
 	admin := middleware.CurrentUser(c)
 	note := strings.TrimSpace(req.AdminNote)
-	now := time.Now()
 
 	succeeded := make([]uint, 0, len(req.IDs))
 	failed := make([]gin.H, 0)
@@ -664,31 +1324,10 @@ func (h *AdminHandler) BatchResolveReports(c *gin.Context) {
 			continue
 		}
 
-		itemNote := note
-		switch req.Action {
-		case "delete_material":
-			if itemNote == "" {
-				itemNote = "经核实违规，已删除资料"
-			}
-			if err := h.deleteMaterialInternal(c.Request.Context(), rep.MaterialID, admin.ID, itemNote); err != nil {
-				failed = append(failed, gin.H{"id": id, "error": "删除资料失败: " + err.Error()})
-				continue
-			}
-		case "dismiss":
-			if itemNote == "" {
-				itemNote = "经核实暂未违规，已驳回举报"
-			}
-			if err := h.db.Model(&rep).Updates(map[string]any{
-				"status":     model.ReportStatusDismissed,
-				"handled_by": admin.ID,
-				"handled_at": &now,
-				"admin_note": itemNote,
-			}).Error; err != nil {
-				failed = append(failed, gin.H{"id": id, "error": "更新举报状态失败"})
-				continue
-			}
+		if _, err := h.resolveSingleReport(c.Request.Context(), &rep, req.Action, admin.ID, note); err != nil {
+			failed = append(failed, gin.H{"id": id, "error": err.Error()})
+			continue
 		}
-
 		succeeded = append(succeeded, id)
 	}
 

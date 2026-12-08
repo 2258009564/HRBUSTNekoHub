@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref, watch } from 'vue'
 import MIcon from './MIcon.vue'
 
 const props = withDefaults(
@@ -11,6 +11,14 @@ const props = withDefaults(
     alt?: string
   }>(),
   { size: 'm', icon: 'person' },
+)
+
+const imgError = ref(false)
+watch(
+  () => props.src,
+  () => {
+    imgError.value = false
+  },
 )
 
 const SIZE = {
@@ -35,7 +43,13 @@ const initials = computed(() => {
       SIZE[size],
     ]"
   >
-    <img v-if="src" :src="src" :alt="alt ?? name ?? ''" class="h-full w-full object-cover" />
+    <img
+      v-if="src && !imgError"
+      :src="src"
+      :alt="alt ?? name ?? ''"
+      class="h-full w-full object-cover"
+      @error="imgError = true"
+    />
     <span v-else-if="initials">{{ initials }}</span>
     <MIcon v-else :name="icon" :size="ICON_SIZE[size]" />
   </span>

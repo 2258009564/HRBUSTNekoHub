@@ -97,6 +97,29 @@ func TestCatalogListCoursesIncludesGeneralAndAllScope(t *testing.T) {
 	if resp2.Items[0].Name != "编译原理" {
 		t.Fatalf("expected CS course first, got %+v", resp2.Items)
 	}
+
+	// 3) only_materials=1 must omit empty preset Course rows and only return courses with active materials
+	db.Create(&model.User{Email: "u@test.cn", PasswordHash: "x", Nickname: "学生", MajorID: &cs.ID, Grade: 1, IsVerified: true})
+	db.Create(&model.Material{
+		Title: "真实上传课件", MajorID: cs.ID, CourseName: "实际上传课程", Grade: 1,
+		FileName: "real.pdf", FileSize: 100, FileExt: "pdf", BucketID: "b1", StorageKey: "k-real",
+		UploaderID: 1, Status: model.MaterialStatusActive,
+	})
+	w3 := httptest.NewRecorder()
+	req3 := httptest.NewRequest(http.MethodGet, fmt.Sprintf("/courses?major_id=%d&only_materials=1", cs.ID), nil)
+	r.ServeHTTP(w3, req3)
+	if w3.Code != http.StatusOK {
+		t.Fatalf("only_materials status=%d body=%s", w3.Code, w3.Body.String())
+	}
+	var resp3 struct {
+		Items []courseDTO `json:"items"`
+	}
+	if err := json.Unmarshal(w3.Body.Bytes(), &resp3); err != nil {
+		t.Fatal(err)
+	}
+	if len(resp3.Items) != 1 || resp3.Items[0].Name != "实际上传课程" {
+		t.Fatalf("expected only active material course (no empty presets), got %+v", resp3.Items)
+	}
 }
 
 func TestSharedCourseCrossMajorAndUploaderMajorDTO(t *testing.T) {

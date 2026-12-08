@@ -23,7 +23,7 @@ const sidebarCollapsed = ref(false)
 const drawerOpen = ref(false)
 
 const crumbs = computed(() => [
-  { label: '管理控制台', to: '/reports' },
+  { label: '管理控制台', to: '/dashboard' },
   { label: (route.meta.title as string) ?? '概览' },
 ])
 
@@ -131,7 +131,7 @@ function handleLogout() {
 
           <span class="block min-w-0 md:hidden">
             <RouterLink
-              to="/reports"
+              to="/dashboard"
               class="flex min-w-0 items-end gap-1.5 rounded-xl sm:gap-2"
             >
               <img
@@ -156,7 +156,7 @@ function handleLogout() {
             >
               <RouterLink
                 v-if="sidebarCollapsed"
-                to="/reports"
+                to="/dashboard"
                 class="flex min-w-0 items-end gap-2.5 rounded-xl pr-2"
               >
                 <img

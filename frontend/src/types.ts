@@ -114,6 +114,8 @@ export interface Material {
   favorite_count: number
   comment_count: number
   share_count: number
+  is_featured?: boolean
+  featured_at?: string
   liked_by_me?: boolean
   favorited_by_me?: boolean
   created_at: string
@@ -163,6 +165,33 @@ export interface FavoriteCommentItem {
   like_count: number
   favorite_count: number
   created_at: string
+}
+
+export type AppealStatus = '' | 'pending' | 'approved' | 'rejected'
+
+export interface MyReportItem {
+  id: number
+  target_type: 'material' | 'comment'
+  material_id: number
+  material_title: string
+  material_course: string
+  material_major: string
+  material_status: string
+  comment_id?: number | null
+  comment_content?: string
+  comment_status?: string
+  reason_type: string
+  detail: string
+  status: 'pending' | 'resolved_deleted' | 'dismissed'
+  admin_note: string
+  handled_at?: string
+  created_at: string
+  appeal_status: AppealStatus
+  appeal_tag: string
+  appeal_detail: string
+  appealed_at?: string
+  appeal_note: string
+  can_appeal: boolean
 }
 
 export interface UserStats {

@@ -32,6 +32,7 @@ func New(db *gorm.DB, cfg *config.Config, m *mailer.Mailer, pool *s3util.Pool) *
 	matH := handler.NewMaterialHandler(db, cfg, pool)
 	colH := handler.NewCollectionHandler(db, matH)
 	cmtH := handler.NewCommentHandler(db)
+	appealH := handler.NewAppealHandler(db)
 	adminH := handler.NewAdminHandler(db, pool, verifySvc)
 
 	api := r.Group("/api")
@@ -85,6 +86,8 @@ func New(db *gorm.DB, cfg *config.Config, m *mailer.Mailer, pool *s3util.Pool) *
 			authed.GET("/my/favorites", matH.ListFavorites)
 			authed.GET("/my/favorite-comments", cmtH.ListMyFavorites)
 			authed.GET("/my/liked-comments", cmtH.ListMyLikes)
+			authed.GET("/my/reports", appealH.ListMyReports)
+			authed.POST("/my/reports/:id/appeal", appealH.SubmitAppeal)
 			authed.GET("/my/collections", colH.ListMine)
 			authed.POST("/my/collections", colH.Create)
 			authed.PATCH("/my/collections/:id", colH.Update)
@@ -99,6 +102,7 @@ func New(db *gorm.DB, cfg *config.Config, m *mailer.Mailer, pool *s3util.Pool) *
 			authed.POST("/materials/:id/report", matH.Report)
 			authed.POST("/comments/:id/like", cmtH.ToggleLike)
 			authed.POST("/comments/:id/favorite", cmtH.ToggleFavorite)
+			authed.POST("/comments/:id/report", cmtH.Report)
 			authed.DELETE("/comments/:id", cmtH.Delete)
 
 			// Not banned required for posting comments/replies
@@ -123,11 +127,15 @@ func New(db *gorm.DB, cfg *config.Config, m *mailer.Mailer, pool *s3util.Pool) *
 			admin := authed.Group("/admin")
 			admin.Use(middleware.AdminRequired())
 			{
+				admin.GET("/dashboard", adminH.Dashboard)
 				admin.GET("/materials", adminH.ListMaterials)
+				admin.PATCH("/materials/:id/feature", adminH.SetMaterialFeatured)
+				admin.POST("/materials/batch-feature", adminH.BatchSetMaterialsFeatured)
 				admin.DELETE("/materials/:id", adminH.DeleteMaterial)
 				admin.POST("/materials/batch-delete", adminH.BatchDeleteMaterials)
 				admin.GET("/reports", adminH.ListReports)
 				admin.POST("/reports/:id/resolve", adminH.ResolveReport)
+				admin.POST("/reports/:id/appeal", adminH.ResolveAppeal)
 				admin.POST("/reports/batch-resolve", adminH.BatchResolveReports)
 				admin.GET("/users", adminH.ListUsers)
 				admin.PATCH("/users/:id/verify", adminH.SetUserVerified)

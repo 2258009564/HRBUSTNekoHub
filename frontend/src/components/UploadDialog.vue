@@ -192,7 +192,7 @@ function close() {
 
 async function loadCourses() {
   try {
-    const params = new URLSearchParams()
+    const params = new URLSearchParams({ include_materials: '1' })
     if (majorId.value) params.set('major_id', String(majorId.value))
     params.set('grade', String(grade.value))
     const res = await apiRequest<{ items: Course[] }>(`/api/courses?${params.toString()}`)
@@ -220,7 +220,7 @@ const debouncedRemoteCourseSearch = useDebouncedFn(async () => {
   }
   searchingCourses.value = true
   try {
-    const params = new URLSearchParams({ q, scope: 'all' })
+    const params = new URLSearchParams({ q, scope: 'all', include_materials: '1' })
     if (majorId.value) params.set('major_id', String(majorId.value))
     params.set('grade', String(grade.value))
     const res = await apiRequest<{ items: Course[] }>(`/api/courses?${params.toString()}`)
@@ -251,7 +251,7 @@ const debouncedSuggestCourseNames = useDebouncedFn(async () => {
     return
   }
   try {
-    const params = new URLSearchParams({ q, scope: 'all' })
+    const params = new URLSearchParams({ q, scope: 'all', include_materials: '1' })
     if (majorId.value) params.set('major_id', String(majorId.value))
     params.set('grade', String(grade.value))
     const res = await apiRequest<{ items: Course[] }>(`/api/courses?${params.toString()}`)
@@ -753,14 +753,14 @@ async function submitUpload() {
         <div class="space-y-1.5">
           <MSelect
             :model-value="selectedCourseId ?? ''"
-            label="搜索 / 选择预设课程（可选）"
+            label="搜索 / 选择已有课程（可选）"
             :options="courseOptions"
-            placeholder="搜索全校预设课程，或在右侧输入"
-            empty-text="暂无预设课程，请在右侧直接输入"
+            placeholder="搜索已有课程，或在右侧输入"
+            empty-text="暂无已有课程，请在右侧直接输入"
             searchable
             remote-search
             :search-loading="searchingCourses"
-            search-placeholder="输入关键词搜索预设课程..."
+            search-placeholder="输入关键词搜索已有课程..."
             clearable
             @update:model-value="onSelectCourse"
             @clear="onClearCourse"
@@ -780,7 +780,7 @@ async function submitUpload() {
             @update:model-value="onCourseNameInput"
           />
           <div v-if="courseNameSuggestions.length > 0" class="flex flex-wrap items-center gap-1.5">
-            <span class="typescale-label-sm text-on-surface-variant">匹配预设：</span>
+            <span class="typescale-label-sm text-on-surface-variant">匹配课程：</span>
             <MChip
               v-for="sug in courseNameSuggestions"
               :key="sug.id"

@@ -42,6 +42,10 @@ const total = ref(0)
 const loading = ref(true)
 const loadError = ref('')
 const majorCourses = ref<Course[]>([])
+const courseChipsRef = ref<HTMLElement | null>(null)
+const courseBarExpanded = ref(false)
+const courseChipsOverflow = ref(false)
+let courseChipsResizeObserver: ResizeObserver | null = null
 const activeCollection = ref<CollectionPublic | null>(null)
 const cardGridRef = ref<HTMLElement | null>(null)
 const reporting = ref<Material | null>(null)
@@ -80,6 +84,7 @@ const collectionId = computed(() => {
 })
 const activeTag = computed(() => (typeof route.query.tag === 'string' ? route.query.tag : ''))
 const activeSemester = computed(() => (typeof route.query.semester === 'string' ? route.query.semester : ''))
+const featuredOnly = computed(() => route.query.featured === '1' || route.query.featured === 'true')
 const sortBy = computed(() => {
   const s = typeof route.query.sort === 'string' ? route.query.sort : 'latest'
   return s === 'hot' || s === 'likes' ? s : 'latest'
@@ -100,7 +105,8 @@ const hasActiveFilters = computed(
         grade.value !== null ||
         keyword.value.trim() ||
         activeTag.value ||
-        activeSemester.value,
+        activeSemester.value ||
+        featuredOnly.value,
     ),
 )
 
@@ -133,7 +139,7 @@ async function loadMajorCourses() {
   try {
     const params = new URLSearchParams({
       major_id: String(majorId.value),
-      include_materials: '1',
+      only_materials: '1',
     })
     if (grade.value !== null) params.set('grade', String(grade.value))
     const res = await apiRequest<{ items: Course[] }>(`/api/courses?${params.toString()}`)
@@ -141,6 +147,17 @@ async function loadMajorCourses() {
   } catch {
     majorCourses.value = []
   }
+}
+
+function measureCourseChipsOverflow() {
+  const el = courseChipsRef.value
+  if (!el) {
+    courseChipsOverflow.value = false
+    return
+  }
+  // Collapsed cap is 74px (~2 rows of 32px chips + 6px gap). Checking scrollHeight keeps
+  // overflow detection accurate even while expanded.
+  courseChipsOverflow.value = el.scrollHeight > 78
 }
 
 async function loadCollectionMeta() {
@@ -168,6 +185,7 @@ async function loadMaterials() {
   if (grade.value !== null) params.set('grade', String(grade.value))
   if (activeTag.value) params.set('tag', activeTag.value)
   if (activeSemester.value) params.set('semester', activeSemester.value)
+  if (featuredOnly.value) params.set('featured', '1')
   if (sortBy.value !== 'latest') params.set('sort', sortBy.value)
   if (keyword.value.trim()) params.set('q', keyword.value.trim())
 
@@ -361,9 +379,23 @@ watch(
 watch(
   () => [majorId.value, grade.value],
   () => {
+    courseBarExpanded.value = false
     loadMajorCourses()
   },
   { immediate: true },
+)
+
+watch(
+  displayCourseChips,
+  async () => {
+    await nextTick()
+    measureCourseChipsOverflow()
+    if (courseChipsRef.value && courseChipsResizeObserver) {
+      courseChipsResizeObserver.disconnect()
+      courseChipsResizeObserver.observe(courseChipsRef.value)
+    }
+  },
+  { flush: 'post' },
 )
 
 watch(
@@ -483,6 +515,9 @@ watch(
 )
 
 onMounted(async () => {
+  courseChipsResizeObserver = new ResizeObserver(() => {
+    measureCourseChipsOverflow()
+  })
   gridResizeObserver = new ResizeObserver(() => {
     const grid = cardGridRef.value
     if (!grid || layoutFlipPending) return
@@ -495,6 +530,8 @@ onMounted(async () => {
 })
 
 onUnmounted(() => {
+  courseChipsResizeObserver?.disconnect()
+  courseChipsResizeObserver = null
   gridResizeObserver?.disconnect()
   gridResizeObserver = null
 })
@@ -534,22 +571,47 @@ onUnmounted(() => {
       class="space-y-2 rounded-2xl border border-outline-variant/40 bg-surface-container-low/60 px-4 py-3"
     >
       <div class="flex flex-wrap items-center justify-between gap-2">
-        <div class="flex items-center gap-1.5 typescale-label-md text-on-surface-variant">
+        <div class="flex flex-wrap items-center gap-1.5 typescale-label-md text-on-surface-variant">
           <MIcon name="menu_book" :size="16" class="text-primary" />
           <span>
             <template v-if="courseName">
               正在查看「<strong class="text-on-surface">{{ courseName }}</strong>」跨专业共享资料（含其他专业同学上传）
             </template>
             <template v-else>
-              按课程筛选（同一课程自动汇聚全校同学上传资料）
+              按课程筛选（仅显示已上传资料的课程，同课程自动汇聚全校同学资料）
             </template>
           </span>
+          <span class="rounded-full bg-surface-container-high px-2 py-0.5 typescale-label-sm tabular-nums text-on-surface-variant">
+            {{ displayCourseChips.length }} 门课程
+          </span>
         </div>
-        <MButton v-if="courseName" variant="text" size="xs" icon="close" @click="selectCourse(null)">
-          全部课程
-        </MButton>
+        <div class="flex shrink-0 items-center gap-1">
+          <MButton v-if="courseName" variant="text" size="xs" icon="close" @click="selectCourse(null)">
+            全部课程
+          </MButton>
+          <MButton
+            v-if="courseChipsOverflow"
+            variant="text"
+            size="xs"
+            :trailing-icon="courseBarExpanded ? 'arrow_drop_up' : 'arrow_drop_down'"
+            :aria-expanded="courseBarExpanded"
+            aria-controls="home-course-chips"
+            @click="courseBarExpanded = !courseBarExpanded"
+          >
+            {{ courseBarExpanded ? '收起' : `展开全部 (${displayCourseChips.length})` }}
+          </MButton>
+        </div>
       </div>
-      <div class="flex flex-wrap gap-1.5">
+      <div
+        id="home-course-chips"
+        ref="courseChipsRef"
+        :class="[
+          'flex flex-wrap gap-1.5 transition-[max-height] spring-spatial-fast',
+          courseBarExpanded
+            ? 'max-h-[320px] overflow-y-auto overscroll-contain pr-1'
+            : 'max-h-[74px] overflow-hidden',
+        ]"
+      >
         <MChip
           variant="filter"
           label="全部课程"
@@ -611,11 +673,18 @@ onUnmounted(() => {
         class="flex h-full min-w-0 flex-col transition-[box-shadow,border-color] spring-effects-fast hover:border-outline hover:shadow-xs"
       >
         <div class="flex items-start gap-2.5">
-          <MTag
-            :label="(item.file_ext || 'file').toUpperCase()"
-            tone="primary"
-            class="mt-0.5 shrink-0"
-          />
+          <div class="mt-0.5 flex shrink-0 items-center gap-1.5">
+            <MTag
+              v-if="item.is_featured"
+              label="精选"
+              tone="warning"
+              icon="workspace_premium"
+            />
+            <MTag
+              :label="(item.file_ext || 'file').toUpperCase()"
+              tone="primary"
+            />
+          </div>
           <h2 class="min-w-0 flex-1 line-clamp-2 typescale-title-md text-on-surface">
             {{ item.title }}
           </h2>
@@ -632,7 +701,23 @@ onUnmounted(() => {
           class="mt-3 flex flex-wrap items-center gap-x-1.5 gap-y-1 typescale-body-sm text-on-surface-variant"
           :title="`${item.major_name} · ${gradeLabel(item.grade)} · ${item.course_name} · ${formatBytes(item.file_size)} · ${item.download_count} 次下载${item.semester ? ` · ${item.semester}` : ''}`"
         >
-          <span class="font-medium text-on-surface">{{ item.major_name }}</span>
+          <MTooltip
+            :text="
+              item.uploader_major_name && item.uploader_major_name !== item.major_name
+                ? `${item.college ? `${item.college} · ` : ''}${item.major_name}（上传者：${item.uploader_major_name}）`
+                : item.college
+                  ? `${item.college} · ${item.major_name}`
+                  : item.major_name
+            "
+            placement="top"
+          >
+            <MTag
+              :label="item.major_name"
+              tone="secondary"
+              icon="school"
+              class="max-w-44 truncate"
+            />
+          </MTooltip>
           <span aria-hidden="true">·</span>
           <span>{{ gradeLabel(item.grade) }}</span>
           <span aria-hidden="true">·</span>
@@ -687,27 +772,16 @@ onUnmounted(() => {
                 :label="item.uploader_badge"
                 :role="item.uploader_role"
               />
-              <MTooltip
-                v-if="item.uploader_major_name"
-                :text="item.uploader_college ? `${item.uploader_college} · ${item.uploader_major_name}` : item.uploader_major_name"
-                placement="top"
-              >
-                <MTag
-                  :label="item.uploader_major_name"
-                  tone="secondary"
-                  icon="school"
-                  class="max-w-44 truncate"
-                />
-              </MTooltip>
             </div>
 
             <div class="flex shrink-0 items-center gap-0.5">
               <MTooltip :text="`点赞 (${item.like_count})`" placement="top">
                 <MIconButton
                   :icon="item.liked_by_me ? 'favorite' : 'favorite_border'"
+                  :filled="Boolean(item.liked_by_me)"
+                  :tone="item.liked_by_me ? 'error' : 'default'"
                   size="xs"
                   :aria-label="`点赞 (${item.like_count})`"
-                  :class="item.liked_by_me ? 'text-error' : 'text-on-surface-variant'"
                   @click="handleToggleLike(item)"
                 />
               </MTooltip>
@@ -716,16 +790,16 @@ onUnmounted(() => {
                   icon="chat_bubble_outline"
                   size="xs"
                   :aria-label="`评论 (${item.comment_count})`"
-                  class="text-on-surface-variant"
                   @click="openComments(item)"
                 />
               </MTooltip>
               <MTooltip :text="`收藏 (${item.favorite_count})`" placement="top">
                 <MIconButton
                   :icon="item.favorited_by_me ? 'bookmark' : 'bookmark_border'"
+                  :filled="Boolean(item.favorited_by_me)"
+                  :tone="item.favorited_by_me ? 'favorite' : 'default'"
                   size="xs"
                   :aria-label="`收藏 (${item.favorite_count})`"
-                  :class="item.favorited_by_me ? 'text-primary' : 'text-on-surface-variant'"
                   @click="handleToggleFavorite(item)"
                 />
               </MTooltip>

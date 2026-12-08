@@ -8,16 +8,23 @@ import type { Paged } from '../types'
  */
 export function usePagedList<T>(
   fetcher: (params: ListParams) => Promise<Paged<T>>,
-  options: { pageSize?: number; onError?: (error: unknown) => void } = {},
+  options: {
+    pageSize?: number
+    initialSort?: string
+    initialOrder?: 'asc' | 'desc'
+    initialStatus?: string
+    extraParams?: () => Partial<ListParams>
+    onError?: (error: unknown) => void
+  } = {},
 ) {
   const pageSize = options.pageSize ?? 20
   const items = ref<T[]>([]) as Ref<T[]>
   const total = ref(0)
   const page = ref(1)
-  const sortBy = ref<string | undefined>(undefined)
-  const order = ref<'asc' | 'desc'>('desc')
+  const sortBy = ref<string | undefined>(options.initialSort)
+  const order = ref<'asc' | 'desc'>(options.initialOrder ?? 'desc')
   const q = ref('')
-  const status = ref('')
+  const status = ref(options.initialStatus ?? '')
   const loading = ref(false)
 
   const latest = useLatestRequest()
@@ -26,6 +33,7 @@ export function usePagedList<T>(
   async function load() {
     loading.value = true
     try {
+      const extra = options.extraParams?.() ?? {}
       const res = await latest.run((signal) =>
         fetcher({
           page: page.value,
@@ -34,6 +42,7 @@ export function usePagedList<T>(
           order: order.value,
           q: q.value,
           status: status.value,
+          ...extra,
           signal,
         }),
       )

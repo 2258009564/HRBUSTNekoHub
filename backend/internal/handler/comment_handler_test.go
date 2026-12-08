@@ -2,6 +2,7 @@ package handler
 
 import (
 	"bytes"
+	"fmt"
 	"hrbust-nekohub/internal/middleware"
 	"hrbust-nekohub/internal/model"
 	"net/http"
@@ -10,6 +11,8 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
+	"github.com/glebarez/sqlite"
+	"gorm.io/gorm"
 )
 
 func TestValidateCommentContent(t *testing.T) {
@@ -70,6 +73,7 @@ func TestCommentHandlerValidation(t *testing.T) {
 	r.POST("/comments/:id/like", h.ToggleLike)
 	r.POST("/comments/:id/favorite", h.ToggleFavorite)
 	r.POST("/comments/:id/share", h.Share)
+	r.POST("/comments/:id/report", h.Report)
 
 	cases := []struct {
 		name   string
@@ -85,6 +89,8 @@ func TestCommentHandlerValidation(t *testing.T) {
 		{"like invalid id", http.MethodPost, "/comments/abc/like", ""},
 		{"favorite invalid id", http.MethodPost, "/comments/abc/favorite", ""},
 		{"share invalid id", http.MethodPost, "/comments/abc/share", ""},
+		{"report invalid id", http.MethodPost, "/comments/abc/report", `{"reason_type":"spam"}`},
+		{"report invalid reason", http.MethodPost, "/comments/1/report", `{"reason_type":"bad_reason"}`},
 	}
 
 	for _, tc := range cases {
@@ -99,5 +105,84 @@ func TestCommentHandlerValidation(t *testing.T) {
 				t.Fatalf("status = %d, want 400 (body=%s)", w.Code, w.Body.String())
 			}
 		})
+	}
+}
+
+func TestCommentReportAndCascadeDelete(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AutoMigrate(&model.User{}, &model.Major{}, &model.Material{}, &model.Comment{}, &model.Report{}); err != nil {
+		t.Fatal(err)
+	}
+
+	major := model.Major{College: "计算机学院", Code: "080901", Name: "计算机科学与技术"}
+	db.Create(&major)
+	u1 := model.User{Email: "u1@qq.com", PasswordHash: "x", Nickname: "作者", Role: model.RoleUser}
+	u2 := model.User{Email: "u2@qq.com", PasswordHash: "x", Nickname: "举报人", Role: model.RoleUser}
+	db.Create(&u1)
+	db.Create(&u2)
+	mat := model.Material{
+		Title: "测试资料", MajorID: major.ID, CourseName: "高数", Grade: 1,
+		FileName: "a.pdf", FileSize: 100, FileExt: "pdf", BucketID: "r2", StorageKey: "k",
+		UploaderID: u1.ID, CommentCount: 2, Status: model.MaterialStatusActive,
+	}
+	db.Create(&mat)
+	rootCmt := model.Comment{MaterialID: mat.ID, UserID: u1.ID, Content: "主评论", ReplyCount: 1, Status: model.CommentStatusActive}
+	db.Create(&rootCmt)
+	replyCmt := model.Comment{MaterialID: mat.ID, UserID: u1.ID, RootID: &rootCmt.ID, ParentID: &rootCmt.ID, Content: "楼中楼", Status: model.CommentStatusActive}
+	db.Create(&replyCmt)
+
+	h := NewCommentHandler(db)
+	current := &u2
+	r := gin.New()
+	r.Use(func(c *gin.Context) {
+		c.Set(middleware.ContextUserKey, current)
+		c.Next()
+	})
+	r.POST("/comments/:id/report", h.Report)
+	r.DELETE("/comments/:id", h.Delete)
+
+	// 1. Report root comment succeeds (201)
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, fmt.Sprintf("/comments/%d/report", rootCmt.ID), bytes.NewBufferString(`{"reason_type":"abuse","detail":"不友善"}`))
+	req.Header.Set("Content-Type", "application/json")
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("report comment status=%d body=%s", w.Code, w.Body.String())
+	}
+
+	// 2. Duplicate pending report returns 409
+	w = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodPost, fmt.Sprintf("/comments/%d/report", rootCmt.ID), bytes.NewBufferString(`{"reason_type":"spam"}`))
+	req.Header.Set("Content-Type", "application/json")
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusConflict {
+		t.Fatalf("duplicate comment report should be 409, got %d", w.Code)
+	}
+
+	// 3. Author deletes root comment -> cascades reply, updates material count to 0, closes pending report
+	current = &u1
+	w = httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodDelete, fmt.Sprintf("/comments/%d", rootCmt.ID), nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("delete comment status=%d body=%s", w.Code, w.Body.String())
+	}
+
+	var refreshedMat model.Material
+	db.First(&refreshedMat, mat.ID)
+	if refreshedMat.CommentCount != 0 {
+		t.Fatalf("expected material comment_count=0, got %d", refreshedMat.CommentCount)
+	}
+	var refreshedReply model.Comment
+	db.First(&refreshedReply, replyCmt.ID)
+	if refreshedReply.Status != model.CommentStatusDeleted {
+		t.Fatalf("expected reply cascaded deleted, got %s", refreshedReply.Status)
+	}
+	var pendingCount int64
+	db.Model(&model.Report{}).Where("comment_id = ? AND status = ?", rootCmt.ID, model.ReportStatusPending).Count(&pendingCount)
+	if pendingCount != 0 {
+		t.Fatal("expected pending comment report closed when comment deleted")
 	}
 }

@@ -92,55 +92,9 @@ var majors2025 = []majorSeed{
 	{70, "马克思主义学院", "030101K", "法学"},
 }
 
-type commonCourseSeed struct {
-	Grade int
-	Name  string
-}
-
-var commonCourses = []commonCourseSeed{
-	{1, "高等数学 A（上）"},
-	{1, "高等数学 A（下）"},
-	{1, "高等数学 B"},
-	{1, "线性代数"},
-	{1, "C语言程序设计"},
-	{1, "大学英语（一）"},
-	{1, "大学英语（二）"},
-	{1, "思想道德与法治"},
-	{1, "中国近现代史纲要"},
-	{1, "工程制图"},
-	{2, "概率论与数理统计"},
-	{2, "大学物理（上）"},
-	{2, "大学物理（下）"},
-	{2, "复变函数与积分变换"},
-	{2, "离散数学"},
-	{2, "数据结构与算法"},
-	{2, "电路原理"},
-	{2, "模拟电子技术"},
-	{2, "数字电子技术"},
-	{2, "理论力学"},
-	{2, "材料力学"},
-	{2, "马克思主义基本原理"},
-	{2, "毛泽东思想和中国特色社会主义理论体系概论"},
-	{3, "操作系统"},
-	{3, "计算机网络"},
-	{3, "数据库系统原理"},
-	{3, "计算机组成原理"},
-	{3, "信号与系统"},
-	{3, "自动控制原理"},
-	{3, "机械原理"},
-	{3, "机械设计"},
-	{3, "电力电子技术"},
-	{0, "大学体育"},
-	{0, "大学生职业生涯规划与就业指导"},
-	{0, "形势与政策"},
-}
-
-// Run seeds majors, starter courses, initial admin, and configured S3 storage buckets idempotently.
+// Run seeds majors, initial admin, and configured S3 storage buckets idempotently.
 func Run(db *gorm.DB, cfg *config.Config) error {
 	if err := seedMajors(db); err != nil {
-		return err
-	}
-	if err := seedCourses(db); err != nil {
 		return err
 	}
 	if err := seedAdmin(db, cfg); err != nil {
@@ -167,31 +121,6 @@ func seedMajors(db *gorm.DB) error {
 			Code:      m.Code,
 			Name:      m.Name,
 			SortOrder: m.SortOrder,
-		})
-	}
-	return db.Create(&rows).Error
-}
-
-func seedCourses(db *gorm.DB) error {
-	var count int64
-	if err := db.Model(&model.Course{}).Count(&count).Error; err != nil {
-		return err
-	}
-	if count > 0 {
-		return nil
-	}
-	var generalMajor model.Major
-	var generalID *uint
-	if err := db.Where("code = ?", "GENERAL").First(&generalMajor).Error; err == nil {
-		generalID = &generalMajor.ID
-	}
-
-	rows := make([]model.Course, 0, len(commonCourses))
-	for _, c := range commonCourses {
-		rows = append(rows, model.Course{
-			MajorID: generalID,
-			Grade:   c.Grade,
-			Name:    c.Name,
 		})
 	}
 	return db.Create(&rows).Error

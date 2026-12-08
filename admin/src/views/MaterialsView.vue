@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
-import { batchDeleteMaterials, deleteMaterial, listMaterials } from '../api/admin'
+import { batchDeleteMaterials, deleteMaterial, listMaterials, setMaterialFeatured } from '../api/admin'
 import { usePagedList } from '../composables/usePagedList'
 import {
   MButton,
@@ -11,6 +11,7 @@ import {
   MSearchBar,
   MSegmentedButton,
   MStatusPill,
+  MTag,
   resolveMaterialStatus,
   useDebouncedFn,
   useSnackbar,
@@ -34,6 +35,21 @@ const confirm = ref<{ open: boolean; ids: number[]; submitting: boolean }>({
 })
 
 const debouncedSearch = useDebouncedFn(() => list.setQuery(search.value), 300)
+const togglingFeatureId = ref<number | null>(null)
+
+async function toggleFeatured(row: Material) {
+  togglingFeatureId.value = row.id
+  try {
+    const next = !row.is_featured
+    const res = await setMaterialFeatured(row.id, next)
+    snackbar.show(res.message)
+    await list.refresh()
+  } catch (error) {
+    snackbar.error((error as Error).message || '更新精选状态失败')
+  } finally {
+    togglingFeatureId.value = null
+  }
+}
 
 const statusOptions = [
   { value: '', label: '全部' },
@@ -139,7 +155,10 @@ onMounted(() => list.load())
       @sort="list.setSort($event.key, $event.order)"
     >
       <template #cell-title="{ row }">
-        <div class="font-medium text-on-surface">{{ row.title }}</div>
+        <div class="flex flex-wrap items-center gap-1.5">
+          <MTag v-if="row.is_featured" label="精选" tone="warning" icon="workspace_premium" />
+          <span class="font-medium text-on-surface">{{ row.title }}</span>
+        </div>
         <div class="typescale-body-sm text-on-surface-variant">{{ row.course_name }} · {{ row.file_name }}</div>
       </template>
 
@@ -169,16 +188,27 @@ onMounted(() => list.load())
       <template #cell-created_at="{ row }">{{ formatDateTime(row.created_at) }}</template>
 
       <template #row-actions="{ row }">
-        <MButton
-          v-if="row.status !== 'deleted'"
-          variant="text"
-          size="s"
-          tone="error"
-          icon="delete"
-          @click="askDelete([row.id])"
-        >
-          删除
-        </MButton>
+        <div v-if="row.status !== 'deleted'" class="flex justify-end gap-1">
+          <MButton
+            v-if="row.status === 'active'"
+            variant="text"
+            size="s"
+            :icon="row.is_featured ? 'close' : 'workspace_premium'"
+            :loading="togglingFeatureId === row.id"
+            @click="toggleFeatured(row as Material)"
+          >
+            {{ row.is_featured ? '取消精选' : '精选' }}
+          </MButton>
+          <MButton
+            variant="text"
+            size="s"
+            tone="error"
+            icon="delete"
+            @click="askDelete([row.id])"
+          >
+            删除
+          </MButton>
+        </div>
       </template>
     </MDataTable>
 

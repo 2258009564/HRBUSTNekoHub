@@ -13,6 +13,14 @@ import (
 	"gorm.io/gorm"
 )
 
+var allowedCommentReportReasons = map[string]bool{
+	"abuse":      true,
+	"spam":       true,
+	"illegal":    true,
+	"misleading": true,
+	"other":      true,
+}
+
 type CommentHandler struct {
 	db *gorm.DB
 }
@@ -348,6 +356,63 @@ func (h *CommentHandler) Create(c *gin.Context) {
 	c.JSON(http.StatusCreated, gin.H{"item": toCommentDTO(&comment, mat.UploaderID)})
 }
 
+// softDeleteCommentTx marks a comment (and any nested replies when deleting a root
+// comment) as deleted, reconciles parent/material counters across SQLite and
+// PostgreSQL, and closes any pending comment reports targeting affected comments.
+func softDeleteCommentTx(tx *gorm.DB, comment *model.Comment, handledBy uint, reportNote string) error {
+	now := time.Now()
+	affectedIDs := []uint{comment.ID}
+
+	if comment.Status == model.CommentStatusActive {
+		res := tx.Model(&model.Comment{}).
+			Where("id = ? AND status = ?", comment.ID, model.CommentStatusActive).
+			Update("status", model.CommentStatusDeleted)
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected > 0 {
+			decrement := int64(1)
+			if comment.RootID == nil {
+				var childIDs []uint
+				if err := tx.Model(&model.Comment{}).
+					Where("root_id = ? AND status = ?", comment.ID, model.CommentStatusActive).
+					Pluck("id", &childIDs).Error; err != nil {
+					return err
+				}
+				if len(childIDs) > 0 {
+					if err := tx.Model(&model.Comment{}).
+						Where("id IN ? AND status = ?", childIDs, model.CommentStatusActive).
+						Update("status", model.CommentStatusDeleted).Error; err != nil {
+						return err
+					}
+					decrement += int64(len(childIDs))
+					affectedIDs = append(affectedIDs, childIDs...)
+				}
+			} else {
+				if err := tx.Model(&model.Comment{}).Where("id = ?", *comment.RootID).
+					Update("reply_count", gorm.Expr("CASE WHEN reply_count > 1 THEN reply_count - 1 ELSE 0 END")).Error; err != nil {
+					return err
+				}
+			}
+			if err := tx.Model(&model.Material{}).Where("id = ?", comment.MaterialID).
+				Update("comment_count", gorm.Expr("CASE WHEN comment_count > ? THEN comment_count - ? ELSE 0 END", decrement, decrement)).Error; err != nil {
+				return err
+			}
+		}
+	}
+
+	return tx.Model(&model.Report{}).
+		Where("target_type = ? AND comment_id IN ? AND status = ?", model.ReportTargetComment, affectedIDs, model.ReportStatusPending).
+		Updates(map[string]any{
+			"status":        model.ReportStatusResolvedDeleted,
+			"handled_by":    handledBy,
+			"handled_at":    &now,
+			"admin_note":    reportNote,
+			"appeal_status": gorm.Expr("CASE WHEN appeal_status = ? THEN ? ELSE appeal_status END", model.AppealStatusPending, model.AppealStatusRejected),
+			"appeal_note":   gorm.Expr("CASE WHEN appeal_status = ? THEN ? ELSE appeal_note END", model.AppealStatusPending, reportNote),
+		}).Error
+}
+
 func (h *CommentHandler) Delete(c *gin.Context) {
 	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
 	if err != nil {
@@ -371,39 +436,68 @@ func (h *CommentHandler) Delete(c *gin.Context) {
 	}
 
 	if err := h.db.Transaction(func(tx *gorm.DB) error {
-		res := tx.Model(&model.Comment{}).
-			Where("id = ? AND status = ?", comment.ID, model.CommentStatusActive).
-			Update("status", model.CommentStatusDeleted)
-		if res.Error != nil {
-			return res.Error
-		}
-		if res.RowsAffected == 0 {
-			return nil
-		}
-
-		decrement := int64(1)
-		if comment.RootID == nil {
-			sub := tx.Model(&model.Comment{}).
-				Where("root_id = ? AND status = ?", comment.ID, model.CommentStatusActive).
-				Update("status", model.CommentStatusDeleted)
-			if sub.Error != nil {
-				return sub.Error
-			}
-			decrement += sub.RowsAffected
-		} else {
-			if err := tx.Model(&model.Comment{}).Where("id = ?", *comment.RootID).
-				Update("reply_count", gorm.Expr("GREATEST(0, reply_count - 1)")).Error; err != nil {
-				return err
-			}
-		}
-		return tx.Model(&model.Material{}).Where("id = ?", comment.MaterialID).
-			Update("comment_count", gorm.Expr("GREATEST(0, comment_count - ?)", decrement)).Error
+		return softDeleteCommentTx(tx, &comment, user.ID, "评论已删除，相关举报同步关闭")
 	}); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "删除评论失败"})
 		return
 	}
 
 	c.JSON(http.StatusOK, gin.H{"message": "评论已删除"})
+}
+
+func (h *CommentHandler) Report(c *gin.Context) {
+	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "无效的评论 ID"})
+		return
+	}
+	var req reportReq
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "请选择举报原因"})
+		return
+	}
+	reasonType := strings.TrimSpace(req.ReasonType)
+	if !allowedCommentReportReasons[reasonType] {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "无效的举报原因类型"})
+		return
+	}
+
+	var comment model.Comment
+	if err := h.db.Where("id = ? AND status = ?", id, model.CommentStatusActive).First(&comment).Error; err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "评论不存在或已被删除"})
+		return
+	}
+
+	user := middleware.CurrentUser(c)
+	var pendingDup int64
+	if err := h.db.Model(&model.Report{}).
+		Where("target_type = ? AND comment_id = ? AND reporter_id = ? AND status = ?", model.ReportTargetComment, comment.ID, user.ID, model.ReportStatusPending).
+		Count(&pendingDup).Error; err == nil && pendingDup > 0 {
+		c.JSON(http.StatusConflict, gin.H{"error": "你已举报过该评论，请等待管理员处理"})
+		return
+	}
+
+	var mat model.Material
+	_ = h.db.Select("id, title").First(&mat, comment.MaterialID).Error
+
+	commentID := comment.ID
+	report := model.Report{
+		TargetType:     model.ReportTargetComment,
+		MaterialID:     comment.MaterialID,
+		CommentID:      &commentID,
+		TargetAuthorID: comment.UserID,
+		TargetTitle:    mat.Title,
+		TargetSnippet:  comment.Content,
+		ReporterID:     user.ID,
+		ReasonType:     reasonType,
+		Detail:         strings.TrimSpace(req.Detail),
+		Status:         model.ReportStatusPending,
+	}
+	if err := h.db.Create(&report).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "提交举报失败"})
+		return
+	}
+	c.JSON(http.StatusCreated, gin.H{"message": "举报已提交，感谢反馈", "report_id": report.ID})
 }
 
 func (h *CommentHandler) ToggleLike(c *gin.Context) {

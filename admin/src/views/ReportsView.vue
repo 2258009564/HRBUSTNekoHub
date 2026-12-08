@@ -1,6 +1,12 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
-import { batchResolveReports, listReports, resolveReport, type ResolveAction } from '../api/admin'
+import {
+  batchResolveReports,
+  listReports,
+  resolveReport,
+  resolveReportAppeal,
+  type ResolveAction,
+} from '../api/admin'
 import { usePagedList } from '../composables/usePagedList'
 import {
   MButton,
@@ -10,6 +16,7 @@ import {
   MPagination,
   MSegmentedButton,
   MStatusPill,
+  MTag,
   MTextarea,
   resolveReportStatus,
   useSnackbar,
@@ -20,30 +27,77 @@ import { formatDateTime } from '../utils/format'
 
 const snackbar = useSnackbar()
 
+const targetFilter = ref<'' | 'material' | 'comment'>('')
+const appealFilter = ref<'' | 'has_appeal' | 'pending'>('')
+
 const list = usePagedList<ReportItem>(listReports, {
+  extraParams: () => ({
+    target_type: targetFilter.value,
+    appeal_status: appealFilter.value,
+  }),
   onError: (error) => snackbar.error((error as Error).message || '加载举报列表失败'),
 })
 
 const selected = ref<(string | number)[]>([])
-const confirm = ref<{ open: boolean; ids: number[]; action: ResolveAction; note: string; submitting: boolean }>({
+const confirm = ref<{
+  open: boolean
+  ids: number[]
+  action: ResolveAction
+  note: string
+  submitting: boolean
+  previewRow?: ReportItem | null
+}>({
   open: false,
   ids: [],
   action: 'dismiss',
   note: '',
   submitting: false,
+  previewRow: null,
 })
+
+const appealConfirm = ref<{
+  open: boolean
+  row: ReportItem | null
+  action: 'approve' | 'reject'
+  note: string
+  submitting: boolean
+}>({
+  open: false,
+  row: null,
+  action: 'approve',
+  note: '',
+  submitting: false,
+})
+
+const targetOptions = [
+  { value: '', label: '全部类型' },
+  { value: 'material', label: '资料举报' },
+  { value: 'comment', label: '评论举报' },
+]
+
+const appealOptions = [
+  { value: '', label: '全部申诉状态' },
+  { value: 'has_appeal', label: '有申诉' },
+  { value: 'pending', label: '待审申诉' },
+]
+
+const APPEAL_STATUS_META: Record<string, { label: string; tone: 'warning' | 'success' | 'error' }> = {
+  pending: { label: '待审申诉', tone: 'warning' },
+  approved: { label: '申诉通过', tone: 'success' },
+  rejected: { label: '申诉驳回', tone: 'error' },
+}
 
 const statusOptions = [
   { value: '', label: '全部' },
   { value: 'pending', label: '待处理' },
-  { value: 'resolved_deleted', label: '已删资料' },
+  { value: 'resolved_deleted', label: '已删内容' },
   { value: 'dismissed', label: '已驳回' },
 ]
 
 const columns: MDataTableColumn[] = [
-  { key: 'status', label: '状态', sortable: true, width: '128px' },
-  { key: 'material_title', label: '被举报资料' },
-  { key: 'uploader_name', label: '上传者' },
+  { key: 'status', label: '状态 / 类型', sortable: true, width: '164px' },
+  { key: 'material_title', label: '被举报内容' },
+  { key: 'uploader_name', label: '被举报人' },
   { key: 'reason_type', label: '举报原因' },
   { key: 'reporter_name', label: '举报人' },
   { key: 'created_at', label: '举报时间', sortable: true, width: '168px' },
@@ -52,13 +106,76 @@ const columns: MDataTableColumn[] = [
 const REASON_LABELS: Record<string, string> = {
   mismatch: '内容与标题/专业不符',
   copyright: '侵权或未经授权转载',
-  spam: '广告、引流或垃圾文件',
+  abuse: '人身攻击、辱骂或不友善言论',
+  misleading: '误导信息或虚假内容',
+  spam: '广告、引流或垃圾/刷屏内容',
   illegal: '违法违规或不良内容',
   other: '其他问题',
 }
 
-function askResolve(ids: number[], action: ResolveAction) {
-  confirm.value = { open: true, ids, action, note: '', submitting: false }
+function setTargetFilter(next: '' | 'material' | 'comment') {
+  targetFilter.value = next
+  selected.value = []
+  list.setPage(1)
+}
+
+function setAppealFilter(next: '' | 'has_appeal' | 'pending') {
+  appealFilter.value = next
+  selected.value = []
+  list.setPage(1)
+}
+
+function confirmTitle(action: ResolveAction): string {
+  switch (action) {
+    case 'delete_material':
+      return '确认删除被举报资料'
+    case 'delete_comment':
+      return '确认删除被举报评论'
+    case 'delete_target':
+      return '确认批量清理违规内容'
+    default:
+      return '确认驳回举报'
+  }
+}
+
+function confirmDescription(action: ResolveAction): string {
+  switch (action) {
+    case 'delete_material':
+      return '执行「删除资料」后，资料文件将从存储桶清理，且不可恢复。'
+    case 'delete_comment':
+      return '执行「删除评论」后，该评论（及主评下回复）将被移除且相关举报同步关闭。'
+    case 'delete_target':
+      return '执行「清理违规内容」后，将按举报类型自动删除对应的违规资料或评论。'
+    default:
+      return '举报记录会标记为已驳回，目标内容保留不受影响。'
+  }
+}
+
+function askResolve(ids: number[], action: ResolveAction, previewRow: ReportItem | null = null) {
+  confirm.value = { open: true, ids, action, note: '', submitting: false, previewRow }
+}
+
+function askResolveAppeal(row: ReportItem, action: 'approve' | 'reject') {
+  appealConfirm.value = { open: true, row, action, note: '', submitting: false }
+}
+
+async function submitAppealResolve() {
+  if (!appealConfirm.value.row) return
+  appealConfirm.value.submitting = true
+  try {
+    const res = await resolveReportAppeal(
+      appealConfirm.value.row.id,
+      appealConfirm.value.action,
+      appealConfirm.value.note,
+    )
+    snackbar.show(res.message)
+    appealConfirm.value.open = false
+    await list.refresh()
+  } catch (error) {
+    snackbar.error((error as Error).message || '处理申诉失败')
+  } finally {
+    appealConfirm.value.submitting = false
+  }
 }
 
 function reportBatch(result: BatchResult) {
@@ -103,11 +220,25 @@ onMounted(() => list.load())
     <MDataTableToolbar title="举报审核" :count="list.total.value" :selected-count="selected.length">
       <template #filters>
         <MSegmentedButton
+          :model-value="targetFilter"
+          :items="targetOptions"
+          density="compact"
+          aria-label="举报对象类型筛选"
+          @update:model-value="setTargetFilter($event as '' | 'material' | 'comment')"
+        />
+        <MSegmentedButton
           :model-value="list.status.value"
           :items="statusOptions"
           density="compact"
           aria-label="举报状态筛选"
           @update:model-value="list.setStatus(String($event))"
+        />
+        <MSegmentedButton
+          :model-value="appealFilter"
+          :items="appealOptions"
+          density="compact"
+          aria-label="申诉状态筛选"
+          @update:model-value="setAppealFilter($event as '' | 'has_appeal' | 'pending')"
         />
       </template>
 
@@ -115,10 +246,11 @@ onMounted(() => list.load())
         <MButton
           variant="tonal"
           size="s"
+          tone="error"
           icon="delete"
-          @click="askResolve(selected.map(Number), 'delete_material')"
+          @click="askResolve(selected.map(Number), 'delete_target')"
         >
-          批量删除资料
+          批量清理违规内容
         </MButton>
         <MButton
           variant="tonal"
@@ -145,18 +277,47 @@ onMounted(() => list.load())
       @sort="list.setSort($event.key, $event.order)"
     >
       <template #cell-status="{ row }">
-        <MStatusPill :meta="resolveReportStatus(row.status)" />
-      </template>
-
-      <template #cell-material_title="{ row }">
-        <div class="font-medium text-on-surface">{{ row.material_title || `资料 #${row.material_id}` }}</div>
-        <div class="typescale-body-sm text-on-surface-variant">
-          {{ row.material_major }} · {{ row.material_course }}
+        <div class="flex flex-wrap items-center gap-1.5">
+          <MTag
+            :label="row.target_type === 'comment' ? '评论' : '资料'"
+            :tone="row.target_type === 'comment' ? 'tertiary' : 'primary'"
+          />
+          <MStatusPill :meta="resolveReportStatus(row.status)" />
+          <MTag
+            v-if="row.appeal_status && APPEAL_STATUS_META[row.appeal_status]"
+            :label="APPEAL_STATUS_META[row.appeal_status]!.label"
+            :tone="APPEAL_STATUS_META[row.appeal_status]!.tone"
+          />
         </div>
       </template>
 
+      <template #cell-material_title="{ row }">
+        <template v-if="row.target_type === 'comment'">
+          <p class="line-clamp-2 rounded-xs bg-surface-container-high px-2.5 py-1.5 typescale-body-md text-on-surface">
+            {{ row.comment_content || `评论 #${row.comment_id}` }}
+          </p>
+          <div class="mt-1 typescale-body-sm text-on-surface-variant">
+            所属资料：{{ row.material_title || `#${row.material_id}` }} · {{ row.material_course }}
+          </div>
+        </template>
+        <template v-else>
+          <div class="font-medium text-on-surface">{{ row.material_title || `资料 #${row.material_id}` }}</div>
+          <div class="typescale-body-sm text-on-surface-variant">
+            {{ row.material_major }} · {{ row.material_course }}
+          </div>
+        </template>
+      </template>
+
       <template #cell-uploader_name="{ row }">
-        <div class="flex flex-wrap items-center gap-2">
+        <div v-if="row.target_type === 'comment'" class="flex flex-wrap items-center gap-2">
+          <span>{{ row.comment_author_name || '已注销用户' }}</span>
+          <MStatusPill
+            v-if="row.comment_author_name"
+            :badge="row.comment_author_badge_kind"
+            :label="row.comment_author_badge"
+          />
+        </div>
+        <div v-else class="flex flex-wrap items-center gap-2">
           <span>{{ row.uploader_name }}</span>
           <MStatusPill :badge="row.uploader_badge_kind" :label="row.uploader_badge" />
         </div>
@@ -167,6 +328,21 @@ onMounted(() => list.load())
         <p v-if="row.detail" class="mt-1 rounded-xs bg-surface-container-high px-2 py-1 typescale-body-sm text-on-surface-variant">
           {{ row.detail }}
         </p>
+        <div
+          v-if="row.appeal_tag || row.appeal_detail"
+          class="mt-1.5 space-y-1 rounded-lg border border-primary/40 bg-primary-container/25 px-2.5 py-2 typescale-body-sm"
+        >
+          <div class="flex flex-wrap items-center gap-1.5">
+            <span class="font-medium text-primary">作者申诉</span>
+            <MTag v-if="row.appeal_tag" :label="row.appeal_tag" tone="tertiary" />
+          </div>
+          <p v-if="row.appeal_detail" class="whitespace-pre-wrap break-words text-on-surface">
+            {{ row.appeal_detail }}
+          </p>
+          <p v-if="row.appeal_note" class="text-on-surface-variant">
+            复核回复：{{ row.appeal_note }}
+          </p>
+        </div>
       </template>
 
       <template #cell-reporter_name="{ row }">
@@ -185,16 +361,40 @@ onMounted(() => list.load())
             size="s"
             tone="error"
             icon="delete"
-            @click="askResolve([row.id], 'delete_material')"
+            @click="askResolve([row.id], row.target_type === 'comment' ? 'delete_comment' : 'delete_material', row as ReportItem)"
           >
-            删除资料
+            {{ row.target_type === 'comment' ? '删除评论' : '删除资料' }}
           </MButton>
-          <MButton variant="text" size="s" icon="check" @click="askResolve([row.id], 'dismiss')">
+          <MButton
+            variant="text"
+            size="s"
+            icon="check"
+            @click="askResolve([row.id], 'dismiss', row as ReportItem)"
+          >
             驳回
           </MButton>
         </div>
+        <div v-else-if="row.appeal_status === 'pending'" class="flex justify-end gap-1">
+          <MButton
+            variant="tonal"
+            size="s"
+            icon="check"
+            @click="askResolveAppeal(row as ReportItem, 'approve')"
+          >
+            通过申诉
+          </MButton>
+          <MButton
+            variant="text"
+            size="s"
+            tone="error"
+            icon="close"
+            @click="askResolveAppeal(row as ReportItem, 'reject')"
+          >
+            驳回申诉
+          </MButton>
+        </div>
         <span v-else class="typescale-body-sm text-on-surface-variant">
-          {{ row.admin_note || '已处理' }}
+          {{ row.appeal_note || row.admin_note || '已处理' }}
         </span>
       </template>
     </MDataTable>
@@ -208,16 +408,25 @@ onMounted(() => list.load())
 
     <MDialog
       v-model:open="confirm.open"
-      :title="confirm.action === 'delete_material' ? '确认删除被举报资料' : '确认驳回举报'"
-      :icon="confirm.action === 'delete_material' ? 'delete' : 'check'"
+      :title="confirmTitle(confirm.action)"
+      :icon="confirm.action === 'dismiss' ? 'check' : 'delete'"
     >
       <div class="space-y-4">
         <p>
-          将对
-          <strong>{{ confirm.ids.length }}</strong>
-          条举报执行「{{ confirm.action === 'delete_material' ? '删除资料' : '驳回举报' }}」，
-          {{ confirm.action === 'delete_material' ? '资料文件会同步从存储桶清理，且不可恢复。' : '举报记录会标记为已驳回。' }}
+          将处理 <strong>{{ confirm.ids.length }}</strong> 条举报：{{ confirmDescription(confirm.action) }}
         </p>
+        <div
+          v-if="confirm.previewRow && (confirm.previewRow.appeal_tag || confirm.previewRow.appeal_detail)"
+          class="space-y-1.5 rounded-xl border border-primary/40 bg-primary-container/25 p-3.5 typescale-body-sm"
+        >
+          <div class="flex flex-wrap items-center gap-1.5">
+            <span class="font-medium text-primary">作者提交的申诉</span>
+            <MTag v-if="confirm.previewRow.appeal_tag" :label="confirm.previewRow.appeal_tag" tone="tertiary" />
+          </div>
+          <p v-if="confirm.previewRow.appeal_detail" class="whitespace-pre-wrap break-words text-on-surface">
+            {{ confirm.previewRow.appeal_detail }}
+          </p>
+        </div>
         <MTextarea
           v-model="confirm.note"
           label="处理备注（可选）"
@@ -230,11 +439,55 @@ onMounted(() => list.load())
         <MButton variant="text" @click="confirm.open = false">取消</MButton>
         <MButton
           variant="filled"
-          :tone="confirm.action === 'delete_material' ? 'error' : 'primary'"
+          :tone="confirm.action === 'dismiss' ? 'primary' : 'error'"
           :loading="confirm.submitting"
           @click="submitResolve"
         >
           确认执行
+        </MButton>
+      </template>
+    </MDialog>
+
+    <MDialog
+      v-model:open="appealConfirm.open"
+      :title="appealConfirm.action === 'approve' ? '确认通过申诉' : '确认驳回申诉'"
+      :icon="appealConfirm.action === 'approve' ? 'check' : 'close'"
+    >
+      <div v-if="appealConfirm.row" class="space-y-4">
+        <p class="typescale-body-md text-on-surface">
+          <template v-if="appealConfirm.action === 'approve'">
+            通过申诉后{{ appealConfirm.row.target_type === 'comment' && appealConfirm.row.status === 'resolved_deleted' ? '将自动恢复被删评论的显示（若所属资料仍有效）' : '将标记该申诉为已通过' }}。
+          </template>
+          <template v-else>
+            驳回申诉后将维持原举报处理结果。
+          </template>
+        </p>
+        <div class="space-y-1.5 rounded-xl border border-primary/40 bg-primary-container/25 p-3.5 typescale-body-sm">
+          <div class="flex flex-wrap items-center gap-1.5">
+            <span class="font-medium text-primary">作者申诉内容</span>
+            <MTag v-if="appealConfirm.row.appeal_tag" :label="appealConfirm.row.appeal_tag" tone="tertiary" />
+          </div>
+          <p class="whitespace-pre-wrap break-words text-on-surface">
+            {{ appealConfirm.row.appeal_detail }}
+          </p>
+        </div>
+        <MTextarea
+          v-model="appealConfirm.note"
+          label="复核备注（可选）"
+          :rows="2"
+          placeholder="会同步显示给申诉作者"
+        />
+      </div>
+
+      <template #actions>
+        <MButton variant="text" @click="appealConfirm.open = false">取消</MButton>
+        <MButton
+          variant="filled"
+          :tone="appealConfirm.action === 'approve' ? 'primary' : 'error'"
+          :loading="appealConfirm.submitting"
+          @click="submitAppealResolve"
+        >
+          确认提交
         </MButton>
       </template>
     </MDialog>

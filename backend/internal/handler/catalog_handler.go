@@ -109,7 +109,8 @@ func (h *CatalogHandler) ListCourses(c *gin.Context) {
 	majorIDStr := strings.TrimSpace(c.Query("major_id"))
 	gradeStr := strings.TrimSpace(c.Query("grade"))
 	scope := strings.TrimSpace(c.Query("scope"))
-	includeMaterials := strings.TrimSpace(c.Query("include_materials")) == "1"
+	onlyMaterials := strings.TrimSpace(c.Query("only_materials")) == "1"
+	includeMaterials := onlyMaterials || strings.TrimSpace(c.Query("include_materials")) == "1"
 
 	var hintMajorID uint
 	if majorIDStr != "" {
@@ -126,27 +127,29 @@ func (h *CatalogHandler) ListCourses(c *gin.Context) {
 
 	generalID := h.generalMajorID()
 
-	query := h.db.Model(&model.Course{})
-	if scope != "all" {
-		if hintMajorID > 0 {
-			if generalID > 0 {
-				query = query.Where("major_id = ? OR major_id = ? OR major_id IS NULL", hintMajorID, generalID)
-			} else {
-				query = query.Where("major_id = ? OR major_id IS NULL", hintMajorID)
+	var courses []model.Course
+	if !onlyMaterials {
+		query := h.db.Model(&model.Course{})
+		if scope != "all" {
+			if hintMajorID > 0 {
+				if generalID > 0 {
+					query = query.Where("major_id = ? OR major_id = ? OR major_id IS NULL", hintMajorID, generalID)
+				} else {
+					query = query.Where("major_id = ? OR major_id IS NULL", hintMajorID)
+				}
+			}
+			if hintGrade > 0 {
+				query = query.Where("grade = ? OR grade = 0", hintGrade)
 			}
 		}
-		if hintGrade > 0 {
-			query = query.Where("grade = ? OR grade = 0", hintGrade)
+		if q != "" {
+			query = query.Where("LOWER(name) LIKE LOWER(?)", "%"+escapeLike(q)+"%")
 		}
-	}
-	if q != "" {
-		query = query.Where("LOWER(name) LIKE LOWER(?)", "%"+escapeLike(q)+"%")
-	}
 
-	var courses []model.Course
-	if err := query.Order("is_custom ASC, name ASC, id ASC").Limit(400).Find(&courses).Error; err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "获取课程列表失败"})
-		return
+		if err := query.Order("is_custom ASC, name ASC, id ASC").Limit(400).Find(&courses).Error; err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "获取课程列表失败"})
+			return
+		}
 	}
 
 	var majors []model.Major
@@ -184,37 +187,59 @@ func (h *CatalogHandler) ListCourses(c *gin.Context) {
 		}
 	}
 
-	// Optionally include course names from active materials under the selected major
-	// so user-entered custom course names appear in home course filter chips too.
-	if includeMaterials && hintMajorID > 0 && scope != "all" {
+	// Include course names from actual active materials so real user-uploaded courses
+	// appear cleanly even without preset/seeded course rows.
+	if includeMaterials {
 		var matCourses []struct {
+			MajorID    uint
 			CourseName string
 			Grade      int
 		}
 		matQuery := h.db.Model(&model.Material{}).
-			Select("course_name, MIN(grade) AS grade").
-			Where("status = ? AND major_id = ?", model.MaterialStatusActive, hintMajorID)
-		if hintGrade > 0 {
+			Select("major_id, course_name, MIN(grade) AS grade").
+			Where("status = ?", model.MaterialStatusActive)
+		if scope != "all" && hintMajorID > 0 {
+			// Also honor explicit shared Course definitions belonging to the selected major.
+			var explicitMajorCourses []string
+			_ = h.db.Model(&model.Course{}).Where("major_id = ?", hintMajorID).Pluck("name", &explicitMajorCourses).Error
+			normShared := make([]string, 0, len(explicitMajorCourses))
+			for _, name := range explicitMajorCourses {
+				if n := normalizeCourseName(name); n != "" {
+					normShared = append(normShared, n)
+				}
+			}
+			if generalID > 0 && len(normShared) > 0 {
+				matQuery = matQuery.Where("(major_id = ? OR major_id = ? OR LOWER(TRIM(course_name)) IN ?)", hintMajorID, generalID, normShared)
+			} else if generalID > 0 {
+				matQuery = matQuery.Where("(major_id = ? OR major_id = ?)", hintMajorID, generalID)
+			} else if len(normShared) > 0 {
+				matQuery = matQuery.Where("(major_id = ? OR LOWER(TRIM(course_name)) IN ?)", hintMajorID, normShared)
+			} else {
+				matQuery = matQuery.Where("major_id = ?", hintMajorID)
+			}
+		}
+		if scope != "all" && hintGrade > 0 {
 			matQuery = matQuery.Where("grade = ? OR grade = 0", hintGrade)
 		}
 		if q != "" {
 			matQuery = matQuery.Where("LOWER(course_name) LIKE LOWER(?)", "%"+escapeLike(q)+"%")
 		}
-		_ = matQuery.Group("course_name").Find(&matCourses).Error
+		_ = matQuery.Group("major_id, course_name").Find(&matCourses).Error
 		for _, mc := range matCourses {
 			trimmed := strings.TrimSpace(mc.CourseName)
 			key := normalizeCourseName(trimmed)
 			if key == "" {
 				continue
 			}
-			if _, exists := byNormName[key]; !exists {
-				mid := hintMajorID
-				byNormName[key] = model.Course{
-					MajorID:  &mid,
-					Grade:    mc.Grade,
-					Name:     trimmed,
-					IsCustom: true,
-				}
+			mid := mc.MajorID
+			cand := model.Course{
+				MajorID:  &mid,
+				Grade:    mc.Grade,
+				Name:     trimmed,
+				IsCustom: true,
+			}
+			if prev, exists := byNormName[key]; !exists || (onlyMaterials && coursePriority(cand) > coursePriority(prev)) {
+				byNormName[key] = cand
 			}
 		}
 	}

@@ -46,14 +46,12 @@ function parseInitialSection(): SpaceSection {
 
 const activeSection = ref<SpaceSection>(parseInitialSection())
 const likesSubTab = ref<'materials' | 'comments'>('materials')
-const favoritesSubTab = ref<'materials' | 'comments'>('materials')
 
 const myMaterials = ref<Material[]>([])
 const myCollections = ref<CollectionSummary[]>([])
 const myLikedMaterials = ref<Material[]>([])
 const myLikedComments = ref<FavoriteCommentItem[]>([])
 const myFavorites = ref<Material[]>([])
-const myFavoritedComments = ref<FavoriteCommentItem[]>([])
 const myStats = ref<UserStats | null>(null)
 
 const loading = ref(false)
@@ -111,7 +109,7 @@ const navSections = computed(() => [
     id: 'favorites' as const,
     label: '我的收藏',
     icon: 'bookmark',
-    count: myFavorites.value.length + myFavoritedComments.value.length,
+    count: myFavorites.value.length,
   },
 ])
 
@@ -217,7 +215,6 @@ async function loadSpaceData() {
     myLikedMaterials.value = []
     myLikedComments.value = []
     myFavorites.value = []
-    myFavoritedComments.value = []
     myStats.value = null
     loading.value = false
     loadError.value = ''
@@ -227,14 +224,13 @@ async function loadSpaceData() {
   loading.value = true
   loadError.value = ''
   try {
-    const [matsRes, colsRes, likedMatsRes, likedCmtsRes, favMatsRes, favCmtsRes, statsRes] =
+    const [matsRes, colsRes, likedMatsRes, likedCmtsRes, favMatsRes, statsRes] =
       await Promise.all([
         apiRequest<{ items: Material[] }>('/api/my/materials'),
         apiRequest<{ items: CollectionSummary[] }>('/api/my/collections'),
         apiRequest<{ items: Material[] }>('/api/my/likes'),
         apiRequest<{ items: FavoriteCommentItem[] }>('/api/my/liked-comments'),
         apiRequest<{ items: Material[] }>('/api/my/favorites'),
-        apiRequest<{ items: FavoriteCommentItem[] }>('/api/my/favorite-comments'),
         apiRequest<UserStats>('/api/my/stats'),
       ])
     myMaterials.value = matsRes.items
@@ -242,7 +238,6 @@ async function loadSpaceData() {
     myLikedMaterials.value = likedMatsRes.items
     myLikedComments.value = likedCmtsRes.items
     myFavorites.value = favMatsRes.items
-    myFavoritedComments.value = favCmtsRes.items
     myStats.value = statsRes
 
     const validIds = new Set(matsRes.items.map((m) => m.id))
@@ -619,7 +614,7 @@ onMounted(() => {
             </div>
             <div class="rounded-xl bg-surface-container-low px-2.5 py-2">
               <p class="typescale-title-md tabular-nums text-on-surface">
-                {{ myFavorites.length + myFavoritedComments.length }}
+                {{ myFavorites.length }}
               </p>
               <p class="typescale-label-sm text-on-surface-variant">收藏记录</p>
             </div>
@@ -645,8 +640,15 @@ onMounted(() => {
                 <MIcon
                   :name="item.icon"
                   :size="18"
-                  :filled="activeSection === item.id"
-                  class="shrink-0"
+                  :filled="activeSection === item.id || item.id === 'likes' || item.id === 'favorites'"
+                  :class="[
+                    'shrink-0',
+                    item.id === 'favorites'
+                      ? 'text-[#D99B1E] dark:text-[#FFD24C]'
+                      : item.id === 'likes'
+                        ? 'text-error'
+                        : '',
+                  ]"
                 />
                 <span class="whitespace-nowrap typescale-label-lg md:min-w-0 md:flex-1 md:truncate">
                   {{ item.label }}
@@ -958,16 +960,13 @@ onMounted(() => {
                 v-for="item in myLikedMaterials"
                 :key="item.id"
                 :lines="2"
-                leading-icon="favorite"
               >
+                <template #leading>
+                  <MIcon name="favorite" :size="24" filled class="text-error" />
+                </template>
                 <div class="flex flex-wrap items-center gap-2">
+                  <MTag v-if="item.is_featured" label="精选" tone="warning" icon="workspace_premium" />
                   <span class="truncate">{{ item.title }}</span>
-                  <MTag
-                    v-if="item.uploader_major_name"
-                    :label="item.uploader_major_name"
-                    tone="secondary"
-                    icon="school"
-                  />
                 </div>
 
                 <template #supporting>
@@ -1055,129 +1054,81 @@ onMounted(() => {
           </template>
         </MCard>
 
-        <!-- 4. 我的收藏（资料 + 评论） -->
+        <!-- 4. 我的收藏（资料） -->
         <MCard v-else variant="outlined" padding="none">
           <div class="flex flex-wrap items-center justify-between gap-3 border-b border-outline-variant/50 px-5 py-3.5">
-            <h2 class="typescale-title-md font-medium text-on-surface">我的收藏</h2>
-            <MSegmentedButton
-              v-model="favoritesSubTab"
-              :items="[
-                { value: 'materials', label: `资料 (${myFavorites.length})` },
-                { value: 'comments', label: `评论 (${myFavoritedComments.length})` },
-              ]"
-              density="compact"
-              aria-label="收藏内容类型"
-            />
+            <h2 class="typescale-title-md font-medium text-on-surface">
+              我的收藏（{{ myFavorites.length }}）
+            </h2>
           </div>
 
-          <template v-if="favoritesSubTab === 'materials'">
-            <MEmptyState
-              v-if="myFavorites.length === 0"
-              icon="bookmark_border"
-              title="暂无收藏的资料"
-              description="在资料目录中点击收藏按钮，即可将常用资料保存到这里"
-            />
+          <MEmptyState
+            v-if="myFavorites.length === 0"
+            icon="bookmark_border"
+            title="暂无收藏的资料"
+            description="在资料目录中点击收藏按钮，即可将常用资料保存到这里"
+          />
 
-            <MList v-else divided>
-              <MListItem
-                v-for="item in myFavorites"
-                :key="item.id"
-                :lines="2"
-                leading-icon="bookmark"
-              >
-                <div class="flex flex-wrap items-center gap-2">
-                  <span class="truncate">{{ item.title }}</span>
-                  <MTag
-                    v-if="item.uploader_major_name"
-                    :label="item.uploader_major_name"
-                    tone="secondary"
-                    icon="school"
-                  />
-                </div>
+          <MList v-else divided>
+            <MListItem
+              v-for="item in myFavorites"
+              :key="item.id"
+              :lines="2"
+            >
+              <template #leading>
+                <MIcon name="bookmark" :size="24" filled class="text-[#D99B1E] dark:text-[#FFD24C]" />
+              </template>
+              <div class="flex flex-wrap items-center gap-2">
+                <MTag v-if="item.is_featured" label="精选" tone="warning" icon="workspace_premium" />
+                <span class="truncate">{{ item.title }}</span>
+              </div>
 
-                <template #supporting>
-                  {{ item.major_name }} · {{ gradeLabel(item.grade) }} · {{ item.course_name }} ·
-                  {{ formatBytes(item.file_size) }} · 上传者：{{ item.uploader_nickname }}
-                </template>
+              <template #supporting>
+                {{ item.major_name }} · {{ gradeLabel(item.grade) }} · {{ item.course_name }} ·
+                {{ formatBytes(item.file_size) }} · 上传者：{{ item.uploader_nickname }}
+              </template>
 
-                <template #trailing>
-                  <div class="flex shrink-0 flex-wrap items-center gap-1.5">
-                    <MButton
-                      variant="text"
-                      size="xs"
-                      icon="open_in_new"
-                      @click="router.push({ path: '/', query: { material: String(item.id) } })"
-                    >
-                      查看评论
-                    </MButton>
-                    <MButton
-                      v-if="canPreviewExt(item.file_ext)"
-                      variant="text"
-                      size="xs"
-                      icon="visibility"
-                      @click="previewTarget = item"
-                    >
-                      预览
-                    </MButton>
-                    <MButton
-                      variant="tonal"
-                      size="xs"
-                      icon="download"
-                      :loading="downloadingId === item.id"
-                      @click="handleDownload(item)"
-                    >
-                      下载
-                    </MButton>
-                    <MButton
-                      variant="text"
-                      size="xs"
-                      tone="error"
-                      icon="bookmark_remove"
-                      @click="handleUnfavoriteMaterial(item)"
-                    >
-                      取消收藏
-                    </MButton>
-                  </div>
-                </template>
-              </MListItem>
-            </MList>
-          </template>
-
-          <template v-else>
-            <MEmptyState
-              v-if="myFavoritedComments.length === 0"
-              icon="bookmark_border"
-              title="暂无收藏的评论"
-              description="在资料评论区点击书签按钮收藏实用经验或勘误，会显示在这里"
-            />
-
-            <MList v-else divided>
-              <MListItem
-                v-for="cmt in myFavoritedComments"
-                :key="cmt.id"
-                :lines="3"
-                leading-icon="chat_bubble_outline"
-              >
-                <span class="truncate">{{ cmt.content }}</span>
-
-                <template #supporting>
-                  来自《{{ cmt.material_title }}》 · {{ cmt.user_nickname }} · {{ cmt.favorite_count }} 收藏 ·
-                  {{ formatDateTime(cmt.created_at) }}
-                </template>
-
-                <template #trailing>
+              <template #trailing>
+                <div class="flex shrink-0 flex-wrap items-center gap-1.5">
+                  <MButton
+                    variant="text"
+                    size="xs"
+                    icon="open_in_new"
+                    @click="router.push({ path: '/', query: { material: String(item.id) } })"
+                  >
+                    查看评论
+                  </MButton>
+                  <MButton
+                    v-if="canPreviewExt(item.file_ext)"
+                    variant="text"
+                    size="xs"
+                    icon="visibility"
+                    @click="previewTarget = item"
+                  >
+                    预览
+                  </MButton>
                   <MButton
                     variant="tonal"
                     size="xs"
-                    icon="open_in_new"
-                    @click="router.push({ path: '/', query: { material: String(cmt.material_id), comment: String(cmt.id) } })"
+                    icon="download"
+                    :loading="downloadingId === item.id"
+                    @click="handleDownload(item)"
                   >
-                    跳转定位
+                    下载
                   </MButton>
-                </template>
-              </MListItem>
-            </MList>
-          </template>
+                  <MButton
+                    variant="text"
+                    size="xs"
+                    tone="error"
+                    icon="bookmark_remove"
+                    @click="handleUnfavoriteMaterial(item)"
+                  >
+                    取消收藏
+                  </MButton>
+                </div>
+              </template>
+            </MListItem>
+          </MList>
         </MCard>
       </section>
     </div>

@@ -1,0 +1,471 @@
+<script setup lang="ts">
+import { computed, onMounted, ref } from 'vue'
+import { useRouter } from 'vue-router'
+import { getDashboard, setMaterialFeatured } from '../api/admin'
+import {
+  MBanner,
+  MButton,
+  MCard,
+  MEmptyState,
+  MIcon,
+  MProgressLinear,
+  MSkeleton,
+  MTag,
+  useSnackbar,
+} from '../m3'
+import type { DashboardData, DashboardTopMaterial } from '../types'
+import { formatBytes, formatDateTime } from '../utils/format'
+
+const router = useRouter()
+const snackbar = useSnackbar()
+
+const data = ref<DashboardData | null>(null)
+const loading = ref(true)
+const error = ref('')
+const togglingId = ref<number | null>(null)
+
+async function load() {
+  loading.value = true
+  error.value = ''
+  try {
+    data.value = await getDashboard()
+  } catch (e) {
+    error.value = (e as Error).message || '加载运营看板数据失败'
+  } finally {
+    loading.value = false
+  }
+}
+
+async function toggleFeatured(item: DashboardTopMaterial) {
+  togglingId.value = item.id
+  try {
+    const next = !item.is_featured
+    await setMaterialFeatured(item.id, next)
+    item.is_featured = next
+    if (data.value) {
+      data.value.summary.featured_materials = Math.max(
+        0,
+        data.value.summary.featured_materials + (next ? 1 : -1),
+      )
+    }
+    snackbar.show(next ? `已将「${item.title}」设为精选` : `已取消「${item.title}」的精选`)
+  } catch (e) {
+    snackbar.error((e as Error).message || '操作失败')
+  } finally {
+    togglingId.value = null
+  }
+}
+
+const verifiedPercent = computed(() => {
+  if (!data.value || data.value.summary.total_users <= 0) return 0
+  return Math.round((data.value.summary.verified_users / data.value.summary.total_users) * 100)
+})
+
+const storagePercent = computed(() =>
+  Math.min(100, Math.round(data.value?.storage.usage_percent ?? 0)),
+)
+
+const highUsageBuckets = computed(() =>
+  (data.value?.storage.buckets ?? []).filter((b) => b.enabled && b.usage_percent >= 80),
+)
+
+const trendMax = computed(() => {
+  const points = data.value?.daily_trend ?? []
+  let max = 1
+  for (const p of points) {
+    max = Math.max(max, p.materials, p.comments, p.users)
+  }
+  return max
+})
+
+const maxExtCount = computed(() => {
+  const items = data.value?.file_ext_breakdown ?? []
+  return Math.max(1, ...items.map((item) => item.count))
+})
+
+const maxMajorCount = computed(() => {
+  const items = data.value?.top_majors ?? []
+  return Math.max(1, ...items.map((item) => item.material_count))
+})
+
+function barHeightPercent(value: number): number {
+  if (value <= 0) return 0
+  return Math.max(8, Math.round((value / trendMax.value) * 100))
+}
+
+onMounted(load)
+</script>
+
+<template>
+  <div class="space-y-5">
+    <div class="flex flex-wrap items-center justify-between gap-3">
+      <div>
+        <h2 class="typescale-title-lg text-on-surface">运营概览看板</h2>
+        <p class="mt-0.5 typescale-body-sm text-on-surface-variant">
+          实时汇聚全站资料、互动、用户、审核与 R2 多号池存储容量状态
+          <template v-if="data?.generated_at"> · 更新于 {{ formatDateTime(data.generated_at) }}</template>
+        </p>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-2">
+        <MButton
+          v-if="data && data.summary.pending_reports > 0"
+          variant="tonal"
+          tone="error"
+          size="s"
+          icon="flag"
+          @click="router.push({ name: 'reports' })"
+        >
+          待处理举报 ({{ data.summary.pending_reports }})
+        </MButton>
+        <MButton
+          variant="tonal"
+          size="s"
+          icon="workspace_premium"
+          @click="router.push({ name: 'featured' })"
+        >
+          精选管理
+        </MButton>
+        <MButton variant="outlined" size="s" icon="refresh" :loading="loading" @click="load">
+          刷新数据
+        </MButton>
+      </div>
+    </div>
+
+    <MBanner v-if="error" tone="error" title="看板数据加载失败">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <span>{{ error }}</span>
+        <MButton variant="tonal" size="xs" @click="load">重试</MButton>
+      </div>
+    </MBanner>
+
+    <div v-else-if="loading && !data" class="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      <MCard v-for="i in 4" :key="i" variant="outlined">
+        <MSkeleton variant="text" :lines="3" />
+      </MCard>
+    </div>
+
+    <template v-else-if="data">
+      <MBanner v-if="highUsageBuckets.length > 0" tone="warning" title="存储桶容量告警">
+        以下启用节点使用率已超过 80%：{{ highUsageBuckets.map((b) => `${b.name} (${b.usage_percent}%)`).join('、') }}，请及时扩容或添加新存储桶。
+      </MBanner>
+
+      <!-- 核心统计 KPI 卡片 -->
+      <section aria-label="核心运营指标" class="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <MCard variant="outlined" class="space-y-2.5">
+          <div class="flex items-center justify-between text-on-surface-variant">
+            <span class="typescale-label-lg">已发布资料</span>
+            <span class="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-primary-container text-on-primary-container">
+              <MIcon name="description" :size="20" filled />
+            </span>
+          </div>
+          <p class="typescale-headline-md font-semibold tabular-nums text-on-surface">
+            {{ data.summary.active_materials }}
+          </p>
+          <div class="flex flex-wrap items-center gap-2 typescale-body-sm text-on-surface-variant">
+            <span>精选 {{ data.summary.featured_materials }}</span>
+            <span aria-hidden="true">·</span>
+            <span>待确认 {{ data.summary.pending_materials }}</span>
+            <span aria-hidden="true">·</span>
+            <span class="text-primary">7日 +{{ data.summary.new_materials_7d }}</span>
+          </div>
+        </MCard>
+
+        <MCard variant="outlined" class="space-y-2.5">
+          <div class="flex items-center justify-between text-on-surface-variant">
+            <span class="typescale-label-lg">累计下载与互动</span>
+            <span class="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-secondary-container text-on-secondary-container">
+              <MIcon name="download" :size="20" />
+            </span>
+          </div>
+          <p class="typescale-headline-md font-semibold tabular-nums text-on-surface">
+            {{ data.summary.total_downloads }}
+          </p>
+          <div class="flex flex-wrap items-center gap-2 typescale-body-sm text-on-surface-variant tabular-nums">
+            <span>赞 {{ data.summary.total_likes }}</span>
+            <span aria-hidden="true">·</span>
+            <span>收藏 {{ data.summary.total_favorites }}</span>
+            <span aria-hidden="true">·</span>
+            <span>分享 {{ data.summary.total_shares }}</span>
+          </div>
+        </MCard>
+
+        <MCard variant="outlined" class="space-y-2.5">
+          <div class="flex items-center justify-between text-on-surface-variant">
+            <span class="typescale-label-lg">注册同学</span>
+            <span class="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-tertiary-container text-on-tertiary-container">
+              <MIcon name="group" :size="20" filled />
+            </span>
+          </div>
+          <p class="typescale-headline-md font-semibold tabular-nums text-on-surface">
+            {{ data.summary.total_users }}
+          </p>
+          <div class="flex flex-wrap items-center gap-2 typescale-body-sm text-on-surface-variant">
+            <span>认证 {{ data.summary.verified_users }} ({{ verifiedPercent }}%)</span>
+            <span aria-hidden="true">·</span>
+            <span>禁言 {{ data.summary.banned_users }}</span>
+            <span aria-hidden="true">·</span>
+            <span class="text-primary">7日 +{{ data.summary.new_users_7d }}</span>
+          </div>
+        </MCard>
+
+        <MCard variant="outlined" class="space-y-2.5">
+          <div class="flex items-center justify-between text-on-surface-variant">
+            <span class="typescale-label-lg">评论与审核队列</span>
+            <span
+              :class="[
+                'inline-flex h-9 w-9 items-center justify-center rounded-xl',
+                data.summary.pending_reports > 0
+                  ? 'bg-error-container text-on-error-container'
+                  : 'bg-success-container text-on-success-container',
+              ]"
+            >
+              <MIcon :name="data.summary.pending_reports > 0 ? 'flag' : 'cloud_done'" :size="20" filled />
+            </span>
+          </div>
+          <p class="typescale-headline-md font-semibold tabular-nums text-on-surface">
+            {{ data.summary.pending_reports }}
+            <span class="typescale-body-md font-normal text-on-surface-variant">条待审</span>
+          </p>
+          <div class="flex flex-wrap items-center gap-2 typescale-body-sm text-on-surface-variant tabular-nums">
+            <span>资料 {{ data.summary.pending_material_reports }}</span>
+            <span aria-hidden="true">/</span>
+            <span>评论 {{ data.summary.pending_comment_reports }}</span>
+            <span aria-hidden="true">·</span>
+            <span>申诉 {{ data.summary.pending_appeals ?? 0 }}</span>
+            <span aria-hidden="true">·</span>
+            <span>评论 {{ data.summary.total_comments }}</span>
+            <span aria-hidden="true">·</span>
+            <span>合集 {{ data.summary.total_collections }}</span>
+          </div>
+        </MCard>
+      </section>
+
+      <!-- 存储容量总览 -->
+      <MCard variant="outlined" class="space-y-4">
+        <div class="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <div class="flex items-center gap-2">
+              <MIcon name="database" :size="20" filled class="text-primary" />
+              <h3 class="typescale-title-md text-on-surface">R2 多号池存储容量</h3>
+              <MTag
+                :label="`${data.storage.enabled_bucket_count} / ${data.storage.bucket_count} 节点启用`"
+                tone="secondary"
+              />
+            </div>
+            <p class="mt-1 typescale-body-sm text-on-surface-variant">
+              总已用 {{ formatBytes(data.storage.total_used_bytes) }} / 总配额 {{ formatBytes(data.storage.total_quota_bytes) }}，
+              剩余可用 {{ formatBytes(data.storage.total_available_bytes) }}（使用率 {{ data.storage.usage_percent }}%）
+            </p>
+          </div>
+          <MButton variant="text" size="s" icon="open_in_new" @click="router.push({ name: 'buckets' })">
+            管理存储池
+          </MButton>
+        </div>
+
+        <MProgressLinear
+          :value="storagePercent"
+          aria-label="存储池总容量使用率"
+        />
+
+        <MEmptyState
+          v-if="data.storage.buckets.length === 0"
+          icon="database"
+          title="尚未配置存储桶"
+          description="前往存储池添加 Cloudflare R2 / S3 节点以启用文件上传"
+        />
+
+        <div
+          v-else
+          class="grid gap-3 pt-1 [grid-template-columns:repeat(auto-fill,minmax(min(100%,260px),1fr))]"
+        >
+          <div
+            v-for="bucket in data.storage.buckets"
+            :key="bucket.id"
+            class="space-y-2 rounded-2xl border border-outline-variant/50 bg-surface-container-low px-4 py-3"
+          >
+            <div class="flex items-center justify-between gap-2">
+              <div class="min-w-0">
+                <p class="truncate typescale-title-sm text-on-surface">{{ bucket.name }}</p>
+                <p class="truncate font-mono typescale-label-sm text-on-surface-variant">
+                  {{ bucket.id }} · {{ bucket.material_count }} 份资料
+                </p>
+              </div>
+              <MTag
+                :label="bucket.enabled ? '启用中' : '已停用'"
+                :tone="bucket.enabled ? 'success' : 'neutral'"
+              />
+            </div>
+            <div class="flex items-center justify-between typescale-label-sm tabular-nums text-on-surface-variant">
+              <span>{{ formatBytes(bucket.used_bytes) }} / {{ formatBytes(bucket.quota_bytes) }}</span>
+              <span>{{ bucket.usage_percent }}%</span>
+            </div>
+            <MProgressLinear
+              :value="Math.min(100, Math.round(bucket.usage_percent))"
+              :aria-label="`${bucket.name} 容量使用率`"
+            />
+          </div>
+        </div>
+      </MCard>
+
+      <!-- 近 7 日趋势 + 格式/专业分布 -->
+      <div class="grid grid-cols-1 gap-4 lg:grid-cols-2">
+        <MCard variant="outlined" class="space-y-4">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="flex items-center gap-2">
+              <MIcon name="trending_up" :size="20" class="text-primary" />
+              <h3 class="typescale-title-md text-on-surface">近 7 日活跃趋势</h3>
+            </div>
+            <div class="flex items-center gap-3 typescale-label-sm text-on-surface-variant">
+              <span class="inline-flex items-center gap-1">
+                <span class="h-2.5 w-2.5 rounded-xs bg-primary" /> 上传资料
+              </span>
+              <span class="inline-flex items-center gap-1">
+                <span class="h-2.5 w-2.5 rounded-xs bg-tertiary" /> 新增评论
+              </span>
+              <span class="inline-flex items-center gap-1">
+                <span class="h-2.5 w-2.5 rounded-xs bg-secondary" /> 新用户
+              </span>
+            </div>
+          </div>
+
+          <figure class="space-y-2">
+            <div class="grid h-44 grid-cols-7 items-end gap-2 rounded-2xl bg-surface-container-low px-3 pt-4 pb-3">
+              <div
+                v-for="day in data.daily_trend"
+                :key="day.date"
+                class="flex h-full flex-col items-center justify-end gap-1.5"
+                :title="`${day.date}：资料 ${day.materials} · 评论 ${day.comments} · 用户 ${day.users}`"
+              >
+                <div class="flex w-full flex-1 items-end justify-center gap-1">
+                  <div
+                    class="w-2.5 rounded-t-sm bg-primary transition-[height] spring-effects-fast"
+                    :style="{ height: `${barHeightPercent(day.materials)}%` }"
+                  />
+                  <div
+                    class="w-2.5 rounded-t-sm bg-tertiary transition-[height] spring-effects-fast"
+                    :style="{ height: `${barHeightPercent(day.comments)}%` }"
+                  />
+                  <div
+                    class="w-2.5 rounded-t-sm bg-secondary transition-[height] spring-effects-fast"
+                    :style="{ height: `${barHeightPercent(day.users)}%` }"
+                  />
+                </div>
+                <span class="typescale-label-sm tabular-nums text-on-surface-variant">
+                  {{ day.label }}
+                </span>
+              </div>
+            </div>
+            <figcaption class="flex flex-wrap justify-between gap-2 typescale-body-sm text-on-surface-variant tabular-nums">
+              <span>7 日新增：资料 {{ data.summary.new_materials_7d }} 份</span>
+              <span>评论 {{ data.summary.new_comments_7d }} 条</span>
+              <span>用户 {{ data.summary.new_users_7d }} 人</span>
+              <span>举报 {{ data.summary.new_reports_7d }} 条</span>
+            </figcaption>
+          </figure>
+        </MCard>
+
+        <MCard variant="outlined" class="space-y-4">
+          <div class="flex items-center gap-2">
+            <MIcon name="bar_chart" :size="20" class="text-primary" />
+            <h3 class="typescale-title-md text-on-surface">格式占比与热门专业</h3>
+          </div>
+
+          <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div class="space-y-2.5">
+              <p class="typescale-label-md text-on-surface-variant">常见文件格式</p>
+              <p v-if="data.file_ext_breakdown.length === 0" class="typescale-body-sm text-on-surface-variant">
+                暂无有效资料统计
+              </p>
+              <div v-else class="space-y-2">
+                <div v-for="ext in data.file_ext_breakdown" :key="ext.file_ext" class="space-y-1">
+                  <div class="flex items-center justify-between typescale-body-sm">
+                    <span class="font-medium text-on-surface">{{ ext.file_ext }}</span>
+                    <span class="tabular-nums text-on-surface-variant">
+                      {{ ext.count }} 份 · {{ formatBytes(ext.total_bytes) }}
+                    </span>
+                  </div>
+                  <MProgressLinear
+                    :value="Math.round((ext.count / maxExtCount) * 100)"
+                    :aria-label="`${ext.file_ext} 格式数量占比`"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div class="space-y-2.5">
+              <p class="typescale-label-md text-on-surface-variant">活跃专业 Top {{ data.top_majors.length }}</p>
+              <p v-if="data.top_majors.length === 0" class="typescale-body-sm text-on-surface-variant">
+                暂无专业分布统计
+              </p>
+              <div v-else class="space-y-2">
+                <div v-for="m in data.top_majors" :key="m.major_id" class="space-y-1">
+                  <div class="flex items-center justify-between gap-2 typescale-body-sm">
+                    <span class="truncate font-medium text-on-surface" :title="`${m.college} · ${m.major_name}`">
+                      {{ m.major_name }}
+                    </span>
+                    <span class="shrink-0 tabular-nums text-on-surface-variant">
+                      {{ m.material_count }} 份
+                    </span>
+                  </div>
+                  <MProgressLinear
+                    :value="Math.round((m.material_count / maxMajorCount) * 100)"
+                    :aria-label="`${m.major_name} 资料数占比`"
+                  />
+                </div>
+              </div>
+            </div>
+          </div>
+        </MCard>
+      </div>
+
+      <!-- 高热度精选候选列表 -->
+      <MCard variant="outlined" class="space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="flex items-center gap-2">
+            <MIcon name="auto_awesome" :size="20" class="text-primary" />
+            <h3 class="typescale-title-md text-on-surface">高互动精选候选 Top 5</h3>
+          </div>
+          <MButton variant="text" size="s" icon="workspace_premium" @click="router.push({ name: 'featured' })">
+            进入精选管理
+          </MButton>
+        </div>
+
+        <MEmptyState
+          v-if="data.top_materials.length === 0"
+          icon="description"
+          title="暂无已发布资料"
+          description="用户上传并确认资料后，这里会自动展示高赞、高收藏、高下载候选"
+        />
+
+        <div v-else class="divide-y divide-outline-variant/40">
+          <div
+            v-for="item in data.top_materials"
+            :key="item.id"
+            class="flex flex-wrap items-center justify-between gap-3 py-3 first:pt-1 last:pb-1"
+          >
+            <div class="min-w-0 flex-1 space-y-1">
+              <div class="flex flex-wrap items-center gap-2">
+                <MTag v-if="item.is_featured" label="精选" tone="warning" icon="workspace_premium" />
+                <MTag :label="(item.file_ext || 'file').toUpperCase()" tone="primary" />
+                <span class="truncate typescale-title-sm text-on-surface">{{ item.title }}</span>
+              </div>
+              <p class="typescale-body-sm text-on-surface-variant tabular-nums">
+                {{ item.major_name }} · {{ item.course_name }} · 点赞 {{ item.like_count }} · 收藏 {{ item.favorite_count }} · 下载 {{ item.download_count }}
+              </p>
+            </div>
+            <MButton
+              :variant="item.is_featured ? 'tonal' : 'filled'"
+              size="s"
+              :icon="item.is_featured ? 'close' : 'workspace_premium'"
+              :loading="togglingId === item.id"
+              @click="toggleFeatured(item)"
+            >
+              {{ item.is_featured ? '取消精选' : '设为精选' }}
+            </MButton>
+          </div>
+        </div>
+      </MCard>
+    </template>
+  </div>
+</template>

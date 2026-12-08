@@ -10,14 +10,16 @@ const route = useRoute()
 const router = useRouter()
 
 const navItems = [
+  { value: 'dashboard', label: '概览看板', icon: 'dashboard' },
   { value: 'reports', label: '举报审核', icon: 'flag' },
+  { value: 'featured', label: '精选管理', icon: 'workspace_premium' },
   { value: 'materials', label: '资料管理', icon: 'description' },
   { value: 'users', label: '用户', icon: 'group' },
   { value: 'buckets', label: '存储池', icon: 'database' },
   { value: 'courses', label: '课程导入', icon: 'school' },
 ]
 
-const current = computed(() => (route.name as string) ?? 'reports')
+const current = computed(() => (route.name as string) ?? 'dashboard')
 
 function navigate(value: string) {
   emit('navigate')
@@ -32,7 +34,7 @@ function navigate(value: string) {
       class="flex h-16 shrink-0 items-center px-4"
     >
       <RouterLink
-        to="/reports"
+        to="/dashboard"
         class="flex min-w-0 items-end gap-2.5 rounded-xl pr-2"
       >
         <img

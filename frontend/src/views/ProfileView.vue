@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { apiRequest, resolveApiUrl } from '../api/client'
 import CampusVerificationCard from '../components/CampusVerificationCard.vue'
 import {
@@ -8,19 +8,24 @@ import {
   MBanner,
   MButton,
   MCard,
+  MChip,
+  MDialog,
   MEmptyState,
   MIcon,
   MIconButton,
+  MLoadingIndicator,
   MSegmentedButton,
   MSelect,
   MStatusPill,
   MTag,
+  MTextarea,
   MTextField,
+  resolveReportStatus,
   useSnackbar,
 } from '../m3'
 import { useAuthStore } from '../stores/auth'
 import { useCatalogStore } from '../stores/catalog'
-import type { User, UserStats } from '../types'
+import type { MyReportItem, User, UserStats } from '../types'
 import {
   ACADEMIC_GRADES,
   filterMajorsByCollege,
@@ -29,14 +34,69 @@ import {
 } from '../utils/catalog'
 import { formatDateTime, gradeLabel } from '../utils/format'
 
+const route = useRoute()
 const router = useRouter()
 const auth = useAuthStore()
 const catalog = useCatalogStore()
 const snackbar = useSnackbar()
 
 const myStats = ref<UserStats | null>(null)
-type ProfileSection = 'overview' | 'verify' | 'profile' | 'security'
-const activeSection = ref<ProfileSection>('overview')
+type ProfileSection = 'overview' | 'verify' | 'profile' | 'appeals' | 'security'
+
+function parseInitialSection(): ProfileSection {
+  const s = route.query.tab
+  if (s === 'verify' || s === 'profile' || s === 'appeals' || s === 'security' || s === 'overview') {
+    return s
+  }
+  return 'overview'
+}
+
+const activeSection = ref<ProfileSection>(parseInitialSection())
+
+// 被举报与申诉状态
+const myReports = ref<MyReportItem[]>([])
+const reportsLoading = ref(false)
+const reportsError = ref('')
+const appealTypeFilter = ref<'all' | 'material' | 'comment'>('all')
+const appealTarget = ref<MyReportItem | null>(null)
+const appealTag = ref('内容合规无误')
+const appealDetail = ref('')
+const appealSubmitting = ref(false)
+const appealFormError = ref('')
+
+const APPEAL_TAG_PRESETS = [
+  '内容合规无误',
+  '误判申诉',
+  '已有合法授权',
+  '已核实无违规',
+  '恶意举报',
+  '其他申诉说明',
+]
+
+const REPORT_REASON_LABELS: Record<string, string> = {
+  mismatch: '内容与标题/专业不符',
+  copyright: '侵权或未经授权转载',
+  abuse: '人身攻击、辱骂或不友善言论',
+  misleading: '误导信息或虚假内容',
+  spam: '广告、引流或垃圾/刷屏内容',
+  illegal: '违法违规或不良内容',
+  other: '其他问题',
+}
+
+const APPEAL_STATUS_META: Record<string, { label: string; tone: 'warning' | 'success' | 'error' | 'neutral' }> = {
+  pending: { label: '申诉待审', tone: 'warning' },
+  approved: { label: '申诉通过', tone: 'success' },
+  rejected: { label: '申诉驳回', tone: 'error' },
+}
+
+const actionableReportsCount = computed(() =>
+  myReports.value.filter((item) => item.status === 'pending' || item.appeal_status === 'pending').length,
+)
+
+const filteredMyReports = computed(() => {
+  if (appealTypeFilter.value === 'all') return myReports.value
+  return myReports.value.filter((item) => item.target_type === appealTypeFilter.value)
+})
 
 const navSections = computed(() => [
   { id: 'overview' as const, label: '账号概览', icon: 'person' },
@@ -47,6 +107,12 @@ const navSections = computed(() => [
     badge: auth.user && !auth.user.is_verified ? '待认证' : undefined,
   },
   { id: 'profile' as const, label: '个人资料设置', icon: 'edit' },
+  {
+    id: 'appeals' as const,
+    label: '被举报申诉',
+    icon: 'flag',
+    badge: actionableReportsCount.value > 0 ? String(actionableReportsCount.value) : undefined,
+  },
   { id: 'security' as const, label: '账号安全与密码', icon: 'lock' },
 ])
 
@@ -349,6 +415,65 @@ async function loadMyStats() {
   }
 }
 
+async function loadMyReports() {
+  if (!auth.isLoggedIn) {
+    myReports.value = []
+    reportsError.value = ''
+    return
+  }
+  reportsLoading.value = true
+  reportsError.value = ''
+  try {
+    const res = await apiRequest<{ items: MyReportItem[] }>('/api/my/reports')
+    myReports.value = res.items
+  } catch (e) {
+    reportsError.value = (e as Error).message || '加载被举报记录失败'
+  } finally {
+    reportsLoading.value = false
+  }
+}
+
+function openAppealDialog(item: MyReportItem) {
+  appealTarget.value = item
+  appealTag.value = item.appeal_tag || APPEAL_TAG_PRESETS[0]!
+  appealDetail.value = item.appeal_detail || ''
+  appealFormError.value = ''
+}
+
+async function submitAppeal() {
+  if (!appealTarget.value) return
+  const tag = appealTag.value.trim()
+  const detail = appealDetail.value.trim()
+  if (tag.length < 2 || tag.length > 32) {
+    appealFormError.value = '申诉标签长度需在 2 到 32 个字符之间'
+    return
+  }
+  if (detail.length < 5 || detail.length > 1000) {
+    appealFormError.value = '申诉内容需至少 5 个字符，方便管理员核查'
+    return
+  }
+  appealSubmitting.value = true
+  appealFormError.value = ''
+  try {
+    const res = await apiRequest<{ message: string; item: MyReportItem }>(
+      `/api/my/reports/${appealTarget.value.id}/appeal`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ appeal_tag: tag, appeal_detail: detail }),
+      },
+    )
+    const idx = myReports.value.findIndex((r) => r.id === res.item.id)
+    if (idx >= 0) myReports.value.splice(idx, 1, res.item)
+    else await loadMyReports()
+    appealTarget.value = null
+    snackbar.show(res.message)
+  } catch (e) {
+    appealFormError.value = (e as Error).message || '提交申诉失败'
+  } finally {
+    appealSubmitting.value = false
+  }
+}
+
 async function saveProfile() {
   if (!editMajorId.value) {
     profileError.value = '请选择所在学院与专业'
@@ -379,6 +504,7 @@ watch(
   () => auth.isLoggedIn,
   () => {
     loadMyStats()
+    loadMyReports()
   },
 )
 
@@ -386,11 +512,12 @@ watch(
   () => catalog.uploadSeq,
   () => {
     loadMyStats()
+    loadMyReports()
   },
 )
 
 onMounted(async () => {
-  await Promise.all([catalog.loadMajors(), loadMyStats()])
+  await Promise.all([catalog.loadMajors(), loadMyStats(), loadMyReports()])
   syncSettingsFromUser()
 })
 </script>
@@ -714,7 +841,193 @@ onMounted(async () => {
           </form>
         </MCard>
 
-        <!-- 4. 账号安全与密码 -->
+        <!-- 4. 被举报申诉（资料 + 评论） -->
+        <template v-else-if="activeSection === 'appeals'">
+          <MCard variant="outlined" padding="lg" class="space-y-4">
+            <div class="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 class="typescale-title-lg text-on-surface">被举报记录与申诉</h2>
+                <p class="mt-0.5 typescale-body-sm text-on-surface-variant">
+                  查看你的文件或评论收到的举报记录；若存在误判或已核实合规，可附加申诉标签与说明，管理员审核时将同步查看。
+                </p>
+              </div>
+              <div class="flex flex-wrap items-center gap-2">
+                <MSegmentedButton
+                  v-model="appealTypeFilter"
+                  :items="[
+                    { value: 'all', label: `全部 (${myReports.length})` },
+                    { value: 'material', label: `文件 (${myReports.filter((r) => r.target_type === 'material').length})` },
+                    { value: 'comment', label: `评论 (${myReports.filter((r) => r.target_type === 'comment').length})` },
+                  ]"
+                  density="compact"
+                  aria-label="被举报类型筛选"
+                />
+                <MButton variant="text" size="s" icon="refresh" :loading="reportsLoading" @click="loadMyReports">
+                  刷新
+                </MButton>
+              </div>
+            </div>
+
+            <MBanner v-if="reportsError" tone="error" title="加载失败">
+              {{ reportsError }}
+            </MBanner>
+
+            <div v-else-if="reportsLoading && myReports.length === 0" class="flex flex-col items-center py-12 gap-2">
+              <MLoadingIndicator :size="40" label="加载举报记录中" />
+              <p class="typescale-body-sm text-on-surface-variant">正在加载被举报记录...</p>
+            </div>
+
+            <MEmptyState
+              v-else-if="filteredMyReports.length === 0"
+              icon="verified"
+              title="暂无被举报记录"
+              description="你上传的文件和发表的评论目前没有任何举报记录"
+            />
+
+            <div v-else class="space-y-3">
+              <div
+                v-for="rep in filteredMyReports"
+                :key="rep.id"
+                class="space-y-2.5 rounded-2xl border border-outline-variant/60 bg-surface-container-low p-4"
+              >
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <div class="flex flex-wrap items-center gap-1.5">
+                    <MTag
+                      :label="rep.target_type === 'comment' ? '评论被举报' : '文件被举报'"
+                      :tone="rep.target_type === 'comment' ? 'tertiary' : 'primary'"
+                    />
+                    <MStatusPill :meta="resolveReportStatus(rep.status)" />
+                    <MTag
+                      v-if="rep.appeal_status && APPEAL_STATUS_META[rep.appeal_status]"
+                      :label="APPEAL_STATUS_META[rep.appeal_status]!.label"
+                      :tone="APPEAL_STATUS_META[rep.appeal_status]!.tone"
+                    />
+                  </div>
+                  <span class="typescale-label-sm text-on-surface-variant">
+                    {{ formatDateTime(rep.created_at) }}
+                  </span>
+                </div>
+
+                <div class="rounded-xl bg-surface-container px-3 py-2.5">
+                  <template v-if="rep.target_type === 'comment'">
+                    <p class="whitespace-pre-wrap break-words typescale-body-md text-on-surface">
+                      {{ rep.comment_content || `评论 #${rep.comment_id}` }}
+                    </p>
+                    <p class="mt-1 typescale-body-sm text-on-surface-variant">
+                      所在资料：{{ rep.material_title || `#${rep.material_id}` }}
+                      <template v-if="rep.material_course"> · {{ rep.material_course }}</template>
+                    </p>
+                  </template>
+                  <template v-else>
+                    <p class="typescale-title-sm text-on-surface">
+                      {{ rep.material_title || `资料 #${rep.material_id}` }}
+                    </p>
+                    <p class="mt-0.5 typescale-body-sm text-on-surface-variant">
+                      {{ [rep.material_major, rep.material_course].filter(Boolean).join(' · ') }}
+                    </p>
+                  </template>
+                </div>
+
+                <div class="space-y-1 typescale-body-sm text-on-surface-variant">
+                  <p>
+                    <span class="font-medium text-on-surface">举报原因：</span>
+                    {{ REPORT_REASON_LABELS[rep.reason_type] ?? rep.reason_type }}
+                    <template v-if="rep.detail">（{{ rep.detail }}）</template>
+                  </p>
+                  <p v-if="rep.admin_note">
+                    <span class="font-medium text-on-surface">处理意见：</span>
+                    {{ rep.admin_note }}
+                  </p>
+                </div>
+
+                <div
+                  v-if="rep.appeal_tag || rep.appeal_detail"
+                  class="space-y-1 rounded-xl border border-primary/35 bg-primary-container/20 px-3 py-2.5 typescale-body-sm"
+                >
+                  <div class="flex flex-wrap items-center gap-1.5">
+                    <span class="font-medium text-on-surface">我的申诉：</span>
+                    <MTag v-if="rep.appeal_tag" :label="rep.appeal_tag" tone="secondary" />
+                  </div>
+                  <p class="whitespace-pre-wrap break-words text-on-surface">
+                    {{ rep.appeal_detail }}
+                  </p>
+                  <p v-if="rep.appeal_note" class="text-on-surface-variant">
+                    管理员复核回复：{{ rep.appeal_note }}
+                  </p>
+                </div>
+
+                <div v-if="rep.can_appeal" class="flex justify-end">
+                  <MButton
+                    variant="tonal"
+                    size="s"
+                    icon="edit"
+                    @click="openAppealDialog(rep)"
+                  >
+                    {{ rep.appeal_status === 'pending' ? '修改申诉' : '发起申诉' }}
+                  </MButton>
+                </div>
+              </div>
+            </div>
+          </MCard>
+
+          <MDialog
+            :open="!!appealTarget"
+            title="提交被举报申诉"
+            icon="flag"
+            @update:open="!$event && (appealTarget = null)"
+          >
+            <div v-if="appealTarget" class="space-y-4">
+              <div class="rounded-xl bg-surface-container-low p-3.5 typescale-body-sm">
+                <p class="font-medium text-on-surface">
+                  {{ appealTarget.target_type === 'comment' ? '被举报评论' : '被举报文件' }}：
+                  {{ appealTarget.target_type === 'comment' ? (appealTarget.comment_content || `#${appealTarget.comment_id}`) : (appealTarget.material_title || `#${appealTarget.material_id}`) }}
+                </p>
+                <p class="mt-1 text-on-surface-variant">
+                  举报原因：{{ REPORT_REASON_LABELS[appealTarget.reason_type] ?? appealTarget.reason_type }}
+                </p>
+              </div>
+
+              <div class="space-y-2">
+                <span class="block typescale-label-lg text-on-surface">选择申诉标签</span>
+                <div class="flex flex-wrap gap-1.5">
+                  <MChip
+                    v-for="tag in APPEAL_TAG_PRESETS"
+                    :key="tag"
+                    variant="filter"
+                    :label="tag"
+                    :selected="appealTag === tag"
+                    @update:selected="appealTag = tag"
+                  />
+                </div>
+                <MTextField
+                  v-model="appealTag"
+                  label="或自定义申诉标签"
+                  placeholder="2 到 32 个字符，如：内容合规无误"
+                  :maxlength="32"
+                />
+              </div>
+
+              <MTextarea
+                v-model="appealDetail"
+                label="申诉详细说明"
+                :rows="4"
+                required
+                placeholder="请说明理由、来源或依据（至少 5 个字符），管理员审核举报时将直接查看..."
+              />
+
+              <MBanner v-if="appealFormError" tone="error">{{ appealFormError }}</MBanner>
+            </div>
+
+            <template #actions>
+              <MButton variant="text" @click="appealTarget = null">取消</MButton>
+              <MButton variant="filled" icon="check" :loading="appealSubmitting" @click="submitAppeal">
+                提交申诉
+              </MButton>
+            </template>
+          </MDialog>
+        </template>
+
+        <!-- 5. 账号安全与密码 -->
         <MCard v-else variant="outlined" padding="lg">
           <div class="flex flex-wrap items-center justify-between gap-3">
             <div class="space-y-1">
