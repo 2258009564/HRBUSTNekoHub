@@ -459,40 +459,11 @@ onMounted(async () => {
       <aside aria-label="个人资料导航" class="space-y-4 md:sticky md:top-20">
         <MCard variant="elevated" padding="md">
           <div class="flex items-center gap-3.5">
-            <div class="flex flex-col items-center gap-1">
-              <MAvatar
-                :src="resolveApiUrl(auth.user.avatar_url)"
-                :name="auth.user.nickname"
-                size="l"
-              />
-              <input
-                ref="avatarInput"
-                type="file"
-                accept="image/png,image/jpeg,image/webp"
-                class="hidden"
-                @change="handleAvatarSelected"
-              />
-              <div class="flex items-center gap-0.5">
-                <MButton
-                  variant="text"
-                  size="xs"
-                  :loading="uploadingAvatar"
-                  @click="triggerAvatarPicker"
-                >
-                  {{ auth.user.avatar_url ? '换头像' : '设头像' }}
-                </MButton>
-                <MButton
-                  v-if="auth.user.avatar_url"
-                  variant="text"
-                  size="xs"
-                  tone="error"
-                  :loading="removingAvatar"
-                  @click="removeAvatar"
-                >
-                  移除
-                </MButton>
-              </div>
-            </div>
+            <MAvatar
+              :src="resolveApiUrl(auth.user.avatar_url)"
+              :name="auth.user.nickname"
+              size="l"
+            />
 
             <div class="min-w-0 flex-1 space-y-1">
               <h2 class="truncate typescale-title-md font-semibold text-on-surface">
@@ -664,6 +635,47 @@ onMounted(async () => {
           >
             请补充你所在的学院、专业和年级，方便快速上传与浏览资料。
           </MBanner>
+
+          <div class="mt-5 flex flex-wrap items-center gap-4 rounded-2xl bg-surface-container-low p-4">
+            <MAvatar
+              :src="resolveApiUrl(auth.user.avatar_url)"
+              :name="auth.user.nickname"
+              size="l"
+            />
+            <div class="min-w-0 flex-1 space-y-1">
+              <p class="typescale-label-lg text-on-surface">个人头像</p>
+              <p class="typescale-body-sm text-on-surface-variant">
+                支持 PNG、JPG 或 WebP 格式，文件大小 5MB 以内
+              </p>
+            </div>
+            <input
+              ref="avatarInput"
+              type="file"
+              accept="image/png,image/jpeg,image/webp"
+              class="hidden"
+              @change="handleAvatarSelected"
+            />
+            <div class="flex items-center gap-2">
+              <MButton
+                variant="tonal"
+                size="s"
+                :loading="uploadingAvatar"
+                @click="triggerAvatarPicker"
+              >
+                {{ auth.user.avatar_url ? '更换头像' : '上传头像' }}
+              </MButton>
+              <MButton
+                v-if="auth.user.avatar_url"
+                variant="text"
+                size="s"
+                tone="error"
+                :loading="removingAvatar"
+                @click="removeAvatar"
+              >
+                移除
+              </MButton>
+            </div>
+          </div>
 
           <form aria-labelledby="profile-settings-heading" class="mt-5 space-y-4" @submit.prevent="saveProfile">
             <MTextField

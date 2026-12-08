@@ -82,7 +82,7 @@ onMounted(() => {
           class="h-9 w-9 shrink-0 rounded-xl object-cover"
         />
         <span class="truncate font-neko text-[20px] leading-none pb-0.5 text-primary">
-          理工猫娘聚集地
+          喵喵枢纽
         </span>
       </RouterLink>
     </div>

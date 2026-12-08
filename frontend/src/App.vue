@@ -373,7 +373,7 @@ onMounted(async () => {
               class="h-8 w-8 shrink-0 rounded-xl object-cover sm:h-9 sm:w-9"
             />
             <span class="truncate font-neko text-[18px] leading-none pb-0.5 text-primary sm:text-[20px]">
-              理工猫娘聚集地
+              喵喵枢纽
             </span>
           </RouterLink>
 
@@ -390,7 +390,7 @@ onMounted(async () => {
                   class="h-8 w-8 shrink-0 rounded-xl object-cover"
                 />
                 <span class="truncate font-neko text-[15px] leading-none pb-0.5 text-primary sm:text-[18px]">
-                  理工猫娘聚集地
+                  喵喵枢纽
                 </span>
               </RouterLink>
             </span>
@@ -696,7 +696,7 @@ onMounted(async () => {
           showSidebar && !catalog.sidebarCollapsed ? 'md:hidden' : '',
         ]"
       >
-        理工猫娘聚集地 · 哈尔滨理工大学同学互助资料共享平台
+        喵喵枢纽 · 哈尔滨理工大学同学互助资料共享平台
       </footer>
     </div>
 
@@ -713,7 +713,7 @@ onMounted(async () => {
             class="h-9 w-9 shrink-0 rounded-xl object-cover"
           />
           <span class="truncate font-neko text-[20px] leading-none pb-0.5 text-primary">
-            理工猫娘聚集地
+            喵喵枢纽
           </span>
         </RouterLink>
       </template>
