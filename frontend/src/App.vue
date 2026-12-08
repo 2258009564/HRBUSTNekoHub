@@ -72,7 +72,7 @@ async function handleOpenUpload() {
     snackbar.show(
       auth.user?.is_banned
         ? '你的账号已被禁言，无法上传资料，但仍可正常下载'
-        : '上传资料需要先完成账号认证，请联系管理员为你认证',
+        : '上传资料需要先完成校园身份认证，请前往个人资料页完成认证',
     )
     return
   }

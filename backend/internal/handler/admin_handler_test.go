@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"hrbust-nekohub/internal/middleware"
 	"hrbust-nekohub/internal/model"
+	"hrbust-nekohub/internal/verification"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -52,7 +53,7 @@ func TestParseListParams(t *testing.T) {
 }
 
 func TestAdminHandlerValidation(t *testing.T) {
-	h := NewAdminHandler(nil, nil)
+	h := NewAdminHandler(nil, nil, nil)
 	r := gin.New()
 	r.Use(func(c *gin.Context) {
 		c.Set(middleware.ContextUserKey, &model.User{ID: 1, Role: model.RoleAdmin})
@@ -94,5 +95,64 @@ func TestAdminHandlerValidation(t *testing.T) {
 				t.Fatalf("status = %d, want 400 (body=%s)", w.Code, w.Body.String())
 			}
 		})
+	}
+}
+
+func TestAdminSetUserVerifiedUnifiedChain(t *testing.T) {
+	db := setupHandlerTestDB(t)
+	svc := verification.NewService(db, "admin-test-salt", nil)
+	h := NewAdminHandler(db, nil, svc)
+
+	u1 := model.User{Email: "s1@qq.com", PasswordHash: "x", Nickname: "学生1", Role: model.RoleUser}
+	u2 := model.User{Email: "s2@qq.com", PasswordHash: "x", Nickname: "学生2", Role: model.RoleUser}
+	adminUser := model.User{Email: "adm@qq.com", PasswordHash: "x", Nickname: "副管", Role: model.RoleAdmin}
+	for _, u := range []*model.User{&u1, &u2, &adminUser} {
+		if err := db.Create(u).Error; err != nil {
+			t.Fatalf("create user failed: %v", err)
+		}
+	}
+
+	r := gin.New()
+	r.Use(func(c *gin.Context) {
+		c.Set(middleware.ContextUserKey, &model.User{ID: 999, Role: model.RoleAdmin})
+		c.Next()
+	})
+	r.PATCH("/users/:id/verify", h.SetUserVerified)
+
+	doPatch := func(path, body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPatch, path, bytes.NewBufferString(body))
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		return w
+	}
+
+	// Regular user without student_id and without exempt must return 400.
+	if w := doPatch("/users/1/verify", `{"is_verified":true}`); w.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 when student_id missing, got %d (%s)", w.Code, w.Body.String())
+	}
+
+	// Manual verify with student_id binds hash and method="manual".
+	if w := doPatch("/users/1/verify", `{"is_verified":true,"student_id":"2023010101"}`); w.Code != http.StatusOK {
+		t.Fatalf("expected 200 on manual student verify, got %d (%s)", w.Code, w.Body.String())
+	}
+
+	// Duplicate student_id on u2 returns 409.
+	if w := doPatch("/users/2/verify", `{"is_verified":true,"student_id":"2023010101"}`); w.Code != http.StatusConflict {
+		t.Fatalf("expected 409 on duplicate student_id, got %d (%s)", w.Code, w.Body.String())
+	}
+
+	// Ban u1 -> revoking verification must return 409 and keep student_id_hash locked.
+	db.Model(&model.User{}).Where("id = ?", u1.ID).Update("is_banned", true)
+	if w := doPatch("/users/1/verify", `{"is_verified":false}`); w.Code != http.StatusConflict {
+		t.Fatalf("expected 409 revoking banned user, got %d (%s)", w.Code, w.Body.String())
+	}
+
+	// Exempt verify on u2 succeeds without student ID, and admin user can verify without student_id.
+	if w := doPatch("/users/2/verify", `{"is_verified":true,"exempt":true}`); w.Code != http.StatusOK {
+		t.Fatalf("expected 200 on exempt verify, got %d (%s)", w.Code, w.Body.String())
+	}
+	if w := doPatch("/users/3/verify", `{"is_verified":true}`); w.Code != http.StatusOK {
+		t.Fatalf("expected 200 on admin verify without student_id, got %d (%s)", w.Code, w.Body.String())
 	}
 }

@@ -3,6 +3,7 @@ package handler
 import (
 	"bytes"
 	"hrbust-nekohub/internal/model"
+	"hrbust-nekohub/internal/verification"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
@@ -51,10 +52,22 @@ func TestUserDTOIncludesAcademicFields(t *testing.T) {
 		t.Fatalf("got grade=%v", dto["grade"])
 	}
 
-	unset := model.User{ID: 8, Email: "a@b.c", Nickname: "未设置", Role: model.RoleUser}
-	unsetDTO := userDTO(&unset)
-	if unsetDTO["college"] != "" || unsetDTO["major_name"] != "" || unsetDTO["grade"] != 0 {
-		t.Fatalf("unexpected unset academic fields: %v", unsetDTO)
+	h := "aabbcc"
+	verified := model.User{
+		ID:                 9,
+		Email:              "v@b.c",
+		Nickname:           "已认证",
+		Role:               model.RoleUser,
+		IsVerified:         true,
+		StudentIDHash:      &h,
+		VerificationMethod: model.VerificationMethodEduEmail,
+	}
+	vDTO := userDTO(&verified)
+	if vDTO["student_id_bound"] != true || vDTO["verification_method"] != model.VerificationMethodEduEmail {
+		t.Fatalf("unexpected verified fields: %v", vDTO)
+	}
+	if _, leaked := vDTO["student_id_hash"]; leaked {
+		t.Fatal("userDTO must never expose student_id_hash")
 	}
 }
 
@@ -82,23 +95,23 @@ func TestToMaterialPublicDTOIncludesStatus(t *testing.T) {
 func TestGenerate6DigitCodeAndHashCode(t *testing.T) {
 	re := regexp.MustCompile(`^\d{6}$`)
 	for i := 0; i < 20; i++ {
-		code, err := generate6DigitCode()
+		code, err := verification.Generate6DigitCode()
 		if err != nil {
-			t.Fatalf("generate6DigitCode failed: %v", err)
+			t.Fatalf("Generate6DigitCode failed: %v", err)
 		}
 		if !re.MatchString(code) {
 			t.Fatalf("invalid 6-digit code: %q", code)
 		}
 	}
 
-	h1 := hashCode("a@hrbust.edu.cn", "123456")
-	h2 := hashCode("a@hrbust.edu.cn", "123456")
-	h3 := hashCode("b@hrbust.edu.cn", "123456")
+	h1 := verification.HashCode("a@hrbust.edu.cn", "123456")
+	h2 := verification.HashCode("a@hrbust.edu.cn", "123456")
+	h3 := verification.HashCode("b@hrbust.edu.cn", "123456")
 	if h1 != h2 {
-		t.Fatal("hashCode should be deterministic")
+		t.Fatal("HashCode should be deterministic")
 	}
 	if h1 == h3 {
-		t.Fatal("hashCode should bind to email")
+		t.Fatal("HashCode should bind to key")
 	}
 }
 

@@ -1,17 +1,13 @@
 package handler
 
 import (
-	"crypto/rand"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
-	"fmt"
 	"hrbust-nekohub/internal/config"
 	"hrbust-nekohub/internal/middleware"
 	"hrbust-nekohub/internal/model"
 	"hrbust-nekohub/internal/pkg/jwtutil"
 	"hrbust-nekohub/internal/pkg/mailer"
-	"math/big"
+	"hrbust-nekohub/internal/verification"
 	"net/http"
 	"net/mail"
 	"strings"
@@ -54,15 +50,15 @@ func (h *AuthHandler) SendCode(c *gin.Context) {
 		return
 	}
 
-	// 60-second rate limit per email
+	// 60-second rate limit per email for registration codes
 	var recent model.EmailCode
-	if err := h.db.Where("email = ? AND created_at > ?", email, time.Now().Add(-60*time.Second)).
+	if err := h.db.Where("email = ? AND purpose = ? AND created_at > ?", email, model.EmailCodePurposeRegister, time.Now().Add(-60*time.Second)).
 		Order("created_at DESC").First(&recent).Error; err == nil {
 		c.JSON(http.StatusTooManyRequests, gin.H{"error": "发送过于频繁，请 60 秒后再试"})
 		return
 	}
 
-	code, err := generate6DigitCode()
+	code, err := verification.Generate6DigitCode()
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "生成验证码失败"})
 		return
@@ -80,8 +76,8 @@ func (h *AuthHandler) SendCode(c *gin.Context) {
 
 	record := model.EmailCode{
 		Email:     email,
-		CodeHash:  hashCode(email, code),
-		Purpose:   "register",
+		CodeHash:  verification.HashCode(email, code),
+		Purpose:   model.EmailCodePurposeRegister,
 		ExpiresAt: time.Now().Add(10 * time.Minute),
 	}
 	if err := h.db.Create(&record).Error; err != nil {
@@ -158,13 +154,13 @@ func (h *AuthHandler) Register(c *gin.Context) {
 	}
 
 	var emailCode model.EmailCode
-	err := h.db.Where("email = ? AND purpose = ? AND used = ? AND expires_at > ?", email, "register", false, time.Now()).
+	err := h.db.Where("email = ? AND purpose = ? AND used = ? AND expires_at > ?", email, model.EmailCodePurposeRegister, false, time.Now()).
 		Order("created_at DESC").First(&emailCode).Error
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "验证码无效或已过期，请重新获取"})
 		return
 	}
-	if emailCode.CodeHash != hashCode(email, code) {
+	if emailCode.CodeHash != verification.HashCode(email, code) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "验证码错误"})
 		return
 	}
@@ -364,32 +360,23 @@ func userDTO(u *model.User) gin.H {
 		college = u.Major.College
 		majorName = u.Major.Name
 	}
+	studentIDBound := u.StudentIDHash != nil && *u.StudentIDHash != ""
 	return gin.H{
-		"id":          u.ID,
-		"email":       u.Email,
-		"nickname":    u.Nickname,
-		"major_id":    u.MajorID,
-		"college":     college,
-		"major_name":  majorName,
-		"grade":       u.Grade,
-		"role":        u.Role,
-		"is_verified": u.IsVerified,
-		"is_banned":   u.IsBanned,
-		"badge":       u.BadgeKind(),
-		"badge_label": u.BadgeLabel(),
-		"created_at":  u.CreatedAt,
+		"id":                  u.ID,
+		"email":               u.Email,
+		"nickname":            u.Nickname,
+		"major_id":            u.MajorID,
+		"college":             college,
+		"major_name":          majorName,
+		"grade":               u.Grade,
+		"role":                u.Role,
+		"is_verified":         u.IsVerified,
+		"verification_method": u.VerificationMethod,
+		"verified_at":         u.VerifiedAt,
+		"student_id_bound":    studentIDBound,
+		"is_banned":           u.IsBanned,
+		"badge":               u.BadgeKind(),
+		"badge_label":         u.BadgeLabel(),
+		"created_at":          u.CreatedAt,
 	}
-}
-
-func generate6DigitCode() (string, error) {
-	n, err := rand.Int(rand.Reader, big.NewInt(1000000))
-	if err != nil {
-		return "", err
-	}
-	return fmt.Sprintf("%06d", n.Int64()), nil
-}
-
-func hashCode(email, code string) string {
-	sum := sha256.Sum256([]byte(email + ":" + code))
-	return hex.EncodeToString(sum[:])
 }

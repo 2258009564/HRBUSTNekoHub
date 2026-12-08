@@ -1,4 +1,5 @@
 export type BadgeKind = 'verified' | 'verified_banned' | 'banned' | 'none'
+export type VerificationMethod = 'edu_email' | 'sso' | 'manual' | ''
 
 export interface User {
   id: number
@@ -6,6 +7,9 @@ export interface User {
   nickname: string
   role: 'user' | 'admin'
   is_verified: boolean
+  verification_method?: VerificationMethod
+  verified_at?: string | null
+  student_id_bound?: boolean
   is_banned: boolean
   /** 后端新增的徽章枚举；缺失时前端按 badge_label 兜底 */
   badge?: BadgeKind

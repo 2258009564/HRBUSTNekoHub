@@ -19,6 +19,7 @@
 
 ### 3. 账号体系与分级权限
 - **邮箱验证码注册与 JWT 认证**：支持基于 SMTP TLS（默认适配 QQ 邮箱 `smtp.qq.com:465`）发送 6 位注册验证码（10 分钟有效、60 秒防刷限制），配合 `JWT` 完成会话鉴权。
+- **统一校园身份认证与学号防滥用**：抽象 `VerificationProvider` 与统一落库链路（`VerifyUserWithStudentID`），首批支持 `@stu.hrbust.edu.cn` 校内邮箱自助验证码认证并预留统一身份认证（`sso`）与管理员核验（`manual`）渠道；所有渠道统一以 `HMAC-SHA256` 加盐哈希保存 `student_id_hash` 并锁定封禁账号学号，数据库不保存明文学号与明文校内邮箱。
 - **细粒度状态与权限隔离**：支持 `verified`、`verified_banned`、`banned`、`none` 状态徽章：
   - **游客**：浏览公开目录与资料详情。
   - **登录用户（含被禁言用户）**：下载资料、提交举报、管理个人资料与自己上传的资料。
@@ -117,6 +118,7 @@ Copy-Item .env.example .env
 | `POSTGRES_USER` / `POSTGRES_PASSWORD` / `POSTGRES_DB` | `nekohub` | PostgreSQL 账号、密码与库名 |
 | `APP_PORT` / `APP_ENV` | `8080` / `development` | 后端监听端口与运行模式（`production` 启用 Gin Release 模式） |
 | `JWT_SECRET` | — | JWT 签名密钥，**生产环境务必替换为高强度随机字符串** |
+| `STUDENT_ID_HASH_SALT` | — | 学号加盐哈希（`HMAC-SHA256`）服务端密钥，**生产环境必填且禁止使用默认值** |
 | `CORS_ALLOW_ORIGINS` | `http://localhost:5173,...` | 逗号分隔的允许跨域来源列表 |
 | `ADMIN_EMAIL` / `ADMIN_PASSWORD` / `ADMIN_NICKNAME` | `admin@hrbust-nekohub.local` | 首次启动幂等创建的管理员账号，**生产环境务必修改密码** |
 | `SMTP_HOST` / `SMTP_PORT` / `SMTP_USE_TLS` | `smtp.qq.com` / `465` / `true` | 注册邮箱验证码 SMTP 配置 |
@@ -227,7 +229,7 @@ go test ./...
 | **健康检查** | 公开 | `GET /api/health` |
 | **公开目录** | 公开 | `GET /api/majors`、`GET /api/courses`、`GET /api/materials`、`GET /api/materials/:id` |
 | **账号认证** | 公开 | `POST /api/auth/send-code`、`POST /api/auth/register`、`POST /api/auth/login` |
-| **登录用户** | 已登录（含禁言） | `GET /api/auth/me`、`PATCH /api/auth/profile`、`GET /api/my/materials`、`DELETE /api/materials/:id`、`POST /api/materials/:id/download`、`POST /api/materials/:id/report` |
+| **登录用户** | 已登录（含禁言） | `GET /api/auth/me`、`PATCH /api/auth/profile`、`GET /api/auth/verification/methods`、`POST /api/auth/verification/edu/send-code`、`POST /api/auth/verification/verify`、`GET /api/my/materials`、`DELETE /api/materials/:id`、`POST /api/materials/:id/download`、`POST /api/materials/:id/report` |
 | **资料贡献** | 已认证且未禁言 | `POST /api/majors`、`POST /api/courses`、`POST /api/materials/presign-upload`、`POST /api/materials/:id/confirm` |
 | **管理后台** | 管理员（`admin`） | `GET /api/admin/materials`、`DELETE /api/admin/materials/:id`、`POST /api/admin/materials/batch-delete`、`GET /api/admin/reports`、`POST /api/admin/reports/:id/resolve`、`POST /api/admin/reports/batch-resolve`、`GET /api/admin/users`、`PATCH /api/admin/users/:id/verify`、`PATCH /api/admin/users/:id/ban`、`GET/POST /api/admin/buckets`、`PATCH /api/admin/buckets/:id`、`POST /api/admin/buckets/:id/recalculate`、`POST /api/admin/courses/import` |
 

@@ -3,13 +3,16 @@ import { onMounted, ref } from 'vue'
 import { listUsers, setUserBanned, setUserVerified } from '../api/admin'
 import { usePagedList } from '../composables/usePagedList'
 import {
+  MBanner,
   MButton,
+  MCheckbox,
   MDataTable,
   MDataTableToolbar,
   MDialog,
   MPagination,
   MSearchBar,
   MStatusPill,
+  MTextField,
   useDebouncedFn,
   useSnackbar,
   type MDataTableColumn,
@@ -33,7 +36,18 @@ const confirm = ref<{
   user: User | null
   kind: 'verify' | 'ban'
   submitting: boolean
-}>({ open: false, user: null, kind: 'verify', submitting: false })
+  studentId: string
+  exempt: boolean
+  formError: string
+}>({
+  open: false,
+  user: null,
+  kind: 'verify',
+  submitting: false,
+  studentId: '',
+  exempt: false,
+  formError: '',
+})
 
 const columns: MDataTableColumn[] = [
   { key: 'nickname', label: '用户', sortable: true },
@@ -42,18 +56,58 @@ const columns: MDataTableColumn[] = [
   { key: 'created_at', label: '注册时间', sortable: true, width: '168px' },
 ]
 
+function verificationHint(user: User): string {
+  if (!user.is_verified) return ''
+  switch (user.verification_method) {
+    case 'edu_email':
+      return '校内邮箱 · 已绑学号'
+    case 'sso':
+      return '统一认证 · 已绑学号'
+    case 'manual':
+      return user.student_id_bound ? '人工核验 · 已绑学号' : '人工核验 · 无学号特批'
+    default:
+      return user.student_id_bound ? '已绑学号' : '历史特批认证'
+  }
+}
+
 function ask(user: User, kind: 'verify' | 'ban') {
-  confirm.value = { open: true, user, kind, submitting: false }
+  confirm.value = {
+    open: true,
+    user,
+    kind,
+    submitting: false,
+    studentId: '',
+    exempt: user.role === 'admin',
+    formError: '',
+  }
 }
 
 async function submit() {
   const target = confirm.value.user
   if (!target) return
+  confirm.value.formError = ''
+
+  if (confirm.value.kind === 'verify' && !target.is_verified) {
+    if (!confirm.value.exempt && !confirm.value.studentId.trim()) {
+      confirm.value.formError = '请填写学号以绑定校园身份，或勾选无学号特批'
+      return
+    }
+  }
+
   confirm.value.submitting = true
   try {
     if (confirm.value.kind === 'verify') {
-      await setUserVerified(target.id, !target.is_verified)
-      snackbar.show(target.is_verified ? '已撤销认证' : '已授予认证徽章')
+      if (target.is_verified) {
+        const res = await setUserVerified(target.id, { is_verified: false })
+        snackbar.show(res.message || '已撤销认证')
+      } else {
+        const res = await setUserVerified(target.id, {
+          is_verified: true,
+          student_id: confirm.value.exempt ? '' : confirm.value.studentId.trim(),
+          exempt: confirm.value.exempt,
+        })
+        snackbar.show(res.message || '已授予认证徽章')
+      }
     } else {
       await setUserBanned(target.id, !target.is_banned)
       snackbar.show(target.is_banned ? '已解除禁言' : '已禁言（保留下载与历史资料）')
@@ -61,7 +115,12 @@ async function submit() {
     confirm.value.open = false
     await list.refresh()
   } catch (error) {
-    snackbar.error((error as Error).message || '操作失败')
+    const msg = (error as Error).message || '操作失败'
+    if (confirm.value.kind === 'verify') {
+      confirm.value.formError = msg
+    } else {
+      snackbar.error(msg)
+    }
   } finally {
     confirm.value.submitting = false
   }
@@ -104,7 +163,12 @@ onMounted(() => list.load())
       </template>
 
       <template #cell-badge_label="{ row }">
-        <MStatusPill :badge="row.badge" :label="row.badge_label" />
+        <div class="flex flex-col items-start gap-1">
+          <MStatusPill :badge="row.badge" :label="row.badge_label" />
+          <span v-if="verificationHint(row as User)" class="typescale-label-sm text-on-surface-variant">
+            {{ verificationHint(row as User) }}
+          </span>
+        </div>
       </template>
 
       <template #cell-created_at="{ row }">{{ formatDateTime(row.created_at) }}</template>
@@ -115,9 +179,11 @@ onMounted(() => list.load())
             variant="text"
             size="s"
             :icon="row.is_verified ? 'remove_moderator' : 'verified'"
+            :disabled="Boolean(row.is_banned)"
+            :title="row.is_banned ? '已封禁账号认证状态与学号已锁定' : undefined"
             @click="ask(row as User, 'verify')"
           >
-            {{ row.is_verified ? '撤销认证' : '手动认证' }}
+            {{ row.is_verified ? (row.is_banned ? '封禁锁定' : '撤销认证') : '手动认证' }}
           </MButton>
           <MButton
             v-if="row.role !== 'admin'"
@@ -145,16 +211,37 @@ onMounted(() => list.load())
       :title="confirm.kind === 'verify' ? (confirm.user?.is_verified ? '撤销认证' : '授予认证') : confirm.user?.is_banned ? '解除禁言' : '禁言封号'"
       :icon="confirm.kind === 'verify' ? 'verified' : 'block'"
     >
-      <p v-if="confirm.user">
-        确认对 <strong>{{ confirm.user.nickname }}</strong>（{{ confirm.user.email }}）执行
-        <template v-if="confirm.kind === 'verify'">
-          {{ confirm.user.is_verified ? '撤销认证徽章（将无法上传资料）' : '授予认证徽章（可上传资料）' }}
+      <div v-if="confirm.user" class="space-y-4">
+        <p>
+          确认对 <strong>{{ confirm.user.nickname }}</strong>（{{ confirm.user.email }}）执行
+          <template v-if="confirm.kind === 'verify'">
+            {{ confirm.user.is_verified ? '撤销认证徽章（将清除未封禁账号绑定的学号摘要并收回上传权限）' : '授予校园认证徽章（解锁上传权限）' }}
+          </template>
+          <template v-else>
+            {{ confirm.user.is_banned ? '解除禁言（恢复上传权限）' : '禁言（无法上传，仍可下载；已绑定学号将保持锁定）' }}
+          </template>
+          ？
+        </p>
+
+        <template v-if="confirm.kind === 'verify' && !confirm.user.is_verified">
+          <MTextField
+            v-model="confirm.studentId"
+            label="绑定学号"
+            placeholder="8~16 位数字或字母，如 2023010101"
+            supporting-text="将通过统一认证链路计算加盐哈希并全局查重，数据库不保存明文学号"
+            :disabled="confirm.exempt"
+            :required="!confirm.exempt"
+          />
+
+          <MCheckbox
+            v-model="confirm.exempt"
+            label="无学号特批"
+            supporting-text="仅限非在校教师、特殊贡献者或管理员账号使用"
+          />
         </template>
-        <template v-else>
-          {{ confirm.user.is_banned ? '解除禁言（恢复上传权限）' : '禁言（无法上传，仍可下载）' }}
-        </template>
-        ？
-      </p>
+
+        <MBanner v-if="confirm.formError" tone="error">{{ confirm.formError }}</MBanner>
+      </div>
 
       <template #actions>
         <MButton variant="text" @click="confirm.open = false">取消</MButton>

@@ -79,3 +79,51 @@ func TestLoadS3PoolAndFallback(t *testing.T) {
 		}
 	})
 }
+
+func TestLoadStudentIDHashSalt(t *testing.T) {
+	t.Run("development falls back to default salt", func(t *testing.T) {
+		t.Setenv("APP_ENV", "development")
+		t.Setenv("STUDENT_ID_HASH_SALT", "")
+		cfg, err := Load()
+		if err != nil {
+			t.Fatalf("Load failed: %v", err)
+		}
+		if cfg.StudentIDHashSalt != defaultDevStudentIDHashSalt {
+			t.Fatalf("StudentIDHashSalt = %q, want %q", cfg.StudentIDHashSalt, defaultDevStudentIDHashSalt)
+		}
+	})
+
+	t.Run("explicit salt is trimmed and preserved", func(t *testing.T) {
+		t.Setenv("APP_ENV", "development")
+		t.Setenv("STUDENT_ID_HASH_SALT", "  custom-salt-123  ")
+		cfg, err := Load()
+		if err != nil {
+			t.Fatalf("Load failed: %v", err)
+		}
+		if cfg.StudentIDHashSalt != "custom-salt-123" {
+			t.Fatalf("StudentIDHashSalt = %q, want custom-salt-123", cfg.StudentIDHashSalt)
+		}
+	})
+
+	t.Run("production rejects missing or default salt", func(t *testing.T) {
+		t.Setenv("APP_ENV", "production")
+		t.Setenv("STUDENT_ID_HASH_SALT", "")
+		if _, err := Load(); err == nil {
+			t.Fatal("expected error when STUDENT_ID_HASH_SALT is empty in production")
+		}
+
+		t.Setenv("STUDENT_ID_HASH_SALT", defaultDevStudentIDHashSalt)
+		if _, err := Load(); err == nil {
+			t.Fatal("expected error when STUDENT_ID_HASH_SALT uses dev default in production")
+		}
+
+		t.Setenv("STUDENT_ID_HASH_SALT", "prod-strong-random-secret-key")
+		cfg, err := Load()
+		if err != nil {
+			t.Fatalf("Load failed in production with valid salt: %v", err)
+		}
+		if cfg.StudentIDHashSalt != "prod-strong-random-secret-key" {
+			t.Fatalf("StudentIDHashSalt = %q", cfg.StudentIDHashSalt)
+		}
+	})
+}

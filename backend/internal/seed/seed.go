@@ -216,12 +216,13 @@ func seedAdmin(db *gorm.DB, cfg *config.Config) error {
 	}
 	now := time.Now()
 	admin := model.User{
-		Email:        cfg.AdminEmail,
-		PasswordHash: string(hash),
-		Nickname:     cfg.AdminNickname,
-		Role:         model.RoleAdmin,
-		IsVerified:   true,
-		VerifiedAt:   &now,
+		Email:              cfg.AdminEmail,
+		PasswordHash:       string(hash),
+		Nickname:           cfg.AdminNickname,
+		Role:               model.RoleAdmin,
+		IsVerified:         true,
+		VerifiedAt:         &now,
+		VerificationMethod: model.VerificationMethodManual,
 	}
 	return db.Create(&admin).Error
 }
