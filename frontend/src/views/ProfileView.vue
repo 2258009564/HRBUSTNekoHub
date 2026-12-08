@@ -32,7 +32,8 @@ import {
   listColleges,
   studentSelectableMajors,
 } from '../utils/catalog'
-import { formatDateTime, gradeLabel } from '../utils/format'
+import { formatBytes, formatDateTime, gradeLabel } from '../utils/format'
+import { compressAvatarImage } from '../utils/imageCompress'
 
 const route = useRoute()
 const router = useRouter()
@@ -159,22 +160,14 @@ function triggerAvatarPicker() {
 
 async function handleAvatarSelected(event: Event) {
   const input = event.target as HTMLInputElement
-  const file = input.files?.[0]
+  const rawFile = input.files?.[0]
   input.value = ''
-  if (!file) return
-
-  const allowedTypes = ['image/png', 'image/jpeg', 'image/webp']
-  if (!allowedTypes.includes(file.type)) {
-    snackbar.error('仅支持 PNG、JPG 或 WebP 格式图片')
-    return
-  }
-  if (file.size <= 0 || file.size > 5 * 1024 * 1024) {
-    snackbar.error('头像文件大小需在 5MB 以内')
-    return
-  }
+  if (!rawFile) return
 
   uploadingAvatar.value = true
   try {
+    const { file, originalSize, compressedSize, wasCompressed } = await compressAvatarImage(rawFile)
+
     const presign = await apiRequest<{
       upload_url: string
       bucket_id: string
@@ -205,7 +198,11 @@ async function handleAvatarSelected(event: Event) {
       }),
     })
     auth.setUser(confirmed.user)
-    snackbar.show(confirmed.message || '头像已更新')
+    if (wasCompressed) {
+      snackbar.show(`头像已压缩并更新（${formatBytes(originalSize)} → ${formatBytes(compressedSize)}）`)
+    } else {
+      snackbar.show(confirmed.message || '头像已更新')
+    }
   } catch (e) {
     snackbar.error((e as Error).message || '头像上传失败')
   } finally {
@@ -735,7 +732,7 @@ onMounted(async () => {
             <div class="min-w-0 flex-1 space-y-1">
               <p class="typescale-label-lg text-on-surface">个人头像</p>
               <p class="typescale-body-sm text-on-surface-variant">
-                支持 PNG、JPG 或 WebP 格式，文件大小 5MB 以内
+                支持 PNG、JPG 或 WebP 格式（原图 20MB 以内），上传前将自动裁剪压缩
               </p>
             </div>
             <input
