@@ -1,14 +1,15 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { RouterLink } from 'vue-router'
+import type { IconName } from '../icons'
 import { STATE_LAYER } from '../tones'
 import MIcon from './MIcon.vue'
 
 const props = withDefaults(
   defineProps<{
     lines?: 1 | 2 | 3
-    leadingIcon?: string
-    trailingIcon?: string
+    leadingIcon?: IconName
+    trailingIcon?: IconName
     trailingText?: string
     selected?: boolean
     disabled?: boolean

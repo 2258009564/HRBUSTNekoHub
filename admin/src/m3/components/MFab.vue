@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import type { IconName } from '../icons'
 import { STATE_LAYER } from '../tones'
 import MIcon from './MIcon.vue'
 
@@ -8,7 +9,7 @@ export type MFabVariant = 'primary' | 'surface' | 'secondary' | 'tertiary'
 
 const props = withDefaults(
   defineProps<{
-    icon: string
+    icon: IconName
     label?: string
     size?: MFabSize
     variant?: MFabVariant

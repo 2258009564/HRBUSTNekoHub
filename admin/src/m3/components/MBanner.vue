@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import type { IconName } from '../icons'
 import { TONE_CONTAINER, type Tone } from '../tones'
 import type { MBannerTone } from '../types'
 import MIcon from './MIcon.vue'
@@ -7,7 +8,7 @@ import MIcon from './MIcon.vue'
 const props = withDefaults(
   defineProps<{
     tone?: MBannerTone
-    icon?: string
+    icon?: IconName
     title?: string
   }>(),
   { tone: 'info' },
@@ -21,7 +22,7 @@ const TONE: Record<MBannerTone, Tone> = {
   neutral: 'neutral',
 }
 
-const DEFAULT_ICON: Record<MBannerTone, string> = {
+const DEFAULT_ICON: Record<MBannerTone, IconName> = {
   info: 'info',
   warning: 'warning',
   error: 'error',

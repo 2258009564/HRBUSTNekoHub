@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import type { IconName } from '../icons'
 import { STATE_LAYER } from '../tones'
 import type { MChipVariant } from '../types'
 import MIcon from './MIcon.vue'
@@ -8,7 +9,7 @@ const props = withDefaults(
   defineProps<{
     label?: string
     variant?: MChipVariant
-    icon?: string
+    icon?: IconName
     selected?: boolean
     removable?: boolean
     disabled?: boolean

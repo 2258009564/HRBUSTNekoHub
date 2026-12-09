@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
-import { MIcon } from '../m3'
+import { MIcon, type MNavItem } from '../m3'
 
 withDefaults(defineProps<{ inDrawer?: boolean }>(), { inDrawer: false })
 const emit = defineEmits<{ navigate: [] }>()
@@ -9,7 +9,7 @@ const emit = defineEmits<{ navigate: [] }>()
 const route = useRoute()
 const router = useRouter()
 
-const navItems = [
+const navItems: MNavItem[] = [
   { value: 'dashboard', label: '概览看板', icon: 'dashboard' },
   { value: 'reports', label: '举报审核', icon: 'flag' },
   { value: 'featured', label: '精选管理', icon: 'workspace_premium' },

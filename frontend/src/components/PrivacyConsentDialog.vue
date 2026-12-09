@@ -7,7 +7,7 @@ import {
   PRIVACY_POLICY_VERSION,
   TERMS_OF_SERVICE_SECTIONS,
 } from '../data/legal'
-import { MBanner, MButton, MDialog, MTabs, MTag, useSnackbar } from '../m3'
+import { MBanner, MButton, MDialog, MTabs, MTag, useSnackbar, type MTabItem } from '../m3'
 import { useAuthStore } from '../stores/auth'
 
 defineProps<{
@@ -22,7 +22,7 @@ const activeDoc = ref<'privacy' | 'terms'>('privacy')
 const submitting = ref(false)
 const error = ref('')
 
-const docTabs = [
+const docTabs: MTabItem[] = [
   { value: 'privacy', label: '隐私协议', icon: 'shield' },
   { value: 'terms', label: '用户协议与版权声明', icon: 'description' },
 ]

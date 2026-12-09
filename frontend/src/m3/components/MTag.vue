@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import type { IconName } from '../icons'
 import { TONE_CONTAINER, type Tone } from '../tones'
 import MIcon from './MIcon.vue'
 
@@ -6,7 +7,7 @@ const props = withDefaults(
   defineProps<{
     label?: string
     tone?: Tone
-    icon?: string
+    icon?: IconName
   }>(),
   { tone: 'neutral' },
 )

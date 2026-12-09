@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
+import type { IconName } from '../icons'
 import type { MDialogSize } from '../types'
 import MIcon from './MIcon.vue'
 import MIconButton from './MIconButton.vue'
@@ -11,7 +12,7 @@ const props = withDefaults(
     size?: MDialogSize
     dismissible?: boolean
     showClose?: boolean
-    icon?: string
+    icon?: IconName
     ariaLabel?: string
   }>(),
   { size: 'sm', dismissible: true, showClose: true },

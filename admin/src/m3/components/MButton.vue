@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import type { IconName } from '../icons'
 import { STATE_LAYER } from '../tones'
 import type { MButtonSize, MButtonVariant } from '../types'
 import MIcon from './MIcon.vue'
@@ -10,9 +11,9 @@ const props = withDefaults(
     variant?: MButtonVariant
     size?: MButtonSize
     tone?: 'primary' | 'error' | 'neutral'
-    icon?: string
+    icon?: IconName
     iconFilled?: boolean
-    trailingIcon?: string
+    trailingIcon?: IconName
     loading?: boolean
     disabled?: boolean
     block?: boolean

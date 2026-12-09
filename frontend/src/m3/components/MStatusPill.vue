@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, useId } from 'vue'
 import { resolveBadge, type BadgeMeta } from '../badges'
-import { resolveIconPaths } from '../icons'
+import { resolveIconPaths, type IconName } from '../icons'
 import { TONE_ACCENT, TONE_CONTAINER } from '../tones'
 import MIcon from './MIcon.vue'
 
@@ -18,7 +18,7 @@ const props = withDefaults(
     role?: string | null
     isAdmin?: boolean
     iconOnly?: boolean
-    meta?: BadgeMeta | { label: string; icon: string; tone: BadgeMeta['tone'] } | null
+    meta?: BadgeMeta | { label: string; icon: IconName; tone: BadgeMeta['tone'] } | null
   }>(),
   { isAdmin: false, iconOnly: false },
 )

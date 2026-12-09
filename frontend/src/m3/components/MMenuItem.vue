@@ -1,11 +1,12 @@
 <script setup lang="ts">
+import type { IconName } from '../icons'
 import { STATE_LAYER } from '../tones'
 import MIcon from './MIcon.vue'
 
 const props = withDefaults(
   defineProps<{
     label?: string
-    icon?: string
+    icon?: IconName
     selected?: boolean
     disabled?: boolean
     destructive?: boolean

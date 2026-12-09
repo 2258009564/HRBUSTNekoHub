@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { resolveIconPaths } from '../icons'
+import { resolveIconPaths, type IconName } from '../icons'
 
 /**
  * 内联 SVG 图标组件（24x24 viewBox）。
@@ -8,16 +8,13 @@ import { resolveIconPaths } from '../icons'
  */
 const props = withDefaults(
   defineProps<{
-    name: string
+    name: IconName
     filled?: boolean
-    weight?: number
-    grade?: number
-    opsz?: number
     size?: number | string
     /** 提供后作为无障碍名称（role="img"），否则对读屏隐藏 */
     label?: string
   }>(),
-  { filled: false, weight: 400, grade: 0, opsz: 24, size: 24 },
+  { filled: false, size: 24 },
 )
 
 const dimension = computed(() =>

@@ -2,6 +2,7 @@
  * m3 组件库共享的 prop 类型与数据结构。
  * `<script setup>` 不允许 ES 导出，所以统一放这里。
  */
+import type { IconName } from './icons'
 
 /* ---------------------------------------------------------------- 变体枚举 */
 export type MButtonVariant = 'filled' | 'tonal' | 'elevated' | 'outlined' | 'text'
@@ -18,14 +19,14 @@ export type MBannerTone = 'info' | 'warning' | 'error' | 'success' | 'neutral'
 export interface MFabMenuItem {
   value: string
   label: string
-  icon: string
+  icon: IconName
   disabled?: boolean
 }
 
 export interface MSplitButtonItem {
   value: string
   label: string
-  icon?: string
+  icon?: IconName
   disabled?: boolean
   destructive?: boolean
 }
@@ -47,7 +48,8 @@ export interface MRadioOption {
 export interface MTabItem {
   value: string | number
   label: string
-  icon?: string
+  icon?: IconName
+  iconUrl?: string
   badge?: number | string
   disabled?: boolean
 }
@@ -55,7 +57,7 @@ export interface MTabItem {
 export interface MSegmentedItem {
   value: string | number
   label: string
-  icon?: string
+  icon?: IconName
   disabled?: boolean
 }
 

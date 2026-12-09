@@ -1,9 +1,10 @@
 <script setup lang="ts">
+import type { IconName } from '../icons'
 import MIcon from './MIcon.vue'
 
 withDefaults(
   defineProps<{
-    icon?: string
+    icon?: IconName
     title?: string
     description?: string
   }>(),

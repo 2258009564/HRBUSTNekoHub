@@ -53,8 +53,8 @@ function onChange(event: Event) {
             : 'border-2 border-on-surface-variant bg-transparent hover:border-primary',
         ]"
       >
-        <MIcon v-if="indeterminate" name="remove" :size="16" :weight="700" />
-        <MIcon v-else-if="modelValue" name="check" :size="16" :weight="700" />
+        <MIcon v-if="indeterminate" name="remove" :size="16" />
+        <MIcon v-else-if="modelValue" name="check" :size="16" />
       </span>
     </span>
 

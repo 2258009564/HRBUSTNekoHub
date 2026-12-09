@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import type { IconName } from '../icons'
 import MIcon from './MIcon.vue'
 
 const props = withDefaults(
   defineProps<{
     src?: string
     name?: string
-    icon?: string
+    icon?: IconName
     size?: 's' | 'm' | 'l'
     alt?: string
   }>(),

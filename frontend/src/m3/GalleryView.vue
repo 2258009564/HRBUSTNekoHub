@@ -53,10 +53,21 @@ import MThemeToggle from './components/MThemeToggle.vue'
 import MToggleButton from './components/MToggleButton.vue'
 import MTooltip from './components/MTooltip.vue'
 import { useSnackbar } from './composables/useSnackbar'
+import { ICON_NAMES, type IconName } from './icons'
+import type { MNavItem } from './nav'
 import { SHAPES, type MShapeName } from './shapes'
 import type { MDataTableColumn } from './types'
 
 const snackbar = useSnackbar()
+
+async function copyIconName(name: IconName) {
+  try {
+    await navigator.clipboard.writeText(name)
+    snackbar.show(`已复制图标名：${name}`)
+  } catch {
+    snackbar.show(`图标名：${name}`)
+  }
+}
 
 const text = ref('')
 const email = ref('')
@@ -84,7 +95,7 @@ const drawerOpen = ref(false)
 const menuOpen = ref(false)
 const progress = ref(60)
 
-const navItems = [
+const navItems: MNavItem[] = [
   { value: 'home', label: '首页', icon: 'home', activeIcon: 'home' },
   { value: 'search', label: '搜索', icon: 'search' },
   { value: 'profile', label: '我的', icon: 'person', badge: 3 },
@@ -416,6 +427,27 @@ const shapeNames = Object.keys(SHAPES) as MShapeName[]
           <MButton variant="text" size="s" tone="error" @click="snackbar.show(`删除 ${row.title}`)">删除</MButton>
         </template>
       </MDataTable>
+    </section>
+
+    <section class="space-y-4">
+      <div class="flex items-baseline justify-between gap-4">
+        <h2 class="typescale-title-lg text-on-surface">内置 SVG 图标（{{ ICON_NAMES.length }}）</h2>
+        <span class="typescale-body-sm text-on-surface-variant">点击图标卡片可复制 IconName</span>
+      </div>
+      <div class="grid grid-cols-3 gap-2 sm:grid-cols-6 md:grid-cols-8">
+        <button
+          v-for="name in ICON_NAMES"
+          :key="name"
+          type="button"
+          class="flex flex-col items-center gap-2 rounded-lg border border-outline-variant bg-surface-container-low p-3 text-on-surface transition-colors hover:bg-surface-container"
+          @click="copyIconName(name)"
+        >
+          <MIcon :name="name" :size="24" />
+          <span class="w-full truncate text-center font-mono text-[11px] text-on-surface-variant">
+            {{ name }}
+          </span>
+        </button>
+      </div>
     </section>
 
     <section class="space-y-4">

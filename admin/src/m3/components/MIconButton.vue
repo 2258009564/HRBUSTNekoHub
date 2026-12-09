@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import type { IconName } from '../icons'
 import { STATE_LAYER } from '../tones'
 import type { MIconButtonSize, MIconButtonVariant } from '../types'
 import MIcon from './MIcon.vue'
 
 const props = withDefaults(
   defineProps<{
-    icon: string
+    icon: IconName
     variant?: MIconButtonVariant
     size?: MIconButtonSize
     tone?: 'default' | 'error' | 'favorite'

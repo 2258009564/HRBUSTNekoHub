@@ -23,6 +23,7 @@ import {
   MSwitch,
   MTag,
   MTextarea,
+  type IconName,
   MTextField,
   resolveReportStatus,
   useSnackbar,
@@ -115,7 +116,12 @@ const filteredMyReports = computed(() => {
   return myReports.value.filter((item) => item.target_type === appealTypeFilter.value)
 })
 
-const navSections = computed(() => [
+const navSections = computed((): Array<{
+  id: ProfileSection
+  label: string
+  icon: IconName
+  badge?: string
+}> => [
   { id: 'overview' as const, label: '账号概览', icon: 'person' },
   {
     id: 'verify' as const,

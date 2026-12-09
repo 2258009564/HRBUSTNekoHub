@@ -3,13 +3,15 @@
  *
  * 所有图标直接内联为 SVG，不依赖字体文件加载，避免网络异常或字体未就绪时
  * 在页面上暴露图标字段名（如 menu_book、chevron_right）。
+ *
+ * 新增图标请统一在此注册，并通过 `npm run sync:m3` 同步到 admin。
  */
 export interface IconDef {
-  outlined: string | string[]
-  filled?: string | string[]
+  outlined: string | readonly string[]
+  filled?: string | readonly string[]
 }
 
-export const ICONS: Record<string, IconDef> = {
+export const ICONS = {
   add: {
     outlined: 'M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z',
   },
@@ -345,6 +347,10 @@ export const ICONS: Record<string, IconDef> = {
     outlined:
       'M18 16.08c-.76 0-1.44.3-1.96.77L8.91 12.7c.05-.23.09-.46.09-.7s-.04-.47-.09-.7l7.05-4.11c.54.5 1.25.81 2.04.81 1.66 0 3-1.34 3-3s-1.34-3-3-3-3 1.34-3 3c0 .24.04.47.09.7L8.04 9.81C7.5 9.31 6.79 9 6 9c-1.66 0-3 1.34-3 3s1.34 3 3 3c.79 0 1.5-.31 2.04-.81l7.12 4.16c-.05.21-.08.43-.08.65 0 1.61 1.31 2.92 2.92 2.92s2.92-1.31 2.92-2.92c0-1.61-1.31-2.92-2.92-2.92zM18 4c.55 0 1 .45 1 1s-.45 1-1 1-1-.45-1-1 .45-1 1-1zM6 13c-.55 0-1-.45-1-1s.45-1 1-1 1 .45 1 1-.45 1-1 1zm12 7.02c-.55 0-1-.45-1-1s.45-1 1-1 1 .45 1 1-.45 1-1 1z',
   },
+  smart_toy: {
+    outlined:
+      'M20 9V7c0-1.1-.9-2-2-2h-3c0-1.66-1.34-3-3-3S9 3.34 9 5H6c-1.1 0-2 .9-2 2v2c-1.66 0-3 1.34-3 3s1.34 3 3 3v4c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2v-4c1.66 0 3-1.34 3-3s-1.34-3-3-3zm-2 10H6V7h12v12zm-9-6c-.83 0-1.5-.67-1.5-1.5S8.17 10 9 10s1.5.67 1.5 1.5S9.83 13 9 13zm7.5-1.5c0 .83-.67 1.5-1.5 1.5s-1.5-.67-1.5-1.5.67-1.5 1.5-1.5 1.5.67 1.5 1.5zM8 15h8v2H8v-2z',
+  },
   shield: {
     outlined:
       'M12 1L3 5v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V5l-9-4zm7 10c0 4.52-2.98 8.69-7 9.93-4.02-1.24-7-5.41-7-9.93V6.3l7-3.11 7 3.11V11z',
@@ -399,6 +405,12 @@ export const ICONS: Record<string, IconDef> = {
     filled:
       'M23 12l-2.44-2.79.34-3.69-3.61-.82-1.89-3.2L12 2.96 8.6 1.5 6.71 4.69 3.1 5.5l.34 3.7L1 12l2.44 2.79-.34 3.7 3.61.82L8.6 22.5l3.4-1.47 3.4 1.46 1.89-3.19 3.61-.82-.34-3.69L23 12zm-12.91 4.72l-3.8-3.81 1.48-1.48 2.32 2.33 5.85-5.87 1.48 1.48-7.33 7.35z',
   },
+  verified_user: {
+    outlined:
+      'M12 1L3 5v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V5l-9-4zm7 10c0 4.52-2.98 8.69-7 9.93-4.02-1.24-7-5.41-7-9.93V6.3l7-3.11 7 3.11V11zm-11.59.59L6 13l4 4 8-8-1.41-1.42L10 14.17l-2.59-2.58z',
+    filled:
+      'M12 1L3 5v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V5l-9-4zm-2 16l-4-4 1.41-1.41L10 14.17l6.59-6.59L18 9l-8 8z',
+  },
   visibility: {
     outlined:
       'M12 6c3.79 0 7.17 2.13 8.82 5.5C19.17 14.87 15.79 17 12 17s-7.17-2.13-8.82-5.5C4.83 8.13 8.21 6 12 6m0-2C7 4 2.73 7.11 1 11.5 2.73 15.89 7 19 12 19s9.27-3.11 11-7.5C21.27 7.11 17 4 12 4zm0 5c1.38 0 2.5 1.12 2.5 2.5S13.38 14 12 14s-2.5-1.12-2.5-2.5S10.62 9 12 9m0-2c-2.48 0-4.5 2.02-4.5 4.5S9.52 16 12 16s4.5-2.02 4.5-4.5S14.48 7 12 7z',
@@ -411,13 +423,26 @@ export const ICONS: Record<string, IconDef> = {
     outlined: 'M12 5.99L19.53 19H4.47L12 5.99M12 2L1 21h22L12 2zm1 14h-2v2h2v-2zm0-6h-2v4h2v-4z',
     filled: 'M1 21h22L12 2 1 21zm12-3h-2v-2h2v2zm0-4h-2v-4h2v4z',
   },
-}
+} as const satisfies Record<string, IconDef>
 
-const FALLBACK_PATH = 'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8z'
+export type IconName = keyof typeof ICONS
+export const ICON_NAMES = Object.keys(ICONS) as IconName[]
 
-export function resolveIconPaths(name: string, filled = false): string[] {
-  const def = ICONS[name]
-  if (!def) return [FALLBACK_PATH]
+/** 未知图标运行时兜底：圆圈问号占位，避免静默显示为易混淆的小圆点 */
+const FALLBACK_QUESTION_PATH =
+  'M11 18h2v-2h-2v2zm1-16C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8zm0-14c-2.21 0-4 1.79-4 4h2c0-1.1.9-2 2-2s2 .9 2 2c0 2-3 1.75-3 5h2c0-2.25 3-2.5 3-5 0-2.21-1.79-4-4-4z'
+
+const warnedUnknownIcons = new Set<string>()
+
+export function resolveIconPaths(name: IconName | string, filled = false): readonly string[] {
+  const def = (ICONS as Record<string, IconDef>)[name]
+  if (!def) {
+    if (import.meta.env.DEV && !warnedUnknownIcons.has(name)) {
+      warnedUnknownIcons.add(name)
+      console.warn(`[MIcon] 未知图标名: "${name}"，请先在 src/m3/icons.ts 中注册`)
+    }
+    return [FALLBACK_QUESTION_PATH]
+  }
   const raw = filled && def.filled ? def.filled : def.outlined
-  return Array.isArray(raw) ? raw : [raw]
+  return typeof raw === 'string' ? [raw] : raw
 }

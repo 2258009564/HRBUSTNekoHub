@@ -23,6 +23,7 @@ import {
   MTextarea,
   MTextField,
   useSnackbar,
+  type IconName,
 } from '../m3'
 import { useAuthStore } from '../stores/auth'
 import { useCatalogStore } from '../stores/catalog'
@@ -113,7 +114,12 @@ const manageBusy = ref(false)
 const deleteCollectionTarget = ref<CollectionSummary | null>(null)
 const deletingCollection = ref(false)
 
-const navSections = computed(() => [
+const navSections = computed((): Array<{
+  id: SpaceSection
+  label: string
+  icon: IconName
+  count: number
+}> => [
   { id: 'uploads' as const, label: '我的上传', icon: 'upload_file', count: myMaterials.value.length },
   { id: 'collections' as const, label: '我的合集', icon: 'collections_bookmark', count: myCollections.value.length },
   {

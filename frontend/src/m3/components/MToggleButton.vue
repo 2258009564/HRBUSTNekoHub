@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import type { IconName } from '../icons'
 import { STATE_LAYER } from '../tones'
 import MIcon from './MIcon.vue'
 
@@ -9,7 +10,7 @@ import MIcon from './MIcon.vue'
 const props = withDefaults(
   defineProps<{
     selected?: boolean
-    icon?: string
+    icon?: IconName
     size?: 's' | 'm'
     disabled?: boolean
     ariaLabel?: string

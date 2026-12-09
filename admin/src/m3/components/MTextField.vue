@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, useId } from 'vue'
+import type { IconName } from '../icons'
 import MIcon from './MIcon.vue'
 
 /**
@@ -16,8 +17,8 @@ const props = withDefaults(
     supportingText?: string
     error?: boolean
     errorText?: string
-    leadingIcon?: string
-    trailingIcon?: string
+    leadingIcon?: IconName
+    trailingIcon?: IconName
     prefix?: string
     suffix?: string
     disabled?: boolean

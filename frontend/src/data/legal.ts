@@ -166,11 +166,11 @@ export const THIRD_PARTY_LICENSES: OpenSourceLicenseItem[] = [
   },
   {
     id: 'material-symbols',
-    name: 'Material Symbols',
+    name: 'Material Design Icons (SVG)',
     category: 'frontend',
     license: 'Apache-2.0',
     copyright: 'Google LLC',
-    description: 'Material Design 图标字体与符号集',
+    description: 'Material Design 图标与符号集（内置 SVG 矢量路径）',
     repoUrl: 'https://github.com/google/material-design-icons',
     licenseText: APACHE_2_SUMMARY,
   },

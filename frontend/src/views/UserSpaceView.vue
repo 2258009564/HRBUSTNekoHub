@@ -19,6 +19,7 @@ import {
   MTag,
   MTextField,
   useSnackbar,
+  type IconName,
 } from '../m3'
 import { useAuthStore } from '../stores/auth'
 import { useCatalogStore } from '../stores/catalog'
@@ -103,7 +104,7 @@ const shareUrl = computed(() =>
 interface NavSectionItem {
   id: SpaceTab
   label: string
-  icon: string
+  icon: IconName
   count: number
 }
 

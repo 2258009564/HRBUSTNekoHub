@@ -5,6 +5,7 @@
  * 前端按枚举决定图标与色调，文案仍用后端返回的 badge_label。
  * 为兼容旧响应，badge 缺失时按 badge_label 文案兜底推断。
  */
+import type { IconName } from './icons'
 import type { Tone } from './tones'
 
 export type BadgeKind = 'verified' | 'featured_author' | 'verified_banned' | 'banned' | 'none'
@@ -12,11 +13,11 @@ export type BadgeKind = 'verified' | 'featured_author' | 'verified_banned' | 'ba
 export interface BadgeMeta {
   kind: BadgeKind
   label: string
-  icon: string
+  icon: IconName
   tone: Tone
 }
 
-const BADGE_META: Record<BadgeKind, { icon: string; tone: Tone; fallbackLabel: string }> = {
+const BADGE_META: Record<BadgeKind, { icon: IconName; tone: Tone; fallbackLabel: string }> = {
   verified: { icon: 'verified', tone: 'success', fallbackLabel: '已认证' },
   featured_author: { icon: 'verified', tone: 'primary', fallbackLabel: '精选作者' },
   verified_banned: { icon: 'warning', tone: 'warning', fallbackLabel: '已认证 · 禁言' },
@@ -47,7 +48,7 @@ export type ReportStatus = 'pending' | 'resolved_deleted' | 'dismissed'
 
 export interface StatusMeta {
   label: string
-  icon: string
+  icon: IconName
   tone: Tone
 }
 

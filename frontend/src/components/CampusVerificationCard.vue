@@ -11,6 +11,7 @@ import {
   MTag,
   MTextField,
   useSnackbar,
+  type MTabItem,
 } from '../m3'
 import { useAuthStore } from '../stores/auth'
 import type { User, VerificationMethod, VerificationMethodInfo } from '../types'
@@ -53,7 +54,7 @@ const error = ref('')
 let timer: number | undefined
 let ssoChannel: BroadcastChannel | undefined
 
-const methodTabs = computed(() =>
+const methodTabs = computed<MTabItem[]>(() =>
   methods.value.map((item) => {
     const displayName = item.method === 'sso' ? 'BetterHRBUST验证' : item.name
     return {

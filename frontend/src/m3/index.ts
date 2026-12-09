@@ -72,6 +72,8 @@ export * from './types'
 export * from './nav'
 export * from './shapes'
 export * from './tones'
+export { ICONS, ICON_NAMES, resolveIconPaths } from './icons'
+export type { IconDef, IconName } from './icons'
 export {
   MATERIAL_STATUS_META,
   REPORT_STATUS_META,

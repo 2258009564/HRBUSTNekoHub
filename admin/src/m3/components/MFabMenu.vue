@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
+import type { IconName } from '../icons'
 import type { MFabMenuItem } from '../types'
 import MFab from './MFab.vue'
 import MIcon from './MIcon.vue'
@@ -8,8 +9,8 @@ import MIconButton from './MIconButton.vue'
 const props = withDefaults(
   defineProps<{
     items: MFabMenuItem[]
-    icon?: string
-    closeIcon?: string
+    icon?: IconName
+    closeIcon?: IconName
     ariaLabel?: string
     variant?: 'primary' | 'surface' | 'secondary' | 'tertiary'
   }>(),

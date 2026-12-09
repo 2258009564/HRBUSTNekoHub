@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import MIcon from './MIcon.vue'
+
 const props = withDefaults(
   defineProps<{
     modelValue?: boolean
@@ -40,7 +42,7 @@ function toggle() {
             : 'h-4 w-4 translate-x-1 bg-outline',
         ]"
       >
-        <span v-if="modelValue" class="material-symbols-outlined text-[16px] leading-none">check</span>
+        <MIcon v-if="modelValue" name="check" :size="16" />
       </span>
     </button>
 

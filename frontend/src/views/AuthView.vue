@@ -13,6 +13,7 @@ import {
   MTabs,
   MTextField,
   useSnackbar,
+  type MTabItem,
 } from '../m3'
 import LegalDocDialog, { type LegalDocKind } from '../components/LegalDocDialog.vue'
 import { PRIVACY_POLICY_VERSION } from '../data/legal'
@@ -34,7 +35,7 @@ const snackbar = useSnackbar()
 
 const mode = ref<'login' | 'register' | 'reset'>('login')
 const loginMethod = ref<'password' | 'code'>('password')
-const tabs = [
+const tabs: MTabItem[] = [
   { value: 'login', label: '登录', icon: 'login' },
   { value: 'register', label: '邮箱注册', icon: 'person_add' },
 ]

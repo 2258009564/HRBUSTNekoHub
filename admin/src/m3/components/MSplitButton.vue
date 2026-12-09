@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref } from 'vue'
+import type { IconName } from '../icons'
 import type { MButtonSize, MButtonVariant, MSplitButtonItem } from '../types'
 import MButton from './MButton.vue'
 import MIconButton from './MIconButton.vue'
@@ -11,7 +12,7 @@ withDefaults(
     items: MSplitButtonItem[]
     variant?: MButtonVariant
     size?: MButtonSize
-    icon?: string
+    icon?: IconName
     disabled?: boolean
     menuAriaLabel?: string
   }>(),
