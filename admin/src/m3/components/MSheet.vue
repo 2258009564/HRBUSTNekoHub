@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
+import { useBackHandler } from '../composables/useBackHandler'
 import type { MSheetSide } from '../types'
 import MIconButton from './MIconButton.vue'
 
@@ -40,6 +41,12 @@ function close() {
   emit('update:open', false)
   emit('close')
 }
+
+useBackHandler({
+  active: () => props.open,
+  dismissible: () => props.dismissible,
+  onBack: close,
+})
 
 function onKeyDown(event: KeyboardEvent) {
   if (event.key === 'Escape' && props.dismissible) {

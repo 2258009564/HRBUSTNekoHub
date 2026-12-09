@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { nextTick, ref, watch } from 'vue'
 import { useDismiss } from '../composables/useDismiss'
+import { useBackHandler } from '../composables/useBackHandler'
 
 /**
  * M3 菜单：锚定在触发器下方的浮层。
@@ -29,6 +30,7 @@ function toggle() {
 }
 
 useDismiss({ active: open, containers: [root], onDismiss: close })
+useBackHandler({ active: open, onBack: close })
 
 function items(): HTMLElement[] {
   if (!panel.value) return []

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
 import { useDismiss } from '../composables/useDismiss'
+import { useBackHandler } from '../composables/useBackHandler'
 import type { MNavItem } from '../nav'
 import MIcon from './MIcon.vue'
 import MIconButton from './MIconButton.vue'
@@ -33,6 +34,7 @@ function close() {
 }
 
 useDismiss({ active: isOpen, containers: [panel], onDismiss: close })
+useBackHandler({ active: isOpen, onBack: close })
 
 watch(
   () => props.open,

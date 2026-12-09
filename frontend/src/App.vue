@@ -31,6 +31,7 @@ import {
   MThemeToggle,
   MTooltip,
   MTopAppBar,
+  useBackHandler,
   useDebouncedFn,
   useSnackbar,
 } from './m3'
@@ -378,15 +379,48 @@ function handleBackFromHeader() {
     return
   }
   if (isProfileSection.value && window.matchMedia('(max-width: 767px)').matches) {
-    router.push('/profile')
+    if (window.history.state?.back === '/profile') {
+      router.back()
+    } else {
+      router.push('/profile')
+    }
     return
   }
-  if (isUserSpace.value && window.history.length > 1) {
+  if ((isUserSpace.value || isProfile.value || isSpace.value) && window.history.state?.back) {
     router.back()
     return
   }
   router.push('/')
 }
+
+const filterPopoverRef = ref<HTMLElement | null>(null)
+const filterPopoverOpen = ref(false)
+
+function onFilterPopoverToggle(event: Event) {
+  filterPopoverOpen.value = (event as ToggleEvent).newState === 'open'
+}
+
+useBackHandler({
+  active: () => showSidebar.value && filterPopoverOpen.value,
+  onBack: () => {
+    try {
+      filterPopoverRef.value?.hidePopover?.()
+    } catch {
+      // ignore if already closed
+    }
+    filterPopoverOpen.value = false
+  },
+})
+
+useBackHandler({
+  active: () => showSidebar.value && Boolean(catalog.commentTarget),
+  onBack: () => catalog.closeComments(),
+})
+
+useBackHandler({
+  active: isPreview,
+  onBack: () => catalog.closePreview(true),
+})
 
 function handlePreviewKeydown(event: KeyboardEvent) {
   if (event.key === 'Escape' && isPreview.value && !previewShareOpen.value) {
@@ -408,7 +442,10 @@ watch(
       previewShareOpen.value = false
       catalog.closePreview(false)
     }
-    if (name !== 'home') catalog.closeComments()
+    if (name !== 'home') {
+      catalog.closeComments()
+      filterPopoverOpen.value = false
+    }
   },
 )
 
@@ -1060,8 +1097,10 @@ onUnmounted(() => {
       <div
         v-if="showSidebar"
         id="home-filter-popover"
+        ref="filterPopoverRef"
         popover="auto"
         class="home-filter-popover max-h-[82dvh] w-[min(92dvw,420px)] overflow-y-auto overscroll-contain rounded-3xl border border-outline-variant/60 bg-surface-container p-4 text-on-surface shadow-lg"
+        @toggle="onFilterPopoverToggle"
       >
         <div class="flex items-center justify-between gap-2 pb-3 border-b border-outline-variant/40">
           <div class="flex items-center gap-2">

@@ -12,6 +12,7 @@ import {
   MProgressCircular,
   MStatusPill,
   MTag,
+  useBackHandler,
   useSnackbar,
 } from '../m3'
 import { STATE_LAYER } from '../m3/tones'
@@ -40,6 +41,23 @@ const snackbar = useSnackbar()
 
 const sort = ref<'hot' | 'latest'>('hot')
 const sortPopoverRef = ref<HTMLElement | null>(null)
+const sortPopoverOpen = ref(false)
+
+function onSortPopoverToggle(event: Event) {
+  sortPopoverOpen.value = (event as ToggleEvent).newState === 'open'
+}
+
+useBackHandler({
+  active: () => props.open && sortPopoverOpen.value,
+  onBack: () => {
+    try {
+      sortPopoverRef.value?.hidePopover?.()
+    } catch {
+      // ignore if already closed
+    }
+    sortPopoverOpen.value = false
+  },
+})
 const comments = ref<CommentItem[]>([])
 const total = ref(0)
 const loading = ref(false)
@@ -427,6 +445,7 @@ function visibleReplies(root: CommentItem): CommentItem[] {
       ref="sortPopoverRef"
       popover="auto"
       class="comment-sort-popover w-52 rounded-2xl border border-outline-variant/60 bg-surface-container p-1.5 text-on-surface shadow-lg"
+      @toggle="onSortPopoverToggle"
     >
       <button
         v-for="opt in sortOptions"

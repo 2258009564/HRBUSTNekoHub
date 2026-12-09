@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
+import { useBackHandler } from '../composables/useBackHandler'
 import type { IconName } from '../icons'
 import type { MFabMenuItem } from '../types'
 import MFab from './MFab.vue'
@@ -20,6 +21,13 @@ const props = withDefaults(
 const emit = defineEmits<{ select: [value: string] }>()
 
 const open = ref(false)
+
+useBackHandler({
+  active: open,
+  onBack: () => {
+    open.value = false
+  },
+})
 
 const itemClasses = computed(() =>
   props.items.map((_, index) => [

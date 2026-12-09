@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onUnmounted, ref, useId, watch } from 'vue'
 import { useDismiss } from '../composables/useDismiss'
+import { useBackHandler } from '../composables/useBackHandler'
 import type { MSelectOption } from '../types'
 import MIcon from './MIcon.vue'
 import MLoadingIndicator from './MLoadingIndicator.vue'
@@ -275,6 +276,7 @@ function onViewportChange(event: Event) {
 }
 
 useDismiss({ active: open, containers: [root, list], onDismiss: () => closeList() })
+useBackHandler({ active: open, onBack: () => closeList() })
 
 let ancestorPopover: HTMLElement | null = null
 

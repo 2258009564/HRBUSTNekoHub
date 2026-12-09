@@ -66,6 +66,7 @@ export type { SnackbarItem, SnackbarOptions, SnackbarVariant } from './composabl
 export { useDebouncedFn } from './composables/useDebouncedFn'
 export { isAbortError, useLatestRequest } from './composables/useLatestRequest'
 export { useDismiss } from './composables/useDismiss'
+export { useBackHandler } from './composables/useBackHandler'
 
 /* ------------------------------------------------------------------ 数据 */
 export * from './types'

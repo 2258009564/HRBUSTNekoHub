@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
+import { useBackHandler } from '../composables/useBackHandler'
 import type { IconName } from '../icons'
 import type { MDialogSize } from '../types'
 import MIcon from './MIcon.vue'
@@ -40,6 +41,12 @@ function close() {
   emit('update:open', false)
   emit('close')
 }
+
+useBackHandler({
+  active: () => props.open,
+  dismissible: () => props.dismissible,
+  onBack: close,
+})
 
 function focusables(): HTMLElement[] {
   if (!panel.value) return []
