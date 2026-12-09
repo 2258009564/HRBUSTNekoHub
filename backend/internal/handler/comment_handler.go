@@ -47,54 +47,54 @@ func applyCommentVisibility(q *gorm.DB, user *model.User) *gorm.DB {
 }
 
 type commentDTO struct {
-	ID              uint         `json:"id"`
-	MaterialID      uint         `json:"material_id"`
-	UserID          uint         `json:"user_id"`
-	UserNickname    string       `json:"user_nickname"`
-	UserAvatarURL   string       `json:"user_avatar_url,omitempty"`
-	UserBadge       string       `json:"user_badge"`
-	UserBadgeKind   string       `json:"user_badge_kind"`
-	UserRole        string       `json:"user_role,omitempty"`
-	IsUploader      bool         `json:"is_uploader"`
-	RootID          *uint        `json:"root_id,omitempty"`
-	ParentID        *uint        `json:"parent_id,omitempty"`
-	ReplyToUserID   *uint        `json:"reply_to_user_id,omitempty"`
-	ReplyToNickname string       `json:"reply_to_nickname,omitempty"`
+	ID               uint         `json:"id"`
+	MaterialID       uint         `json:"material_id"`
+	UserID           uint         `json:"user_id"`
+	UserNickname     string       `json:"user_nickname"`
+	UserAvatarURL    string       `json:"user_avatar_url,omitempty"`
+	UserBadge        string       `json:"user_badge"`
+	UserBadgeKind    string       `json:"user_badge_kind"`
+	UserRole         string       `json:"user_role,omitempty"`
+	IsUploader       bool         `json:"is_uploader"`
+	RootID           *uint        `json:"root_id,omitempty"`
+	ParentID         *uint        `json:"parent_id,omitempty"`
+	ReplyToUserID    *uint        `json:"reply_to_user_id,omitempty"`
+	ReplyToNickname  string       `json:"reply_to_nickname,omitempty"`
 	Content          string       `json:"content"`
 	Status           string       `json:"status,omitempty"`
 	ModerationReason string       `json:"moderation_reason,omitempty"`
 	LikeCount        int64        `json:"like_count"`
-	ReplyCount      int64        `json:"reply_count"`
-	FavoriteCount   int64        `json:"favorite_count"`
-	ShareCount      int64        `json:"share_count"`
-	LikedByMe       bool         `json:"liked_by_me"`
-	FavoritedByMe   bool         `json:"favorited_by_me"`
-	CreatedAt       time.Time    `json:"created_at"`
-	PreviewReplies  []commentDTO `json:"preview_replies,omitempty"`
+	ReplyCount       int64        `json:"reply_count"`
+	FavoriteCount    int64        `json:"favorite_count"`
+	ShareCount       int64        `json:"share_count"`
+	LikedByMe        bool         `json:"liked_by_me"`
+	FavoritedByMe    bool         `json:"favorited_by_me"`
+	CreatedAt        time.Time    `json:"created_at"`
+	PreviewReplies   []commentDTO `json:"preview_replies,omitempty"`
 }
 
 func toCommentDTO(c *model.Comment, uploaderID uint) commentDTO {
 	dto := commentDTO{
-		ID:            c.ID,
-		MaterialID:    c.MaterialID,
-		UserID:        c.UserID,
-		UserNickname:  c.User.Nickname,
-		UserAvatarURL: c.User.AvatarURL(),
-		UserBadge:     c.User.BadgeLabel(),
-		UserBadgeKind: c.User.BadgeKind(),
-		UserRole:      c.User.Role,
-		IsUploader:    c.UserID == uploaderID,
-		RootID:        c.RootID,
-		ParentID:      c.ParentID,
-		ReplyToUserID: c.ReplyToUserID,
+		ID:               c.ID,
+		MaterialID:       c.MaterialID,
+		UserID:           c.UserID,
+		UserNickname:     c.User.Nickname,
+		UserAvatarURL:    c.User.AvatarURL(),
+		UserBadge:        c.User.BadgeLabel(),
+		UserBadgeKind:    c.User.BadgeKind(),
+		UserRole:         c.User.Role,
+		IsUploader:       c.UserID == uploaderID,
+		RootID:           c.RootID,
+		ParentID:         c.ParentID,
+		ReplyToUserID:    c.ReplyToUserID,
 		Content:          c.Content,
 		Status:           c.Status,
 		ModerationReason: c.ModerationReason,
 		LikeCount:        c.LikeCount,
-		ReplyCount:    c.ReplyCount,
-		FavoriteCount: c.FavoriteCount,
-		ShareCount:    c.ShareCount,
-		CreatedAt:     c.CreatedAt,
+		ReplyCount:       c.ReplyCount,
+		FavoriteCount:    c.FavoriteCount,
+		ShareCount:       c.ShareCount,
+		CreatedAt:        c.CreatedAt,
 	}
 	if c.ReplyToUser != nil {
 		dto.ReplyToNickname = c.ReplyToUser.Nickname

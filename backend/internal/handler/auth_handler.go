@@ -34,14 +34,20 @@ var allowedAvatarExts = map[string]string{
 }
 
 type AuthHandler struct {
-	db     *gorm.DB
-	cfg    *config.Config
-	mailer *mailer.Mailer
-	s3Pool *s3util.Pool
+	db        *gorm.DB
+	cfg       *config.Config
+	mailer    *mailer.Mailer
+	s3Pool    *s3util.Pool
+	verifySvc *verification.Service
 }
 
 func NewAuthHandler(db *gorm.DB, cfg *config.Config, m *mailer.Mailer, pool *s3util.Pool) *AuthHandler {
 	return &AuthHandler{db: db, cfg: cfg, mailer: m, s3Pool: pool}
+}
+
+func (h *AuthHandler) WithVerification(svc *verification.Service) *AuthHandler {
+	h.verifySvc = svc
+	return h
 }
 
 type sendCodeReq struct {
@@ -276,6 +282,125 @@ func (h *AuthHandler) Login(c *gin.Context) {
 
 	if err := bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(req.Password)); err != nil {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "邮箱或密码错误"})
+		return
+	}
+
+	token, err := jwtutil.Generate(h.cfg.JWTSecret, user.ID, user.Role, 7*24*time.Hour)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "登录状态创建失败，请重试"})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"token": token,
+		"user":  userDTO(&user),
+	})
+}
+
+type betterHRBUSTAssertionReq struct {
+	ClientToken string `json:"client_token" binding:"required"`
+}
+
+func maskEmailAddress(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	at := strings.IndexByte(trimmed, '@')
+	if at <= 0 {
+		return ""
+	}
+	local := trimmed[:at]
+	domain := trimmed[at:]
+	runes := []rune(local)
+	switch {
+	case len(runes) <= 1:
+		return "*" + domain
+	case len(runes) == 2:
+		return string(runes[0]) + "*" + domain
+	default:
+		return string(runes[:2]) + "***" + domain
+	}
+}
+
+// DetectBetterHRBUSTAccount 校验客户端签名的学号凭证，并以服务端 STUDENT_ID_HASH_SALT 比对哈希判断是否存在已绑定账号。
+func (h *AuthHandler) DetectBetterHRBUSTAccount(c *gin.Context) {
+	if h.verifySvc == nil {
+		c.JSON(http.StatusOK, gin.H{"matched": false, "available": false})
+		return
+	}
+	var req betterHRBUSTAssertionReq
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "请提供客户端学号凭证"})
+		return
+	}
+	studentID, err := h.verifySvc.VerifyClientAssertion(verification.PurposeClientDetect, req.ClientToken, false)
+	if err != nil {
+		if errors.Is(err, verification.ErrProviderUnavailable) {
+			c.JSON(http.StatusOK, gin.H{"matched": false, "available": false})
+			return
+		}
+		writeVerificationError(c, err)
+		return
+	}
+	studentHash, err := verification.HashStudentID(h.cfg.StudentIDHashSalt, studentID)
+	if err != nil {
+		writeVerificationError(c, err)
+		return
+	}
+
+	var user model.User
+	if err := h.db.Where("student_id_hash = ?", studentHash).First(&user).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			c.JSON(http.StatusOK, gin.H{"matched": false, "available": true})
+			return
+		}
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "查询绑定账号失败"})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"matched":   true,
+		"available": true,
+		"account": gin.H{
+			"id":           user.ID,
+			"nickname":     user.Nickname,
+			"avatar_url":   user.AvatarURL(),
+			"email_masked": maskEmailAddress(user.Email),
+			"is_verified":  user.IsVerified,
+			"is_banned":    user.IsBanned,
+			"badge":        user.BadgeKind(),
+			"badge_label":  user.BadgeLabel(),
+		},
+	})
+}
+
+// QuickLoginBetterHRBUST 校验客户端单次签名的学号快捷登录凭证，比对加盐哈希后直接签发 NekoHub 会话。
+func (h *AuthHandler) QuickLoginBetterHRBUST(c *gin.Context) {
+	if h.verifySvc == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "BetterHRBUST 快捷登录暂不可用"})
+		return
+	}
+	var req betterHRBUSTAssertionReq
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "请提供快捷登录凭证"})
+		return
+	}
+	studentID, err := h.verifySvc.VerifyClientAssertion(verification.PurposeQuickLogin, req.ClientToken, true)
+	if err != nil {
+		writeVerificationError(c, err)
+		return
+	}
+	studentHash, err := verification.HashStudentID(h.cfg.StudentIDHashSalt, studentID)
+	if err != nil {
+		writeVerificationError(c, err)
+		return
+	}
+
+	var user model.User
+	if err := h.db.Preload("Major").Where("student_id_hash = ? AND is_verified = ?", studentHash, true).First(&user).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			c.JSON(http.StatusNotFound, gin.H{"error": "该学号尚未绑定任何 NekoHub 账号"})
+			return
+		}
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "快捷登录查询失败"})
 		return
 	}
 
@@ -929,20 +1054,20 @@ func userDTO(u *model.User) gin.H {
 	}
 	studentIDBound := u.StudentIDHash != nil && *u.StudentIDHash != ""
 	return gin.H{
-		"id":                  u.ID,
-		"email":               u.Email,
-		"nickname":            u.Nickname,
-		"major_id":            u.MajorID,
-		"college":             college,
-		"major_name":          majorName,
-		"grade":               u.Grade,
-		"role":                u.Role,
-		"is_verified":         u.IsVerified,
-		"is_featured_author":  u.IsFeaturedAuthor,
-		"verification_method": u.VerificationMethod,
-		"verified_at":         u.VerifiedAt,
-		"student_id_bound":    studentIDBound,
-		"is_banned":           u.IsBanned,
+		"id":                              u.ID,
+		"email":                           u.Email,
+		"nickname":                        u.Nickname,
+		"major_id":                        u.MajorID,
+		"college":                         college,
+		"major_name":                      majorName,
+		"grade":                           u.Grade,
+		"role":                            u.Role,
+		"is_verified":                     u.IsVerified,
+		"is_featured_author":              u.IsFeaturedAuthor,
+		"verification_method":             u.VerificationMethod,
+		"verified_at":                     u.VerifiedAt,
+		"student_id_bound":                studentIDBound,
+		"is_banned":                       u.IsBanned,
 		"badge":                           u.BadgeKind(),
 		"badge_label":                     u.BadgeLabel(),
 		"avatar_url":                      u.AvatarURL(),

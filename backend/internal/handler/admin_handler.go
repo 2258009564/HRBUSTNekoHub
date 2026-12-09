@@ -393,10 +393,10 @@ func (h *AdminHandler) Dashboard(c *gin.Context) {
 			"new_comments_7d":          int64(len(recentCommentTimes)),
 			"new_reports_7d":           newReports7d,
 		},
-		"daily_trend":         trend,
-		"file_ext_breakdown":  extBreakdown,
-		"top_majors":          topMajors,
-		"top_materials":       topMaterials,
+		"daily_trend":        trend,
+		"file_ext_breakdown": extBreakdown,
+		"top_majors":         topMajors,
+		"top_materials":      topMaterials,
 	})
 }
 

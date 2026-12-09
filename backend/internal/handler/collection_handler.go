@@ -36,18 +36,18 @@ type collectionDTO struct {
 }
 
 type collectionPublicDTO struct {
-	ID                uint      `json:"id"`
-	UserID            uint      `json:"user_id"`
-	Title             string    `json:"title"`
-	Description       string    `json:"description"`
-	CreatorNickname   string    `json:"creator_nickname"`
-	CreatorAvatarURL  string    `json:"creator_avatar_url,omitempty"`
-	CreatorBadge      string    `json:"creator_badge"`
-	CreatorBadgeKind  string    `json:"creator_badge_kind"`
-	CreatorMajorName  string    `json:"creator_major_name,omitempty"`
-	ItemCount         int64     `json:"item_count"`
-	CreatedAt         time.Time `json:"created_at"`
-	UpdatedAt         time.Time `json:"updated_at"`
+	ID               uint      `json:"id"`
+	UserID           uint      `json:"user_id"`
+	Title            string    `json:"title"`
+	Description      string    `json:"description"`
+	CreatorNickname  string    `json:"creator_nickname"`
+	CreatorAvatarURL string    `json:"creator_avatar_url,omitempty"`
+	CreatorBadge     string    `json:"creator_badge"`
+	CreatorBadgeKind string    `json:"creator_badge_kind"`
+	CreatorMajorName string    `json:"creator_major_name,omitempty"`
+	ItemCount        int64     `json:"item_count"`
+	CreatedAt        time.Time `json:"created_at"`
+	UpdatedAt        time.Time `json:"updated_at"`
 }
 
 func validateCollectionMeta(rawTitle, rawDesc string) (string, string, string) {

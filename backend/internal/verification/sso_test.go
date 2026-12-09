@@ -83,4 +83,26 @@ func TestSSOProviderExtractAndVerify(t *testing.T) {
 	if _, err := provider.ExtractAndVerify(context.Background(), nil, nil, VerifyPayload{SSOToken: validTok + "tamper"}); err != ErrSSOTokenInvalid {
 		t.Fatalf("expected ErrSSOTokenInvalid for tampered signature, got %v", err)
 	}
+
+	// Quick-login purpose token must NOT be accepted for campus verification binding
+	quickTok := signTestSSOToken(t, priv, map[string]any{
+		"iss":        "betterhrbust-android",
+		"aud":        "hrbust-nekohub",
+		"exp":        now.Add(5 * time.Minute).Unix(),
+		"jti":        "jti-quick-1",
+		"purpose":    PurposeQuickLogin,
+		"student_id": "2023010001",
+	})
+	if _, err := provider.ExtractAndVerify(context.Background(), nil, nil, VerifyPayload{SSOToken: quickTok}); err != ErrSSOTokenInvalid {
+		t.Fatalf("expected ErrSSOTokenInvalid when passing quick-login token to campus verify, got %v", err)
+	}
+
+	// Valid quick-login assertion verifies once and rejects replay
+	sid, err = provider.VerifyClientAssertion(PurposeQuickLogin, quickTok, true)
+	if err != nil || sid != "2023010001" {
+		t.Fatalf("expected quick-login assertion to succeed, got sid=%q err=%v", sid, err)
+	}
+	if _, err := provider.VerifyClientAssertion(PurposeQuickLogin, quickTok, true); err != ErrSSOTokenReplayed {
+		t.Fatalf("expected ErrSSOTokenReplayed on second quick-login use, got %v", err)
+	}
 }

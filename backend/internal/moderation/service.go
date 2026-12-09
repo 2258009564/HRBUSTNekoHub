@@ -359,6 +359,7 @@ func isContentPolicyRejection(err error, target **httpStatusError) bool {
 	}
 	return false
 }
+
 type reportReviewVerdict struct {
 	Decision string `json:"decision"`
 	Reason   string `json:"reason"`

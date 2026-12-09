@@ -91,6 +91,14 @@ func (s *Service) SendEduCode(ctx context.Context, user *model.User, rawEduEmail
 	return s.edu.SendCode(ctx, s.db, user, rawEduEmail)
 }
 
+// VerifyClientAssertion 校验 BetterHRBUST 客户端签发的学号识别或快捷登录凭证。
+func (s *Service) VerifyClientAssertion(expectedPurpose, rawToken string, singleUse bool) (string, error) {
+	if s.sso == nil {
+		return "", ErrProviderUnavailable
+	}
+	return s.sso.VerifyClientAssertion(expectedPurpose, rawToken, singleUse)
+}
+
 // VerifySelfService restricts VerifyWithProvider to user-facing self-service providers (excluding manual).
 func (s *Service) VerifySelfService(ctx context.Context, userID uint, method string, payload VerifyPayload) (*model.User, error) {
 	provider, ok := s.providers[strings.TrimSpace(method)]

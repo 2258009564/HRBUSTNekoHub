@@ -2,6 +2,11 @@ package handler
 
 import (
 	"bytes"
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/json"
+	"hrbust-nekohub/internal/config"
 	"hrbust-nekohub/internal/model"
 	"hrbust-nekohub/internal/verification"
 	"net/http"
@@ -11,6 +16,8 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/glebarez/sqlite"
+	"gorm.io/gorm"
 )
 
 func init() {
@@ -199,5 +206,148 @@ func TestComputeIncentiveBadge(t *testing.T) {
 	}
 	if b := computeIncentiveBadge(15, 0, 0); b.Level != "luminary" {
 		t.Fatalf("expected luminary, got %+v", b)
+	}
+}
+
+func signClientAssertionForTest(t *testing.T, priv ed25519.PrivateKey, claims map[string]any) string {
+	t.Helper()
+	headerBytes, _ := json.Marshal(map[string]string{"alg": "EdDSA", "typ": "JWT"})
+	claimsBytes, _ := json.Marshal(claims)
+	input := base64.RawURLEncoding.EncodeToString(headerBytes) + "." + base64.RawURLEncoding.EncodeToString(claimsBytes)
+	sig := ed25519.Sign(priv, []byte(input))
+	return input + "." + base64.RawURLEncoding.EncodeToString(sig)
+}
+
+func TestBetterHRBUSTDetectAndQuickLogin(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatalf("open sqlite failed: %v", err)
+	}
+	if err := db.AutoMigrate(&model.User{}, &model.Major{}); err != nil {
+		t.Fatalf("automigrate failed: %v", err)
+	}
+
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatalf("generate key failed: %v", err)
+	}
+	salt := "test-salt-secret"
+	hash, err := verification.HashStudentID(salt, "2023010001")
+	if err != nil {
+		t.Fatalf("HashStudentID failed: %v", err)
+	}
+
+	user := model.User{
+		Email:              "neko@example.com",
+		PasswordHash:       "x",
+		Nickname:           "软工猫猫",
+		Role:               model.RoleUser,
+		IsVerified:         true,
+		StudentIDHash:      &hash,
+		VerificationMethod: model.VerificationMethodSSO,
+	}
+	if err := db.Create(&user).Error; err != nil {
+		t.Fatalf("create user failed: %v", err)
+	}
+
+	cfg := &config.Config{
+		JWTSecret:               "jwt-test-secret",
+		StudentIDHashSalt:       salt,
+		BetterHRBUSTPublicKey:   base64.StdEncoding.EncodeToString(pub),
+		BetterHRBUSTExpectedAud: "hrbust-nekohub",
+	}
+	verifySvc := verification.NewService(db, salt, nil)
+	verifySvc.ConfigureSSO(cfg.BetterHRBUSTPublicKey, cfg.BetterHRBUSTExpectedAud)
+	h := NewAuthHandler(db, cfg, nil, nil).WithVerification(verifySvc)
+
+	r := gin.New()
+	r.POST("/detect", h.DetectBetterHRBUSTAccount)
+	r.POST("/quick-login", h.QuickLoginBetterHRBUST)
+
+	now := time.Now()
+	// 1. Unmatched student ID -> matched=false
+	unmatchedTok := signClientAssertionForTest(t, priv, map[string]any{
+		"aud":        "hrbust-nekohub",
+		"exp":        now.Add(2 * time.Minute).Unix(),
+		"jti":        "detect-unmatched",
+		"purpose":    verification.PurposeClientDetect,
+		"student_id": "2023999999",
+	})
+	req1 := httptest.NewRequest(http.MethodPost, "/detect", bytes.NewBufferString(`{"client_token":"`+unmatchedTok+`"}`))
+	req1.Header.Set("Content-Type", "application/json")
+	w1 := httptest.NewRecorder()
+	r.ServeHTTP(w1, req1)
+	if w1.Code != http.StatusOK {
+		t.Fatalf("detect unmatched status=%d body=%s", w1.Code, w1.Body.String())
+	}
+	var resp1 map[string]any
+	_ = json.Unmarshal(w1.Body.Bytes(), &resp1)
+	if resp1["matched"] != false {
+		t.Fatalf("expected matched=false, got %+v", resp1)
+	}
+
+	// 2. Matched student ID -> matched=true with masked email
+	matchedTok := signClientAssertionForTest(t, priv, map[string]any{
+		"aud":        "hrbust-nekohub",
+		"exp":        now.Add(2 * time.Minute).Unix(),
+		"jti":        "detect-matched",
+		"purpose":    verification.PurposeClientDetect,
+		"student_id": "2023010001",
+	})
+	req2 := httptest.NewRequest(http.MethodPost, "/detect", bytes.NewBufferString(`{"client_token":"`+matchedTok+`"}`))
+	req2.Header.Set("Content-Type", "application/json")
+	w2 := httptest.NewRecorder()
+	r.ServeHTTP(w2, req2)
+	if w2.Code != http.StatusOK {
+		t.Fatalf("detect matched status=%d body=%s", w2.Code, w2.Body.String())
+	}
+	var resp2 struct {
+		Matched bool `json:"matched"`
+		Account struct {
+			Nickname    string `json:"nickname"`
+			EmailMasked string `json:"email_masked"`
+		} `json:"account"`
+	}
+	_ = json.Unmarshal(w2.Body.Bytes(), &resp2)
+	if !resp2.Matched || resp2.Account.Nickname != "软工猫猫" || resp2.Account.EmailMasked != "ne***@example.com" {
+		t.Fatalf("unexpected detect response: %+v", resp2)
+	}
+
+	// 3. Passing detect token to quick-login must fail (purpose isolation)
+	reqBadPurpose := httptest.NewRequest(http.MethodPost, "/quick-login", bytes.NewBufferString(`{"client_token":"`+matchedTok+`"}`))
+	reqBadPurpose.Header.Set("Content-Type", "application/json")
+	wBad := httptest.NewRecorder()
+	r.ServeHTTP(wBad, reqBadPurpose)
+	if wBad.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 when using detect token for quick-login, got %d", wBad.Code)
+	}
+
+	// 4. Valid quick-login token succeeds once, and replay fails
+	quickTok := signClientAssertionForTest(t, priv, map[string]any{
+		"aud":        "hrbust-nekohub",
+		"exp":        now.Add(2 * time.Minute).Unix(),
+		"jti":        "quick-1",
+		"purpose":    verification.PurposeQuickLogin,
+		"student_id": "2023010001",
+	})
+	req3 := httptest.NewRequest(http.MethodPost, "/quick-login", bytes.NewBufferString(`{"client_token":"`+quickTok+`"}`))
+	req3.Header.Set("Content-Type", "application/json")
+	w3 := httptest.NewRecorder()
+	r.ServeHTTP(w3, req3)
+	if w3.Code != http.StatusOK {
+		t.Fatalf("quick-login status=%d body=%s", w3.Code, w3.Body.String())
+	}
+	var resp3 map[string]any
+	_ = json.Unmarshal(w3.Body.Bytes(), &resp3)
+	if resp3["token"] == "" || resp3["token"] == nil {
+		t.Fatalf("expected session token, got %+v", resp3)
+	}
+
+	reqReplay := httptest.NewRequest(http.MethodPost, "/quick-login", bytes.NewBufferString(`{"client_token":"`+quickTok+`"}`))
+	reqReplay.Header.Set("Content-Type", "application/json")
+	wReplay := httptest.NewRecorder()
+	r.ServeHTTP(wReplay, reqReplay)
+	if wReplay.Code != http.StatusConflict {
+		t.Fatalf("expected 409 on replay, got %d", wReplay.Code)
 	}
 }

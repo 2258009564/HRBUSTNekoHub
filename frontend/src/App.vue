@@ -1,13 +1,19 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router'
-import { resolveApiUrl } from './api/client'
+import { resolveApiUrl, apiRequest } from './api/client'
 import AppSidebar from './components/AppSidebar.vue'
 import CommentSheet from './components/CommentSheet.vue'
 import FilePreviewPane from './components/FilePreviewPane.vue'
 import PrivacyConsentDialog from './components/PrivacyConsentDialog.vue'
+import QuickLoginDialog from './components/QuickLoginDialog.vue'
 import ShareDialog from './components/ShareDialog.vue'
 import UploadDialog from './components/UploadDialog.vue'
+import {
+  type BetterHRBUSTMatchedAccount,
+  getClientDetectToken,
+  isBetterHRBUSTAndroid,
+} from './utils/betterhrbust'
 import { downloadMaterialDirect } from './utils/download'
 import { loadUploadSession } from './utils/uploadSession'
 import {
@@ -43,6 +49,64 @@ const showSidebar = computed(() => route.name === 'home')
 const isProfile = computed(() => route.name === 'profile')
 const isSpace = computed(() => route.name === 'space')
 const isUserSpace = computed(() => route.name === 'user-space')
+const inBetterHRBUSTAndroid = ref(isBetterHRBUSTAndroid())
+
+const QUICK_LOGIN_DISMISSED_KEY = 'nekohub_bth_quick_login_dismissed'
+const quickLoginOpen = ref(false)
+const quickLoginAccount = ref<BetterHRBUSTMatchedAccount | null>(null)
+const quickLoginCheckedToken = ref('')
+let quickLoginDetecting = false
+
+function isQuickLoginDismissed(): boolean {
+  try {
+    return sessionStorage.getItem(QUICK_LOGIN_DISMISSED_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+
+function markQuickLoginDismissed() {
+  try {
+    sessionStorage.setItem(QUICK_LOGIN_DISMISSED_KEY, '1')
+  } catch {
+    // ignore storage limits
+  }
+}
+
+async function detectBetterHRBUSTQuickLogin() {
+  if (!auth.initialized || auth.isLoggedIn || route.name === 'auth') return
+  if (isQuickLoginDismissed() || quickLoginDetecting) return
+  const token = getClientDetectToken()
+  if (!token || token === quickLoginCheckedToken.value) return
+  quickLoginDetecting = true
+  try {
+    const res = await apiRequest<{
+      matched?: boolean
+      account?: BetterHRBUSTMatchedAccount
+    }>('/api/auth/betterhrbust/detect', {
+      method: 'POST',
+      body: JSON.stringify({ client_token: token }),
+      skipUnauthorized: true,
+    })
+    quickLoginCheckedToken.value = token
+    if (res.matched && res.account && !auth.isLoggedIn && !isQuickLoginDismissed()) {
+      quickLoginAccount.value = res.account
+      quickLoginOpen.value = true
+    }
+  } catch {
+    // 探测失败静默忽略，不影响游客正常浏览
+  } finally {
+    quickLoginDetecting = false
+  }
+}
+
+function handleBetterHRBUSTBridgeReady() {
+  inBetterHRBUSTAndroid.value = isBetterHRBUSTAndroid()
+  if (inBetterHRBUSTAndroid.value) {
+    document.documentElement.classList.add('bth-android')
+  }
+  void detectBetterHRBUSTQuickLogin()
+}
 const isPreview = computed(() => Boolean(catalog.previewMaterial))
 const previewTitle = computed(() => catalog.previewMaterial?.file_name || '文件预览')
 const previewExtLabel = computed(() =>
@@ -370,6 +434,11 @@ const commentSheetStyle = computed(() => {
 
 onMounted(async () => {
   window.addEventListener('keydown', handlePreviewKeydown)
+  window.addEventListener('betterhrbust:bridge-ready', handleBetterHRBUSTBridgeReady)
+  if (inBetterHRBUSTAndroid.value) {
+    document.documentElement.classList.add('bth-android')
+  }
+  void detectBetterHRBUSTQuickLogin()
   if (topbarWrapRef.value) {
     topbarHeight.value = topbarWrapRef.value.offsetHeight || 64
     topbarObserver = new ResizeObserver((entries) => {
@@ -386,8 +455,22 @@ onMounted(async () => {
   }
 })
 
+watch(
+  () => [auth.initialized, auth.isLoggedIn, route.name] as const,
+  ([initialized, loggedIn, routeName]) => {
+    if (loggedIn) {
+      quickLoginOpen.value = false
+      return
+    }
+    if (initialized && routeName !== 'auth') {
+      void detectBetterHRBUSTQuickLogin()
+    }
+  },
+)
+
 onUnmounted(() => {
   window.removeEventListener('keydown', handlePreviewKeydown)
+  window.removeEventListener('betterhrbust:bridge-ready', handleBetterHRBUSTBridgeReady)
   topbarObserver?.disconnect()
   topbarObserver = null
   if (leftCloseTimer) clearTimeout(leftCloseTimer)
@@ -396,7 +479,12 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="flex h-dvh w-full overflow-hidden bg-surface text-on-surface">
+  <div
+    :class="[
+      'flex h-dvh w-full overflow-hidden bg-surface text-on-surface',
+      inBetterHRBUSTAndroid ? 'bth-android' : '',
+    ]"
+  >
     <a
       href="#main-content"
       class="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:rounded-full focus:bg-primary focus:px-4 focus:py-2 focus:typescale-label-lg focus:text-on-primary"
@@ -1040,7 +1128,7 @@ onUnmounted(() => {
         :style="{ '--scrollbar-inset-top': `${topbarHeight + 12}px` }"
       >
         <div
-          class="flex flex-1 flex-col pb-[env(safe-area-inset-bottom)]"
+          class="flex flex-1 flex-col pb-[var(--bth-android-bottom-inset,env(safe-area-inset-bottom))]"
           :style="{ paddingTop: `${topbarHeight}px` }"
         >
           <div
@@ -1162,6 +1250,12 @@ onUnmounted(() => {
     />
 
     <PrivacyConsentDialog :open="auth.needsPrivacyConsent" />
+
+    <QuickLoginDialog
+      v-model:open="quickLoginOpen"
+      :account="quickLoginAccount"
+      @dismissed="markQuickLoginDismissed"
+    />
 
     <MSnackbarHost />
   </div>

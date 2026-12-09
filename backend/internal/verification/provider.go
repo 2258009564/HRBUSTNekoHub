@@ -281,86 +281,126 @@ func (p *SSOProvider) Info() ProviderInfo {
 	}
 }
 
+const (
+	PurposeCampusVerify = "campus_verify"
+	PurposeClientDetect = "nekohub_client_detect"
+	PurposeQuickLogin   = "nekohub_quick_login"
+)
+
 type ssoTokenClaims struct {
 	Issuer    string `json:"iss"`
 	Audience  string `json:"aud"`
 	ExpiresAt int64  `json:"exp"`
 	JWTID     string `json:"jti"`
+	Purpose   string `json:"purpose"`
 	StudentID string `json:"student_id"`
 }
 
-func (p *SSOProvider) ExtractAndVerify(_ context.Context, _ *gorm.DB, _ *model.User, payload VerifyPayload) (string, error) {
-	if len(p.pubKey) != ed25519.PublicKeySize {
-		return "", ErrProviderUnavailable
+// VerifySignedStudentAssertion 校验 BetterHRBUST 签发的短效 Ed25519 学生声明 JWT（按 purpose 严格隔离）。
+func VerifySignedStudentAssertion(pubKey ed25519.PublicKey, expectedAud, expectedPurpose, rawToken string, now time.Time) (studentID, jti string, exp int64, err error) {
+	if len(pubKey) != ed25519.PublicKeySize {
+		return "", "", 0, ErrProviderUnavailable
 	}
-	token := strings.TrimSpace(payload.SSOToken)
+	token := strings.TrimSpace(rawToken)
 	if token == "" {
-		return "", ErrSSOTokenMissing
+		return "", "", 0, ErrSSOTokenMissing
 	}
 
 	parts := strings.Split(token, ".")
 	if len(parts) != 3 {
-		return "", ErrSSOTokenInvalid
+		return "", "", 0, ErrSSOTokenInvalid
 	}
 
 	headerBytes, err := base64.RawURLEncoding.DecodeString(parts[0])
 	if err != nil {
-		return "", ErrSSOTokenInvalid
+		return "", "", 0, ErrSSOTokenInvalid
 	}
 	var header struct {
 		Alg string `json:"alg"`
 	}
 	if err := json.Unmarshal(headerBytes, &header); err != nil || header.Alg != "EdDSA" {
-		return "", ErrSSOTokenInvalid
+		return "", "", 0, ErrSSOTokenInvalid
 	}
 
 	sig, err := base64.RawURLEncoding.DecodeString(parts[2])
 	if err != nil {
-		return "", ErrSSOTokenInvalid
+		return "", "", 0, ErrSSOTokenInvalid
 	}
-	if !ed25519.Verify(p.pubKey, []byte(parts[0]+"."+parts[1]), sig) {
-		return "", ErrSSOTokenInvalid
+	if !ed25519.Verify(pubKey, []byte(parts[0]+"."+parts[1]), sig) {
+		return "", "", 0, ErrSSOTokenInvalid
 	}
 
 	claimsBytes, err := base64.RawURLEncoding.DecodeString(parts[1])
 	if err != nil {
-		return "", ErrSSOTokenInvalid
+		return "", "", 0, ErrSSOTokenInvalid
 	}
 	var claims ssoTokenClaims
 	if err := json.Unmarshal(claimsBytes, &claims); err != nil {
-		return "", ErrSSOTokenInvalid
+		return "", "", 0, ErrSSOTokenInvalid
 	}
 
-	nowUnix := p.now().Unix()
+	if now.IsZero() {
+		now = time.Now()
+	}
+	nowUnix := now.Unix()
 	if claims.ExpiresAt <= nowUnix {
-		return "", ErrSSOTokenExpired
+		return "", "", 0, ErrSSOTokenExpired
 	}
-	if p.expectedAud != "" && claims.Audience != p.expectedAud {
-		return "", ErrSSOTokenInvalid
+	if expectedAud != "" && claims.Audience != expectedAud {
+		return "", "", 0, ErrSSOTokenInvalid
 	}
-	jti := strings.TrimSpace(claims.JWTID)
-	if jti == "" {
-		return "", ErrSSOTokenInvalid
+	purp := strings.TrimSpace(claims.Purpose)
+	switch expectedPurpose {
+	case "", PurposeCampusVerify:
+		if purp != "" && purp != PurposeCampusVerify {
+			return "", "", 0, ErrSSOTokenInvalid
+		}
+	default:
+		if purp != expectedPurpose {
+			return "", "", 0, ErrSSOTokenInvalid
+		}
 	}
 
-	studentID, err := NormalizeStudentID(claims.StudentID)
+	jti = strings.TrimSpace(claims.JWTID)
+	if jti == "" {
+		return "", "", 0, ErrSSOTokenInvalid
+	}
+
+	studentID, err = NormalizeStudentID(claims.StudentID)
+	if err != nil {
+		return "", "", 0, err
+	}
+	return studentID, jti, claims.ExpiresAt, nil
+}
+
+// VerifyClientAssertion 验签客户端声明 JWT，并在 singleUse=true 时执行 JTI 防重放。
+func (p *SSOProvider) VerifyClientAssertion(expectedPurpose, rawToken string, singleUse bool) (string, error) {
+	now := p.now()
+	studentID, jti, exp, err := VerifySignedStudentAssertion(p.pubKey, p.expectedAud, expectedPurpose, rawToken, now)
 	if err != nil {
 		return "", err
 	}
+	if !singleUse {
+		return studentID, nil
+	}
 
+	nowUnix := now.Unix()
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	for k, exp := range p.usedJTI {
-		if exp <= nowUnix {
+	for k, e := range p.usedJTI {
+		if e <= nowUnix {
 			delete(p.usedJTI, k)
 		}
 	}
 	if _, used := p.usedJTI[jti]; used {
 		return "", ErrSSOTokenReplayed
 	}
-	p.usedJTI[jti] = claims.ExpiresAt
-
+	p.usedJTI[jti] = exp
 	return studentID, nil
+}
+
+func (p *SSOProvider) ExtractAndVerify(_ context.Context, _ *gorm.DB, _ *model.User, payload VerifyPayload) (string, error) {
+	return p.VerifyClientAssertion(PurposeCampusVerify, payload.SSOToken, true)
 }
 
 // ManualProvider handles administrator manual verification bound to a validated student ID.

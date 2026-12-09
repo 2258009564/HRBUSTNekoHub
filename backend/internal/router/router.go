@@ -43,7 +43,7 @@ func New(db *gorm.DB, cfg *config.Config, m *mailer.Mailer, pool *s3util.Pool) *
 			cfg.ModerationAPIEnabled, cfg.ModerationAPIBaseURL != "", cfg.ModerationAPIKey != "")
 	}
 
-	authH := handler.NewAuthHandler(db, cfg, m, pool)
+	authH := handler.NewAuthHandler(db, cfg, m, pool).WithVerification(verifySvc)
 	verifyH := handler.NewVerificationHandler(verifySvc)
 	catalogH := handler.NewCatalogHandler(db)
 	matH := handler.NewMaterialHandler(db, cfg, pool).WithModeration(modSvc)
@@ -90,6 +90,8 @@ func New(db *gorm.DB, cfg *config.Config, m *mailer.Mailer, pool *s3util.Pool) *
 		api.POST("/auth/login/code", authH.LoginWithCode)
 		api.POST("/auth/password/send-reset-code", authH.SendResetPasswordCode)
 		api.POST("/auth/password/reset", authH.ResetPassword)
+		api.POST("/auth/betterhrbust/detect", authH.DetectBetterHRBUSTAccount)
+		api.POST("/auth/betterhrbust/quick-login", authH.QuickLoginBetterHRBUST)
 		api.GET("/users/:id/avatar", authH.GetUserAvatar)
 
 		// Authenticated (banned users retain download & report permissions)
