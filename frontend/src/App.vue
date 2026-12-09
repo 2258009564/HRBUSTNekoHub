@@ -581,7 +581,7 @@ onUnmounted(() => {
               v-else-if="!showSidebar"
               key="brand"
               to="/"
-              class="flex min-w-0 items-end gap-2 rounded-xl sm:gap-2.5 sm:pr-2"
+              class="hidden min-w-0 items-end gap-2 rounded-xl sm:flex sm:gap-2.5 sm:pr-2"
             >
               <picture class="shrink-0">
                 <source srcset="/hrbustnekohub.webp" type="image/webp" />
@@ -665,35 +665,6 @@ onUnmounted(() => {
                     />
                   </svg>
                 </button>
-              </span>
-
-              <span class="block min-w-0 overflow-hidden md:hidden">
-                <RouterLink
-                  to="/"
-                  :class="['flex min-w-0 items-center rounded-xl', inBetterHRBUSTAndroid ? 'gap-1' : 'gap-1.5 sm:gap-2']"
-                >
-                  <picture class="shrink-0">
-                    <source srcset="/hrbustnekohub.webp" type="image/webp" />
-                    <img
-                      src="/hrbustnekohub.png"
-                      alt="HRBUSTNekoHub"
-                      width="192"
-                      height="192"
-                      :class="[
-                        'shrink-0 rounded-xl object-contain',
-                        inBetterHRBUSTAndroid ? 'h-7 w-7' : 'h-8 w-8',
-                      ]"
-                    />
-                  </picture>
-                  <span
-                    :class="[
-                      'min-w-0 truncate font-neko leading-none text-primary',
-                      inBetterHRBUSTAndroid ? 'text-[17px]' : 'text-[24px] sm:text-[28px]',
-                    ]"
-                  >
-                    喵喵枢纽
-                  </span>
-                </RouterLink>
               </span>
 
               <div class="hidden min-w-0 items-center gap-2 sm:flex">
@@ -932,16 +903,17 @@ onUnmounted(() => {
                   上传资料
                 </MButton>
               </span>
-              <MTooltip text="上传资料" placement="bottom" class="sm:hidden">
-                <MIconButton
+              <span class="sm:hidden">
+                <MButton
                   variant="filled"
                   size="xs"
                   icon="upload"
-                  aria-label="上传资料"
-                  :class="inBetterHRBUSTAndroid ? '!h-7 !w-7' : ''"
+                  :class="inBetterHRBUSTAndroid ? '!h-7 !px-2' : ''"
                   @click="handleOpenUpload"
-                />
-              </MTooltip>
+                >
+                  上传
+                </MButton>
+              </span>
             </div>
           </Transition>
 
@@ -957,16 +929,17 @@ onUnmounted(() => {
                 个人空间
               </MButton>
             </span>
-            <MTooltip text="个人空间" placement="bottom" class="sm:hidden">
-              <MIconButton
+            <span class="sm:hidden">
+              <MButton
                 variant="tonal"
                 size="xs"
                 icon="bookmarks"
-                aria-label="个人空间"
-                :class="inBetterHRBUSTAndroid ? '!h-7 !w-7' : ''"
+                :class="inBetterHRBUSTAndroid ? '!h-7 !px-2' : ''"
                 @click="router.push('/space')"
-              />
-            </MTooltip>
+              >
+                空间
+              </MButton>
+            </span>
           </template>
 
           <MButton
@@ -1019,9 +992,6 @@ onUnmounted(() => {
             </MTooltip>
           </template>
 
-          <span class="sm:hidden">
-            <MThemeToggle size="xs" :class="inBetterHRBUSTAndroid ? '!h-7 !w-7' : ''" />
-          </span>
           <span class="hidden sm:inline-flex">
             <MThemeToggle size="s" />
           </span>
