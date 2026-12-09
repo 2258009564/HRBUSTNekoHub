@@ -28,7 +28,7 @@ const MIN_HEIGHT: Record<1 | 2 | 3, string> = {
   3: 'min-h-[88px]',
 }
 
-const tag = computed(() => (props.to ? RouterLink : props.href ? 'a' : 'div'))
+const tag = computed<any>(() => (props.to ? RouterLink : props.href ? 'a' : 'div'))
 
 const classes = computed(() => [
   'flex w-full flex-wrap items-center gap-x-3 gap-y-2 px-3 py-3 text-left transition-colors spring-effects-fast sm:flex-nowrap sm:gap-4 sm:px-4',
