@@ -29,12 +29,13 @@ const classes = computed(() => [
   <header :class="classes">
     <div
       :class="[
-        'bth-topbar-main-row flex w-full items-center justify-between gap-1.5 px-3 sm:gap-2 sm:px-6',
+        'flex w-full items-center justify-between gap-1.5 pr-3 sm:gap-2 sm:pr-6',
+        'pl-[calc(0.75rem+var(--bth-android-leading-avoid,0px))] sm:pl-[calc(1.5rem+var(--bth-android-leading-avoid,0px))]',
         variant === 'large' ? 'min-h-16' : 'min-h-16',
         fullWidth ? '' : 'mx-auto max-w-7xl',
       ]"
     >
-      <div class="pointer-events-auto flex min-w-0 items-center gap-1.5 sm:gap-2">
+      <div class="pointer-events-auto flex min-w-0 flex-1 items-center gap-1 sm:gap-2 overflow-hidden">
         <slot name="leading" />
       </div>
 
@@ -107,16 +108,5 @@ const classes = computed(() => [
   backdrop-filter: blur(10px);
   -webkit-mask-image: linear-gradient(to bottom, #000 0%, rgb(0 0 0 / 0.55) 45%, transparent 100%);
   mask-image: linear-gradient(to bottom, #000 0%, rgb(0 0 0 / 0.55) 45%, transparent 100%);
-}
-
-/* 仅 BetterHRBUST Android 内嵌页激活：第一行避让左侧原生关闭按钮 */
-:global(.bth-android) .bth-topbar-main-row {
-  padding-left: calc(0.75rem + var(--bth-android-leading-avoid, 52px));
-}
-
-@media (min-width: 640px) {
-  :global(.bth-android) .bth-topbar-main-row {
-    padding-left: calc(1.5rem + var(--bth-android-leading-avoid, 52px));
-  }
 }
 </style>

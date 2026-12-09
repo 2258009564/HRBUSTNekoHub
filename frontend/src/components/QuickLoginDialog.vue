@@ -5,7 +5,7 @@ import { apiRequest, resolveApiUrl } from '../api/client'
 import { MAvatar, MBanner, MButton, MDialog, MStatusPill, useSnackbar } from '../m3'
 import { useAuthStore } from '../stores/auth'
 import type { User } from '../types'
-import { type BetterHRBUSTMatchedAccount, getQuickLoginToken } from '../utils/betterhrbust'
+import { type BetterHRBUSTMatchedAccount, getQuickLoginToken, requestBridgeRefresh } from '../utils/betterhrbust'
 
 const props = defineProps<{
   open: boolean
@@ -58,6 +58,7 @@ async function handleQuickLogin() {
     })
     auth.setSession(res.token, res.user)
     emit('update:open', false)
+    requestBridgeRefresh()
     snackbar.show(`欢迎回来，${res.user.nickname}`)
   } catch (e) {
     error.value = (e as Error).message || '快捷登录失败，请稍后重试'

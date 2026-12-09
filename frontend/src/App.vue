@@ -73,8 +73,16 @@ function markQuickLoginDismissed() {
   }
 }
 
+function clearQuickLoginDismissed() {
+  try {
+    sessionStorage.removeItem(QUICK_LOGIN_DISMISSED_KEY)
+  } catch {
+    // ignore storage limits
+  }
+}
+
 async function detectBetterHRBUSTQuickLogin() {
-  if (!auth.initialized || auth.isLoggedIn || route.name === 'auth') return
+  if (!auth.initialized || auth.isLoggedIn) return
   if (isQuickLoginDismissed() || quickLoginDetecting) return
   const token = getClientDetectToken()
   if (!token || token === quickLoginCheckedToken.value) return
@@ -104,6 +112,9 @@ function handleBetterHRBUSTBridgeReady() {
   inBetterHRBUSTAndroid.value = isBetterHRBUSTAndroid()
   if (inBetterHRBUSTAndroid.value) {
     document.documentElement.classList.add('bth-android')
+  }
+  if (!auth.isLoggedIn && !isQuickLoginDismissed()) {
+    quickLoginCheckedToken.value = ''
   }
   void detectBetterHRBUSTQuickLogin()
 }
@@ -457,12 +468,17 @@ onMounted(async () => {
 
 watch(
   () => [auth.initialized, auth.isLoggedIn, route.name] as const,
-  ([initialized, loggedIn, routeName]) => {
+  ([initialized, loggedIn], prev) => {
     if (loggedIn) {
       quickLoginOpen.value = false
       return
     }
-    if (initialized && routeName !== 'auth') {
+    const wasLoggedIn = prev?.[1] === true
+    if (wasLoggedIn) {
+      clearQuickLoginDismissed()
+      quickLoginCheckedToken.value = ''
+    }
+    if (initialized) {
       void detectBetterHRBUSTQuickLogin()
     }
   },
@@ -583,11 +599,12 @@ onUnmounted(() => {
             </RouterLink>
 
             <!-- 首页顶栏左侧：侧栏开关 + 移动端品牌 + 桌面端范围标题与统计 -->
-            <div v-else key="home" class="flex min-w-0 items-center gap-1.5 sm:gap-2">
+            <div v-else key="home" :class="['flex min-w-0 items-center', inBetterHRBUSTAndroid ? 'gap-1' : 'gap-1.5 sm:gap-2']">
               <button
                 type="button"
                 :class="[
-                  'inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full text-on-surface-variant select-none sm:h-10 sm:w-10 md:hidden',
+                  'inline-flex shrink-0 cursor-pointer items-center justify-center rounded-full text-on-surface-variant select-none md:hidden',
+                  inBetterHRBUSTAndroid ? 'h-7 w-7' : 'h-8 w-8 sm:h-10 sm:w-10',
                   'transition-colors spring-effects-fast',
                   STATE_LAYER,
                   'after:rounded-full',
@@ -650,10 +667,10 @@ onUnmounted(() => {
                 </button>
               </span>
 
-              <span class="block min-w-0 md:hidden">
+              <span class="block min-w-0 overflow-hidden md:hidden">
                 <RouterLink
                   to="/"
-                  class="flex min-w-0 items-end gap-1.5 rounded-xl sm:gap-2"
+                  :class="['flex min-w-0 items-center rounded-xl', inBetterHRBUSTAndroid ? 'gap-1' : 'gap-1.5 sm:gap-2']"
                 >
                   <picture class="shrink-0">
                     <source srcset="/hrbustnekohub.webp" type="image/webp" />
@@ -662,10 +679,18 @@ onUnmounted(() => {
                       alt="HRBUSTNekoHub"
                       width="192"
                       height="192"
-                      class="h-8 w-8 shrink-0 rounded-xl object-contain"
+                      :class="[
+                        'shrink-0 rounded-xl object-contain',
+                        inBetterHRBUSTAndroid ? 'h-7 w-7' : 'h-8 w-8',
+                      ]"
                     />
                   </picture>
-                  <span class="truncate font-neko text-[24px] leading-none text-primary sm:text-[28px]">
+                  <span
+                    :class="[
+                      'min-w-0 truncate font-neko leading-none text-primary',
+                      inBetterHRBUSTAndroid ? 'text-[17px]' : 'text-[24px] sm:text-[28px]',
+                    ]"
+                  >
                     喵喵枢纽
                   </span>
                 </RouterLink>
@@ -913,6 +938,7 @@ onUnmounted(() => {
                   size="xs"
                   icon="upload"
                   aria-label="上传资料"
+                  :class="inBetterHRBUSTAndroid ? '!h-7 !w-7' : ''"
                   @click="handleOpenUpload"
                 />
               </MTooltip>
@@ -937,6 +963,7 @@ onUnmounted(() => {
                 size="xs"
                 icon="bookmarks"
                 aria-label="个人空间"
+                :class="inBetterHRBUSTAndroid ? '!h-7 !w-7' : ''"
                 @click="router.push('/space')"
               />
             </MTooltip>
@@ -986,13 +1013,14 @@ onUnmounted(() => {
                 size="xs"
                 icon="person"
                 aria-label="设置"
+                :class="inBetterHRBUSTAndroid ? '!h-7 !w-7' : ''"
                 @click="router.push('/profile')"
               />
             </MTooltip>
           </template>
 
           <span class="sm:hidden">
-            <MThemeToggle size="xs" />
+            <MThemeToggle size="xs" :class="inBetterHRBUSTAndroid ? '!h-7 !w-7' : ''" />
           </span>
           <span class="hidden sm:inline-flex">
             <MThemeToggle size="s" />
@@ -1012,7 +1040,7 @@ onUnmounted(() => {
               <MButton
                 variant="tonal"
                 size="xs"
-                class="px-2.5"
+                :class="inBetterHRBUSTAndroid ? '!h-7 !px-2' : 'px-2.5'"
                 @click="router.push('/auth')"
               >
                 登录
@@ -1205,7 +1233,7 @@ onUnmounted(() => {
       <template #header>
         <RouterLink
           to="/"
-          class="flex min-w-0 items-end gap-2.5 rounded-xl pr-2"
+          :class="['flex min-w-0 items-center rounded-xl pr-2', inBetterHRBUSTAndroid ? 'gap-2' : 'gap-2.5']"
           @click="catalog.drawerOpen = false"
         >
           <picture class="shrink-0">
@@ -1215,10 +1243,15 @@ onUnmounted(() => {
               alt="HRBUSTNekoHub"
               width="192"
               height="192"
-              class="h-9 w-9 shrink-0 rounded-xl object-contain"
+              :class="['shrink-0 rounded-xl object-contain', inBetterHRBUSTAndroid ? 'h-8 w-8' : 'h-9 w-9']"
             />
           </picture>
-          <span class="truncate font-neko text-[32px] leading-none text-primary">
+          <span
+            :class="[
+              'min-w-0 truncate font-neko leading-none text-primary',
+              inBetterHRBUSTAndroid ? 'text-[22px]' : 'text-[32px]',
+            ]"
+          >
             喵喵枢纽
           </span>
         </RouterLink>
