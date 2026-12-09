@@ -528,6 +528,14 @@ type presignUploadReq struct {
 }
 
 func (h *MaterialHandler) PresignUpload(c *gin.Context) {
+	h.presignUpload(c, false)
+}
+
+func (h *MaterialHandler) PresignAgentUpload(c *gin.Context) {
+	h.presignUpload(c, true)
+}
+
+func (h *MaterialHandler) presignUpload(c *gin.Context, agent bool) {
 	var req presignUploadReq
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "请完整填写课程信息并选择要上传的文件"})
@@ -623,7 +631,14 @@ func (h *MaterialHandler) PresignUpload(c *gin.Context) {
 
 	storageKey := fmt.Sprintf("materials/%d/%d/%s%s", req.MajorID, req.Grade, uuid.NewString(), ext)
 
-	uploadURL, err := h.s3Pool.PresignUpload(c.Request.Context(), bucket.ID, storageKey, req.ContentType, 15*time.Minute)
+	ctx := c.Request.Context()
+	var uploadURL string
+	var signedHeaders http.Header
+	if agent {
+		uploadURL, signedHeaders, err = h.s3Pool.PresignAgentUpload(ctx, bucket.ID, storageKey, req.ContentType, req.FileSize, 15*time.Minute)
+	} else {
+		uploadURL, err = h.s3Pool.PresignUpload(ctx, bucket.ID, storageKey, req.ContentType, 15*time.Minute)
+	}
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "上传初始化失败，请稍后重试"})
 		return
@@ -677,14 +692,26 @@ func (h *MaterialHandler) PresignUpload(c *gin.Context) {
 		return
 	}
 
-	c.JSON(http.StatusOK, gin.H{
+	response := gin.H{
 		"material_id": mat.ID,
 		"upload_url":  uploadURL,
 		"bucket_id":   bucket.ID,
-	})
+	}
+	if agent {
+		response["upload_headers"] = signedHeaders
+	}
+	c.JSON(http.StatusOK, response)
 }
 
 func (h *MaterialHandler) ConfirmUpload(c *gin.Context) {
+	h.confirmUpload(c, false)
+}
+
+func (h *MaterialHandler) ConfirmAgentUpload(c *gin.Context) {
+	h.confirmUpload(c, true)
+}
+
+func (h *MaterialHandler) confirmUpload(c *gin.Context, agent bool) {
 	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "无效的资料 ID"})
@@ -697,7 +724,7 @@ func (h *MaterialHandler) ConfirmUpload(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "资料记录不存在"})
 		return
 	}
-	if mat.UploaderID != user.ID && user.Role != model.RoleAdmin {
+	if mat.UploaderID != user.ID && (agent || user.Role != model.RoleAdmin) {
 		c.JSON(http.StatusForbidden, gin.H{"error": "无权操作此资料"})
 		return
 	}
@@ -722,6 +749,10 @@ func (h *MaterialHandler) ConfirmUpload(c *gin.Context) {
 	if actualSize > h.cfg.MaxUploadSizeBytes {
 		_ = h.s3Pool.DeleteObject(c.Request.Context(), mat.BucketID, mat.StorageKey)
 		c.JSON(http.StatusBadRequest, gin.H{"error": fmt.Sprintf("文件实际大小超过 %dMB 限制，已拒绝发布", h.cfg.MaxUploadSizeBytes/(1024*1024))})
+		return
+	}
+	if agent && actualSize != mat.FileSize {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "已上传文件的大小与提交时声明的大小不符"})
 		return
 	}
 	mat.FileSize = actualSize

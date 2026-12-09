@@ -231,9 +231,17 @@ go test ./...
 | **账号认证** | 公开 | `POST /api/auth/send-code`、`POST /api/auth/register`、`POST /api/auth/login` |
 | **登录用户** | 已登录（含禁言） | `GET /api/auth/me`、`PATCH /api/auth/profile`、`GET /api/auth/verification/methods`、`POST /api/auth/verification/edu/send-code`、`POST /api/auth/verification/verify`、`GET /api/my/materials`、`DELETE /api/materials/:id`、`POST /api/materials/:id/download`、`POST /api/materials/:id/report` |
 | **资料贡献** | 已认证且未禁言 | `POST /api/majors`、`POST /api/courses`、`POST /api/materials/presign-upload`、`POST /api/materials/:id/confirm` |
+| **Agent 上传密钥** | 登录会话，签发需要已认证且未禁言 | `GET/POST/DELETE /api/auth/agent-upload-key` |
+| **Agent 资料提交** | 上传密钥所属账号已认证且未禁言 | `GET /api/agent/uploads/limits`、`POST /api/agent/uploads/check-duplicate`、`POST /api/agent/uploads/presign`、`POST /api/agent/uploads/:id/confirm` |
 | **管理后台** | 管理员（`admin`） | `GET /api/admin/materials`、`DELETE /api/admin/materials/:id`、`POST /api/admin/materials/batch-delete`、`GET /api/admin/reports`、`POST /api/admin/reports/:id/resolve`、`POST /api/admin/reports/batch-resolve`、`GET /api/admin/users`、`PATCH /api/admin/users/:id/verify`、`PATCH /api/admin/users/:id/ban`、`GET/POST /api/admin/buckets`、`PATCH /api/admin/buckets/:id`、`POST /api/admin/buckets/:id/recalculate`、`POST /api/admin/courses/import` |
 
 ---
+
+## 通过 Agent 上传学习资料
+
+在个人中心的「Agent 上传」生成临时密钥并复制 Agent 指令，可按需补充资料目录。例如「根据 https://hrbustnekohub.vodyanitsa.top/upload.txt，读取我『期末复习』目录里的学习资料，按内容匹配课程，脱敏后逐份上传。密钥是 `nh_up_…`。」每份资料都有独立条目和链接。PDF、图片、Markdown 和纯文本支持在线预览，Office 文件可单独下载。归属不清的资料会列入待确认清单。[上传指南与接口字段](frontend/public/upload.txt)
+
+密钥有效期为 30 分钟，每个账号同时只有一把，重新生成或撤销后旧密钥即失效。资料提交复用 S3/R2 直传，确认发布时再次校验账号权限。已经签发的存储预签名 URL 最长可用 15 分钟，仅允许按声明的长度首次写入单个对象。密钥撤销后原持有者无法再调用确认接口。确认发布后资料会出现在公开目录中，登录用户可以下载文件。
 
 ## 自动化部署（GitHub Actions + 1Panel）
 

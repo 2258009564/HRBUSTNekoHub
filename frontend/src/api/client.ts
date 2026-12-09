@@ -1,4 +1,4 @@
-const API_BASE = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '')
+export const API_BASE = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '')
 const TOKEN_KEY = 'nekohub_token'
 
 /** 将后端返回的相对 API 路径解析为完整 URL（兼容跨域 VITE_API_BASE_URL） */

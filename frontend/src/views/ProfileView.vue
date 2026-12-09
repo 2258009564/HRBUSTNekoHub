@@ -3,6 +3,7 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { apiRequest, resolveApiUrl } from '../api/client'
 import AboutSection from '../components/AboutSection.vue'
+import AgentUploadCard from '../components/AgentUploadCard.vue'
 import AvatarCropDialog from '../components/AvatarCropDialog.vue'
 import CampusVerificationCard from '../components/CampusVerificationCard.vue'
 import {
@@ -757,6 +758,8 @@ onMounted(async () => {
               </div>
             </div>
           </MCard>
+
+          <AgentUploadCard :key="auth.user.id" />
         </template>
 
         <!-- 2. 校园身份认证 -->

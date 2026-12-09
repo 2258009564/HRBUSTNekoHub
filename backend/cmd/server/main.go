@@ -26,6 +26,7 @@ func main() {
 
 	if err := db.AutoMigrate(
 		&model.User{},
+		&model.AgentUploadKey{},
 		&model.EmailCode{},
 		&model.Major{},
 		&model.Course{},

@@ -42,6 +42,7 @@ func New(db *gorm.DB, cfg *config.Config, m *mailer.Mailer, pool *s3util.Pool) *
 	}
 
 	authH := handler.NewAuthHandler(db, cfg, m, pool)
+	agentKeyH := handler.NewAgentUploadKeyHandler(db)
 	verifyH := handler.NewVerificationHandler(verifySvc)
 	catalogH := handler.NewCatalogHandler(db)
 	matH := handler.NewMaterialHandler(db, cfg, pool).WithModeration(modSvc)
@@ -88,6 +89,8 @@ func New(db *gorm.DB, cfg *config.Config, m *mailer.Mailer, pool *s3util.Pool) *
 		{
 			authed.GET("/auth/me", authH.Me)
 			authed.POST("/auth/privacy/agree", authH.AgreePrivacy)
+			authed.GET("/auth/agent-upload-key", agentKeyH.Status)
+			authed.DELETE("/auth/agent-upload-key", agentKeyH.Revoke)
 			authed.PATCH("/auth/profile", authH.UpdateProfile)
 			authed.POST("/auth/password/change", authH.ChangePassword)
 			authed.POST("/auth/avatar/presign", authH.PresignAvatarUpload)
@@ -139,6 +142,7 @@ func New(db *gorm.DB, cfg *config.Config, m *mailer.Mailer, pool *s3util.Pool) *
 				uploaders.POST("/materials/check-duplicate", matH.CheckDuplicate)
 				uploaders.POST("/materials/presign-upload", matH.PresignUpload)
 				uploaders.POST("/materials/:id/confirm", matH.ConfirmUpload)
+				uploaders.POST("/auth/agent-upload-key", agentKeyH.Issue)
 			}
 
 			// Admin panel
@@ -172,6 +176,17 @@ func New(db *gorm.DB, cfg *config.Config, m *mailer.Mailer, pool *s3util.Pool) *
 				admin.DELETE("/courses/:id", adminH.DeleteCourse)
 				admin.POST("/courses/import", adminH.ImportCourses)
 			}
+		}
+
+		agent := api.Group("/agent/uploads")
+		agent.Use(middleware.AgentUploadAuth(db), middleware.VerifiedAndNotBanned())
+		{
+			agent.GET("/limits", func(c *gin.Context) {
+				c.JSON(http.StatusOK, gin.H{"max_file_size_bytes": cfg.MaxUploadSizeBytes})
+			})
+			agent.POST("/check-duplicate", matH.CheckDuplicate)
+			agent.POST("/presign", matH.PresignAgentUpload)
+			agent.POST("/:id/confirm", matH.ConfirmAgentUpload)
 		}
 	}
 
