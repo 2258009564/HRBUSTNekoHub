@@ -16,7 +16,7 @@ const props = withDefaults(
 )
 
 const classes = computed(() => [
-  'relative z-30 w-full shrink-0 pt-[env(safe-area-inset-top)]',
+  'relative z-30 w-full shrink-0 pt-[var(--bth-android-top-inset,env(safe-area-inset-top))]',
   props.translucent
     ? 'topbar-translucent pointer-events-none'
     : 'bg-surface',
@@ -29,12 +29,13 @@ const classes = computed(() => [
   <header :class="classes">
     <div
       :class="[
-        'flex w-full items-center justify-between gap-1.5 px-3 sm:gap-2 sm:px-6',
+        'flex w-full items-center justify-between gap-1.5 pr-3 sm:gap-2 sm:pr-6',
+        'pl-[calc(0.75rem+var(--bth-android-leading-avoid,0px))] sm:pl-[calc(1.5rem+var(--bth-android-leading-avoid,0px))]',
         variant === 'large' ? 'min-h-16' : 'min-h-16',
         fullWidth ? '' : 'mx-auto max-w-7xl',
       ]"
     >
-      <div class="pointer-events-auto flex min-w-0 items-center gap-1.5 sm:gap-2">
+      <div class="pointer-events-auto flex min-w-0 flex-1 items-center gap-1 sm:gap-2 overflow-hidden">
         <slot name="leading" />
       </div>
 
@@ -59,7 +60,7 @@ const classes = computed(() => [
 
     <div
       v-if="$slots.subbar"
-      :class="['pointer-events-auto w-full px-3 pb-2.5 sm:px-6', fullWidth ? '' : 'mx-auto max-w-7xl']"
+      :class="['pointer-events-auto w-full px-3 sm:px-6', fullWidth ? '' : 'mx-auto max-w-7xl']"
     >
       <slot name="subbar" />
     </div>

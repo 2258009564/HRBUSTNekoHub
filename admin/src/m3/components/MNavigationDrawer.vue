@@ -57,37 +57,42 @@ onUnmounted(() => {
 <template>
   <Teleport to="body">
     <Transition
-      enter-active-class="transition-opacity duration-200"
+      enter-active-class="transition-opacity spring-effects-default"
       enter-from-class="opacity-0"
       enter-to-class="opacity-100"
-      leave-active-class="transition-opacity duration-150"
+      leave-active-class="transition-opacity spring-effects-default"
       leave-from-class="opacity-100"
       leave-to-class="opacity-0"
+    >
+      <div
+        v-if="open"
+        aria-hidden="true"
+        class="fixed inset-0 z-50 bg-scrim/40"
+        @click="close"
+      />
+    </Transition>
+
+    <Transition
+      enter-active-class="transition-transform spring-spatial-default"
+      enter-from-class="-translate-x-full"
+      enter-to-class="translate-x-0"
+      leave-active-class="transition-transform spring-spatial-default"
+      leave-from-class="translate-x-0"
+      leave-to-class="-translate-x-full"
     >
       <div
         v-if="open"
         role="dialog"
         aria-modal="true"
         :aria-label="title || ariaLabel"
-        class="fixed inset-0 z-50 flex"
+        class="fixed inset-y-0 left-0 z-50 flex w-80 max-w-[85dvw]"
       >
-        <div class="absolute inset-0 bg-scrim/40" @click="close" />
-
-        <Transition
-          appear
-          enter-active-class="transition-transform spring-spatial-default"
-          enter-from-class="-translate-x-full"
-          enter-to-class="translate-x-0"
-          leave-active-class="transition-transform spring-effects-fast"
-          leave-from-class="translate-x-0"
-          leave-to-class="-translate-x-full"
+        <nav
+          ref="panel"
+          :aria-label="ariaLabel"
+          class="relative z-10 flex h-full w-full flex-col gap-1 overflow-y-auto overscroll-contain rounded-r-xl bg-surface-container-low px-3 pt-[var(--bth-android-top-inset,max(0.75rem,env(safe-area-inset-top)))] pb-[var(--bth-android-bottom-inset,env(safe-area-inset-bottom))] shadow-lg"
         >
-          <nav
-            ref="panel"
-            :aria-label="ariaLabel"
-            class="relative z-10 flex h-full w-80 max-w-[85dvw] flex-col gap-1 overflow-y-auto overscroll-contain rounded-r-xl bg-surface-container-low p-3 pt-[max(0.75rem,env(safe-area-inset-top))] pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-lg"
-          >
-            <div class="flex h-14 shrink-0 items-center justify-between px-2 pb-1">
+            <div class="flex min-h-16 shrink-0 items-center justify-between gap-2 pr-2 pb-1 pl-[calc(0.5rem+var(--bth-android-leading-avoid,0px))]">
               <slot name="header">
                 <span class="typescale-title-md text-on-surface">{{ title }}</span>
               </slot>
@@ -128,8 +133,7 @@ onUnmounted(() => {
         <div v-if="$slots.footer" class="mt-auto px-2 pt-3">
           <slot name="footer" />
         </div>
-          </nav>
-        </Transition>
+        </nav>
       </div>
     </Transition>
   </Teleport>

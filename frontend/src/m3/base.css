@@ -52,6 +52,12 @@
     color: var(--md-sys-color-on-primary-container);
   }
 
+  input::placeholder,
+  textarea::placeholder {
+    user-select: none;
+    -webkit-user-select: none;
+  }
+
   /* 细滚动条与稳定滚动槽，避免出现或隐藏时页面/容器宽度突变 */
   * {
     scrollbar-width: thin;

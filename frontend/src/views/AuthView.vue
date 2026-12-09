@@ -283,6 +283,7 @@ async function submitResetPassword() {
     <MCard
       variant="elevated"
       padding="lg"
+      bare-mobile
       :class="['w-full transition-[max-width] spring-spatial-default', mode === 'register' ? 'max-w-lg' : 'max-w-md']"
     >
       <div class="mb-6 text-center">
@@ -558,11 +559,21 @@ async function submitResetPassword() {
       </form>
 
       <form v-else aria-labelledby="auth-heading" class="space-y-4" @submit.prevent="submitResetPassword">
-        <div class="flex items-center justify-between">
+        <div class="flex items-center justify-between gap-2">
           <h2 class="typescale-title-md text-on-surface">找回 / 重置密码</h2>
-          <MButton variant="text" size="s" icon="arrow_back" @click="switchMode('login')">
-            返回登录
-          </MButton>
+          <span class="sm:hidden">
+            <MIconButton
+              icon="arrow_back"
+              size="s"
+              aria-label="返回登录"
+              @click="switchMode('login')"
+            />
+          </span>
+          <span class="hidden sm:inline-flex">
+            <MButton variant="text" size="s" icon="arrow_back" @click="switchMode('login')">
+              返回登录
+            </MButton>
+          </span>
         </div>
 
         <MTextField
@@ -657,7 +668,8 @@ async function submitResetPassword() {
           to="/"
           class="typescale-label-lg text-primary hover:underline"
         >
-          返回资料目录
+          <span class="hidden sm:inline">返回资料目录</span>
+          <span class="sm:hidden">返回</span>
         </RouterLink>
         <button
           type="button"

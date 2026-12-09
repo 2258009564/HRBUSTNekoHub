@@ -91,14 +91,17 @@ onMounted(() => {
     </div>
 
     <div class="px-3">
-      <div class="flex h-9 items-center gap-2 rounded-full border border-outline-variant/70 bg-surface px-3 transition-colors spring-effects-fast focus-within:border-primary">
-        <MIcon name="search" :size="18" class="text-on-surface-variant" />
+      <div
+        class="flex h-9 cursor-text items-center gap-2 rounded-full border border-outline-variant/70 bg-surface px-3 transition-colors spring-effects-fast focus-within:border-primary"
+        @click="($event.currentTarget as HTMLElement).querySelector('input')?.focus()"
+      >
+        <MIcon name="search" :size="18" class="select-none text-on-surface-variant" />
         <input
           v-model="filterText"
           type="search"
           placeholder="筛选学院或专业..."
           aria-label="筛选学院或专业"
-          class="min-w-0 flex-1 bg-transparent typescale-body-sm text-on-surface outline-none placeholder:text-on-surface-variant/70"
+          class="min-w-0 flex-1 bg-transparent typescale-body-sm text-on-surface outline-none placeholder:select-none placeholder:text-on-surface-variant/70"
         />
         <button
           v-if="filterText"

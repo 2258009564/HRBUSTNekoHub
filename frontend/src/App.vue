@@ -46,10 +46,27 @@ const router = useRouter()
 const route = useRoute()
 
 const showSidebar = computed(() => route.name === 'home')
-const isProfile = computed(() => route.name === 'profile')
+const isProfile = computed(() => route.name === 'profile' || route.name === 'profile-section')
+const isProfileSection = computed(() => route.name === 'profile-section')
 const isSpace = computed(() => route.name === 'space')
 const isUserSpace = computed(() => route.name === 'user-space')
 const inBetterHRBUSTAndroid = ref(isBetterHRBUSTAndroid())
+
+const PROFILE_SECTION_TITLES: Record<string, string> = {
+  overview: '账号概览',
+  verify: '校园身份认证',
+  profile: '个人资料设置',
+  privacy: '空间隐私设置',
+  appeals: '被举报申诉',
+  security: '账号安全与密码',
+  about: '关于',
+}
+
+const profileMobileTitle = computed(() => {
+  if (!isProfileSection.value) return '设置'
+  const sec = typeof route.params.section === 'string' ? route.params.section : ''
+  return PROFILE_SECTION_TITLES[sec] || '设置'
+})
 
 const QUICK_LOGIN_DISMISSED_KEY = 'nekohub_bth_quick_login_dismissed'
 const quickLoginOpen = ref(false)
@@ -185,6 +202,9 @@ const homeSemester = computed(() =>
 const homeFeatured = computed(() =>
   showSidebar.value && (route.query.featured === '1' || route.query.featured === 'true'),
 )
+const homeFeaturedAuthor = computed(() =>
+  showSidebar.value && (route.query.featured_author === '1' || route.query.featured_author === 'true'),
+)
 const homeSortBy = computed(() => {
   const s = showSidebar.value && typeof route.query.sort === 'string' ? route.query.sort : 'latest'
   return s === 'hot' || s === 'likes' ? s : 'latest'
@@ -208,6 +228,7 @@ const activeFilterCount = computed(() => {
   if (homeTag.value) count += 1
   if (homeSemester.value) count += 1
   if (homeFeatured.value) count += 1
+  if (homeFeaturedAuthor.value) count += 1
   if (homeSortBy.value !== 'latest') count += 1
   return count
 })
@@ -224,6 +245,7 @@ const hasAnyHomeFilter = computed(
         homeTag.value ||
         homeSemester.value ||
         homeFeatured.value ||
+        homeFeaturedAuthor.value ||
         homeSortBy.value !== 'latest',
     ),
 )
@@ -353,6 +375,10 @@ function handleLogout() {
 function handleBackFromHeader() {
   if (isPreview.value) {
     catalog.closePreview(true)
+    return
+  }
+  if (isProfileSection.value && window.matchMedia('(max-width: 767px)').matches) {
+    router.push('/profile')
     return
   }
   if (isUserSpace.value && window.history.length > 1) {
@@ -542,26 +568,35 @@ onUnmounted(() => {
         <template #leading>
           <Transition name="topbar-swap" mode="out-in">
             <!-- 设置 / 个人空间 / 他人主页 / 文件预览顶栏左侧：返回按钮 + 页面标题 -->
-            <div v-if="isProfile || isSpace || isUserSpace || isPreview" key="subpage-or-preview" class="flex min-w-0 items-center gap-2">
-              <MButton
-                variant="tonal"
-                size="s"
-                icon="arrow_back"
-                @click="handleBackFromHeader"
-              >
-                <span class="hidden sm:inline">{{ isPreview || isUserSpace ? '返回' : '返回资料目录' }}</span>
-                <span class="sm:hidden">返回</span>
-              </MButton>
+            <div v-if="isProfile || isSpace || isUserSpace || isPreview" key="subpage-or-preview" class="flex min-w-0 items-center gap-1.5 sm:gap-2">
+              <span class="sm:hidden">
+                <MIconButton
+                  icon="arrow_back"
+                  size="s"
+                  :aria-label="isPreview || isUserSpace || isProfileSection ? '返回' : '返回资料目录'"
+                  @click="handleBackFromHeader"
+                />
+              </span>
+              <span class="hidden sm:inline-flex">
+                <MButton
+                  variant="tonal"
+                  size="s"
+                  icon="arrow_back"
+                  @click="handleBackFromHeader"
+                >
+                  {{ isPreview || isUserSpace ? '返回' : '返回资料目录' }}
+                </MButton>
+              </span>
               <h1 class="truncate typescale-title-md font-medium text-on-surface sm:typescale-title-lg">
-                {{
-                  isPreview
-                    ? previewTitle
-                    : isSpace
-                      ? '个人空间'
-                      : isUserSpace
-                        ? (catalog.viewingSpace ? `${catalog.viewingSpace.nickname} 的空间` : '用户空间')
-                        : '设置'
-                }}
+                <template v-if="isPreview">{{ previewTitle }}</template>
+                <template v-else-if="isSpace">个人空间</template>
+                <template v-else-if="isUserSpace">
+                  {{ catalog.viewingSpace ? `${catalog.viewingSpace.nickname} 的空间` : '用户空间' }}
+                </template>
+                <template v-else>
+                  <span class="md:hidden">{{ profileMobileTitle }}</span>
+                  <span class="hidden md:inline">设置</span>
+                </template>
               </h1>
               <MTooltip
                 v-if="isPreview && catalog.previewMaterial"
@@ -1109,7 +1144,14 @@ onUnmounted(() => {
             <div class="flex flex-wrap gap-1.5">
               <MChip
                 variant="filter"
-                label="仅看管理员精选"
+                label="精选作者"
+                icon="auto_awesome"
+                :selected="homeFeaturedAuthor"
+                @update:selected="setHomeQuery({ featured_author: homeFeaturedAuthor ? null : '1', page: null })"
+              />
+              <MChip
+                variant="filter"
+                label="精选文件"
                 icon="workspace_premium"
                 :selected="homeFeatured"
                 @update:selected="setHomeQuery({ featured: homeFeatured ? null : '1', page: null })"

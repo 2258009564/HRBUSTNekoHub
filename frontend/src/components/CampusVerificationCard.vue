@@ -7,14 +7,15 @@ import {
   MButton,
   MCard,
   MEmptyState,
-  MTabs,
+  MIcon,
   MTag,
   MTextField,
   useSnackbar,
-  type MTabItem,
+  type IconName,
 } from '../m3'
 import { useAuthStore } from '../stores/auth'
 import type { User, VerificationMethod, VerificationMethodInfo } from '../types'
+import { isBetterHRBUSTClient } from '../utils/betterhrbust'
 import { formatDateTime } from '../utils/format'
 
 const EDU_EMAIL_RE = /^[a-z0-9]{8,16}@stu\.hrbust\.edu\.cn$/
@@ -51,10 +52,22 @@ const verifying = ref(false)
 const cooldown = ref(0)
 const info = ref('')
 const error = ref('')
+const inBetterHRBUSTClient = ref(isBetterHRBUSTClient())
 let timer: number | undefined
 let ssoChannel: BroadcastChannel | undefined
 
-const methodTabs = computed<MTabItem[]>(() =>
+function handleBridgeReady() {
+  inBetterHRBUSTClient.value = isBetterHRBUSTClient()
+}
+
+const methodTabs = computed<
+  Array<{
+    value: VerificationMethod
+    label: string
+    icon?: IconName
+    iconUrl?: string
+  }>
+>(() =>
   methods.value.map((item) => {
     const displayName = item.method === 'sso' ? 'BetterHRBUST验证' : item.name
     return {
@@ -174,6 +187,8 @@ async function submitVerify() {
 }
 
 onMounted(() => {
+  window.addEventListener('betterhrbust:bridge-ready', handleBridgeReady)
+  handleBridgeReady()
   if (typeof BroadcastChannel !== 'undefined') {
     ssoChannel = new BroadcastChannel(SSO_CHANNEL_NAME)
     ssoChannel.onmessage = (ev) => {
@@ -189,6 +204,7 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+  window.removeEventListener('betterhrbust:bridge-ready', handleBridgeReady)
   if (timer) clearInterval(timer)
   ssoChannel?.close()
 })
@@ -290,7 +306,7 @@ watch(
 </script>
 
 <template>
-  <MCard v-if="auth.user" variant="outlined" padding="lg">
+  <MCard v-if="auth.user" variant="outlined" padding="lg" bare-mobile>
     <div class="flex flex-wrap items-start justify-between gap-3">
       <div class="space-y-1">
         <div class="flex flex-wrap items-center gap-2">
@@ -331,13 +347,42 @@ watch(
     </div>
 
     <div v-else class="mt-5 space-y-4">
-      <MTabs
-        :model-value="activeMethod"
-        :items="methodTabs"
-        variant="secondary"
+      <div
+        role="tablist"
         aria-label="校园身份认证方式"
-        @update:model-value="onSwitchMethod"
-      />
+        class="flex flex-wrap gap-2"
+      >
+        <button
+          v-for="tab in methodTabs"
+          :key="tab.value"
+          type="button"
+          role="tab"
+          :aria-selected="activeMethod === tab.value"
+          :class="[
+            'inline-flex w-full cursor-pointer items-center justify-center gap-2 rounded-full px-4 py-2.5 typescale-label-lg transition-colors spring-effects-fast sm:w-auto',
+            activeMethod === tab.value
+              ? 'bg-secondary-container font-medium text-on-secondary-container'
+              : 'border border-outline-variant/60 bg-surface-container-low text-on-surface-variant hover:bg-on-surface/8 hover:text-on-surface',
+          ]"
+          @click="onSwitchMethod(tab.value)"
+        >
+          <img
+            v-if="tab.iconUrl"
+            :src="tab.iconUrl"
+            alt=""
+            aria-hidden="true"
+            class="h-4.5 w-4.5 shrink-0 rounded-sm object-contain"
+          />
+          <MIcon
+            v-else-if="tab.icon"
+            :name="tab.icon"
+            :size="18"
+            :filled="activeMethod === tab.value"
+            class="shrink-0"
+          />
+          <span class="truncate">{{ tab.label }}</span>
+        </button>
+      </div>
 
       <form
         v-if="activeMethod === 'edu_email'"
@@ -395,31 +440,73 @@ watch(
       </form>
 
       <div v-else-if="currentMethodInfo?.available" class="space-y-4">
-        <div class="flex items-center gap-3 rounded-xl bg-surface-container-low p-3.5">
+        <div class="flex items-start gap-3 rounded-xl bg-surface-container-low p-3.5 sm:items-center">
           <img
             src="/BetterHRBUST.png"
             alt="BetterHRBUST"
             class="h-10 w-10 shrink-0 rounded-xl object-contain"
           />
-          <div class="min-w-0">
-            <div class="typescale-title-sm text-on-surface">BetterHRBUST 桌面端一键学生身份认证</div>
-            <p class="typescale-body-sm text-on-surface-variant">
-              点击下方按钮将自动唤起本机已登录教务系统的 BetterHRBUST 桌面端，实时校验在线会话，仅向本站提供经过签名的非敏感学号摘要，绝不传输教务密码与 Cookie。
+          <div class="min-w-0 flex-1">
+            <div class="typescale-title-sm text-on-surface">BetterHRBUST 一键学生身份认证</div>
+            <p class="mt-0.5 typescale-body-sm text-on-surface-variant">
+              点击下方按钮将自动唤起本机已登录教务系统的 BetterHRBUST 客户端，实时校验在线会话，仅向本站提供经过签名的非敏感学号摘要，绝不传输教务密码与 Cookie。
             </p>
           </div>
         </div>
 
+        <MBanner v-if="!inBetterHRBUSTClient" tone="info" title="使用前请先安装客户端">
+          <span class="hidden lg:inline">请先安装 1.9.0 桌面客户端（macOS、iOS 暂不支持）。</span>
+          <span class="lg:hidden">请先安装 1.9.0 Android 客户端（macOS、iOS 暂不支持）。</span>
+        </MBanner>
+
         <MBanner v-if="info" tone="success">{{ info }}</MBanner>
         <MBanner v-if="error" tone="error">{{ error }}</MBanner>
 
-        <div class="flex justify-end">
+        <div
+          :class="[
+            'flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-center',
+            inBetterHRBUSTClient ? 'sm:justify-end' : 'sm:justify-between',
+          ]"
+        >
+          <div v-if="!inBetterHRBUSTClient" class="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
+            <MButton
+              variant="outlined"
+              size="s"
+              icon="open_in_new"
+              class="w-full sm:w-auto"
+              href="https://betterhrbust.kamisato.top"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              前往介绍页
+            </MButton>
+            <MButton
+              variant="tonal"
+              size="s"
+              icon="download"
+              class="w-full sm:w-auto"
+              href="https://github.com/Glassous/BetterHRBUST/releases"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              下载客户端（Releases）
+            </MButton>
+          </div>
+
           <MButton
             variant="filled"
+            size="s"
             icon="open_in_new"
+            class="w-full sm:w-auto"
             :loading="verifying"
             @click="launchDesktopSSO"
           >
-            启动 BetterHRBUST 桌面端完成认证
+            <template v-if="inBetterHRBUSTClient">认证</template>
+            <template v-else>
+              <span class="hidden lg:inline">启动 BetterHRBUST 桌面端完成认证</span>
+              <span class="hidden sm:inline lg:hidden">启动 BetterHRBUST 客户端完成认证</span>
+              <span class="sm:hidden">启动 BetterHRBUST 认证</span>
+            </template>
           </MButton>
         </div>
       </div>

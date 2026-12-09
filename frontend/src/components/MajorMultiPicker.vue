@@ -110,8 +110,11 @@ function clearExtra() {
       />
     </div>
 
-    <div class="flex h-9 items-center gap-2 rounded-full border border-outline-variant/70 bg-surface px-3 transition-colors focus-within:border-primary">
-      <MIcon name="search" :size="16" class="shrink-0 text-on-surface-variant" />
+    <div
+      class="flex h-9 cursor-text items-center gap-2 rounded-full border border-outline-variant/70 bg-surface px-3 transition-colors focus-within:border-primary"
+      @click="($event.currentTarget as HTMLElement).querySelector('input')?.focus()"
+    >
+      <MIcon name="search" :size="16" class="shrink-0 select-none text-on-surface-variant" />
       <input
         v-model="filterQuery"
         type="search"
@@ -120,7 +123,7 @@ function clearExtra() {
         autocorrect="off"
         autocapitalize="none"
         spellcheck="false"
-        class="min-w-0 flex-1 bg-transparent typescale-body-sm text-on-surface outline-none placeholder:text-on-surface-variant/65"
+        class="min-w-0 flex-1 bg-transparent typescale-body-sm text-on-surface outline-none placeholder:select-none placeholder:text-on-surface-variant/65"
       />
       <button
         v-if="filterQuery"

@@ -7,15 +7,22 @@ const props = withDefaults(
     variant?: MCardVariant
     padding?: 'none' | 'sm' | 'md' | 'lg'
     interactive?: boolean
+    bareMobile?: boolean
     as?: string
   }>(),
-  { variant: 'elevated', padding: 'md', as: 'div' },
+  { variant: 'elevated', padding: 'md', bareMobile: false, as: 'div' },
 )
 
 const VARIANT: Record<MCardVariant, string> = {
   elevated: 'bg-surface-container-low shadow-xs',
   filled: 'bg-surface-container-highest',
   outlined: 'border border-outline-variant bg-surface',
+}
+
+const BARE_MOBILE_VARIANT: Record<MCardVariant, string> = {
+  elevated: 'bg-transparent shadow-none md:bg-surface-container-low md:shadow-xs',
+  filled: 'bg-transparent md:bg-surface-container-highest',
+  outlined: 'border-0 bg-transparent md:border md:border-outline-variant md:bg-surface',
 }
 
 const PADDING = {
@@ -25,10 +32,18 @@ const PADDING = {
   lg: 'p-6',
 }
 
+const BARE_MOBILE_PADDING = {
+  none: 'p-0',
+  sm: 'p-0 md:p-4',
+  md: 'p-0 md:p-5',
+  lg: 'p-0 md:p-6',
+}
+
 const classes = computed(() => [
-  'overflow-hidden rounded-xl transition-[box-shadow,background-color] spring-effects-fast',
-  VARIANT[props.variant],
-  PADDING[props.padding],
+  'overflow-hidden transition-[box-shadow,background-color] spring-effects-fast',
+  props.bareMobile ? 'rounded-none md:rounded-xl' : 'rounded-xl',
+  props.bareMobile ? BARE_MOBILE_VARIANT[props.variant] : VARIANT[props.variant],
+  props.bareMobile ? BARE_MOBILE_PADDING[props.padding] : PADDING[props.padding],
   props.interactive ? 'cursor-pointer hover:shadow-md' : '',
 ])
 </script>

@@ -37,6 +37,16 @@ export function isBetterHRBUSTAndroid(): boolean {
   }
 }
 
+/**
+ * 仅在 BetterHRBUST 客户端（Android 或桌面端）内嵌 WebView 中返回 true。
+ */
+export function isBetterHRBUSTClient(): boolean {
+  if (typeof window === 'undefined' || typeof navigator === 'undefined') return false
+  if (isBetterHRBUSTAndroid()) return true
+  if (navigator.userAgent.includes('BetterHRBUST')) return true
+  return Boolean(window.BetterHRBUSTDesktopBridge)
+}
+
 function activeBridge(): BetterHRBUSTBridge | undefined {
   if (typeof window === 'undefined') return undefined
   return window.BetterHRBUSTAndroidBridge || window.BetterHRBUSTDesktopBridge

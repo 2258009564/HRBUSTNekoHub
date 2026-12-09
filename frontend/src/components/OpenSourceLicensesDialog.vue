@@ -5,7 +5,7 @@ import {
   THIRD_PARTY_LICENSES,
   type OpenSourceLicenseItem,
 } from '../data/legal'
-import { MButton, MDialog, MIcon, MTag } from '../m3'
+import { MButton, MDialog, MIcon, MIconButton, MTag } from '../m3'
 
 const props = defineProps<{
   open: boolean
@@ -36,9 +36,19 @@ watch(
     <div v-if="selectedItem" class="space-y-4">
       <div class="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-surface-container-low px-3.5 py-2.5">
         <div class="flex flex-wrap items-center gap-2">
-          <MButton variant="text" size="xs" icon="arrow_back" @click="selectedItem = null">
-            返回列表
-          </MButton>
+          <span class="sm:hidden">
+            <MIconButton
+              icon="arrow_back"
+              size="xs"
+              aria-label="返回列表"
+              @click="selectedItem = null"
+            />
+          </span>
+          <span class="hidden sm:inline-flex">
+            <MButton variant="text" size="xs" icon="arrow_back" @click="selectedItem = null">
+              返回列表
+            </MButton>
+          </span>
           <MTag :label="selectedItem.license" tone="primary" />
           <span class="typescale-body-sm text-on-surface-variant">
             Copyright (c) {{ selectedItem.copyright }}

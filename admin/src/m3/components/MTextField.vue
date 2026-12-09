@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, useId } from 'vue'
+import { computed, ref, useId } from 'vue'
 import type { IconName } from '../icons'
 import MIcon from './MIcon.vue'
 
@@ -41,6 +41,7 @@ const emit = defineEmits<{
 }>()
 
 const autoId = useId()
+const inputRef = ref<HTMLInputElement | null>(null)
 const inputId = computed(() => props.id ?? autoId)
 const supportId = computed(() => `${inputId.value}-support`)
 const supportText = computed(() =>
@@ -62,32 +63,40 @@ const containerClass = computed(() => [
           ? 'border-error shadow-[inset_0_0_0_1px_var(--md-sys-color-error)]'
           : 'border-outline hover:border-on-surface-variant focus-within:border-primary focus-within:shadow-[inset_0_0_0_1px_var(--md-sys-color-primary)]',
       ],
-  props.disabled ? 'cursor-not-allowed opacity-38' : '',
+  props.disabled ? 'cursor-not-allowed opacity-38' : 'cursor-text',
 ])
 
 function onInput(event: Event) {
   emit('update:modelValue', (event.target as HTMLInputElement).value)
 }
+
+function onContainerClick(event: MouseEvent) {
+  if (props.disabled) return
+  const target = event.target as HTMLElement | null
+  if (target?.closest('button, a, input, textarea, select')) return
+  inputRef.value?.focus()
+}
 </script>
 
 <template>
   <div class="flex w-full flex-col gap-1.5">
-    <label v-if="label" :for="inputId" class="typescale-label-lg text-on-surface">
+    <label v-if="label" :for="inputId" class="typescale-label-lg select-none text-on-surface">
       {{ label }}<span v-if="required" aria-hidden="true" class="text-error"> *</span>
     </label>
 
-    <div :class="containerClass">
+    <div :class="containerClass" @click="onContainerClick">
       <MIcon
         v-if="leadingIcon"
         :name="leadingIcon"
         :size="20"
-        class="shrink-0 text-on-surface-variant"
+        class="shrink-0 select-none text-on-surface-variant"
       />
 
-      <span v-if="prefix" class="shrink-0 typescale-body-md text-on-surface-variant">{{ prefix }}</span>
+      <span v-if="prefix" class="shrink-0 select-none typescale-body-md text-on-surface-variant">{{ prefix }}</span>
 
       <input
         :id="inputId"
+        ref="inputRef"
         :name="name"
         :type="type"
         :value="modelValue ?? ''"
@@ -102,19 +111,19 @@ function onInput(event: Event) {
         :minlength="minlength"
         :aria-invalid="error || undefined"
         :aria-describedby="supportText ? supportId : undefined"
-        class="min-w-0 flex-1 bg-transparent outline-none typescale-body-md text-on-surface placeholder:text-on-surface-variant/65 disabled:cursor-not-allowed"
+        class="min-w-0 flex-1 bg-transparent outline-none typescale-body-md text-on-surface placeholder:select-none placeholder:text-on-surface-variant/65 disabled:cursor-not-allowed"
         @input="onInput"
         @keydown.enter="emit('enter')"
       />
 
-      <span v-if="suffix" class="shrink-0 typescale-body-md text-on-surface-variant">{{ suffix }}</span>
+      <span v-if="suffix" class="shrink-0 select-none typescale-body-md text-on-surface-variant">{{ suffix }}</span>
 
       <slot name="trailing">
         <MIcon
           v-if="trailingIcon"
           :name="trailingIcon"
           :size="20"
-          class="shrink-0 text-on-surface-variant"
+          class="shrink-0 select-none text-on-surface-variant"
         />
       </slot>
     </div>
@@ -122,7 +131,7 @@ function onInput(event: Event) {
     <p
       v-if="supportText"
       :id="supportId"
-      :class="['px-1 typescale-body-sm', error ? 'text-error' : 'text-on-surface-variant']"
+      :class="['px-1 select-none typescale-body-sm', error ? 'text-error' : 'text-on-surface-variant']"
     >
       {{ supportText }}
     </p>

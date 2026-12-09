@@ -151,8 +151,11 @@ async function linkCourse(course: Course) {
         </div>
       </MBanner>
 
-      <div class="flex h-11 items-center gap-2.5 rounded-full border border-outline-variant/80 bg-surface-container-low px-4 transition-colors focus-within:border-primary">
-        <MIcon name="search" :size="18" class="shrink-0 text-on-surface-variant" />
+      <div
+        class="flex h-11 cursor-text items-center gap-2.5 rounded-full border border-outline-variant/80 bg-surface-container-low px-4 transition-colors focus-within:border-primary"
+        @click="($event.currentTarget as HTMLElement).querySelector('input')?.focus()"
+      >
+        <MIcon name="search" :size="18" class="shrink-0 select-none text-on-surface-variant" />
         <input
           :value="search"
           type="search"
@@ -161,7 +164,7 @@ async function linkCourse(course: Course) {
           autocorrect="off"
           autocapitalize="none"
           spellcheck="false"
-          class="min-w-0 flex-1 bg-transparent typescale-body-md text-on-surface outline-none placeholder:text-on-surface-variant/65"
+          class="min-w-0 flex-1 bg-transparent typescale-body-md text-on-surface outline-none placeholder:select-none placeholder:text-on-surface-variant/65"
           @input="onSearchInput(($event.target as HTMLInputElement).value)"
         />
         <button

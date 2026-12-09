@@ -53,23 +53,48 @@ const snackbar = useSnackbar()
 const myStats = ref<UserStats | null>(null)
 type ProfileSection = 'overview' | 'verify' | 'profile' | 'privacy' | 'appeals' | 'security' | 'about'
 
-function parseInitialSection(): ProfileSection {
-  const s = route.query.tab
-  if (
-    s === 'verify' ||
-    s === 'profile' ||
-    s === 'privacy' ||
-    s === 'appeals' ||
-    s === 'security' ||
-    s === 'about' ||
-    s === 'overview'
-  ) {
-    return s
+const VALID_SECTIONS = new Set<ProfileSection>([
+  'overview',
+  'verify',
+  'profile',
+  'privacy',
+  'appeals',
+  'security',
+  'about',
+])
+
+function parseSection(raw: unknown): ProfileSection | null {
+  if (typeof raw === 'string' && VALID_SECTIONS.has(raw as ProfileSection)) {
+    return raw as ProfileSection
   }
-  return 'overview'
+  return null
 }
 
-const activeSection = ref<ProfileSection>(parseInitialSection())
+const isSectionRoute = computed(() => route.name === 'profile-section')
+
+const activeSection = computed<ProfileSection>(() => {
+  if (isSectionRoute.value) {
+    return parseSection(route.params.section) ?? 'overview'
+  }
+  return parseSection(route.query.tab) ?? 'overview'
+})
+
+function selectSection(section: ProfileSection) {
+  router.push({ name: 'profile-section', params: { section } })
+}
+
+watch(
+  () => [route.name, route.query.tab] as const,
+  ([name, tab]) => {
+    if (name !== 'profile') return
+    const parsed = parseSection(tab)
+    if (!parsed) return
+    const nextQuery = { ...route.query }
+    delete nextQuery.tab
+    router.replace({ name: 'profile-section', params: { section: parsed }, query: nextQuery })
+  },
+  { immediate: true },
+)
 
 // 被举报与申诉状态
 const myReports = ref<MyReportItem[]>([])
@@ -608,9 +633,24 @@ onMounted(async () => {
     <template v-if="!auth.isLoggedIn && activeSection === 'about'">
       <div class="mx-auto max-w-4xl space-y-4">
         <div class="flex flex-wrap items-center justify-between gap-2">
-          <MButton variant="tonal" size="s" icon="arrow_back" @click="activeSection = 'overview'">
-            返回登录提示
-          </MButton>
+          <span class="sm:hidden">
+            <MIconButton
+              icon="arrow_back"
+              size="s"
+              aria-label="返回"
+              @click="router.push('/profile')"
+            />
+          </span>
+          <span class="hidden sm:inline-flex">
+            <MButton
+              variant="tonal"
+              size="s"
+              icon="arrow_back"
+              @click="router.push('/profile')"
+            >
+              返回登录提示
+            </MButton>
+          </span>
           <MButton
             variant="filled"
             size="s"
@@ -624,7 +664,7 @@ onMounted(async () => {
       </div>
     </template>
 
-    <MCard v-else-if="!auth.isLoggedIn" variant="outlined" padding="lg">
+    <MCard v-else-if="!auth.isLoggedIn" variant="outlined" padding="lg" bare-mobile>
       <MEmptyState
         icon="person"
         title="登录后查看设置"
@@ -641,7 +681,7 @@ onMounted(async () => {
           <MButton
             variant="tonal"
             icon="info"
-            @click="activeSection = 'about'"
+            @click="selectSection('about')"
           >
             关于与开源许可
           </MButton>
@@ -653,9 +693,12 @@ onMounted(async () => {
       v-else-if="auth.user"
       class="grid grid-cols-1 gap-5 md:grid-cols-[240px_minmax(0,1fr)] lg:grid-cols-[280px_minmax(0,1fr)] md:items-start"
     >
-      <!-- 左侧：用户摘要 + 分栏导航列表 -->
-      <aside aria-label="个人资料导航" class="space-y-4 md:sticky md:top-20">
-        <MCard variant="elevated" padding="md">
+      <!-- 左侧：用户摘要 + 导航列表（移动端二级页面仅显示设置列表，进入三级子页后隐藏） -->
+      <aside
+        aria-label="个人资料导航"
+        :class="['space-y-4 md:sticky md:top-20', isSectionRoute ? 'hidden md:block' : 'block']"
+      >
+        <MCard variant="elevated" padding="md" class="!shadow-none">
           <div class="flex items-center gap-3.5">
             <MAvatar
               :src="resolveApiUrl(auth.user.avatar_url)"
@@ -682,8 +725,36 @@ onMounted(async () => {
         </MCard>
 
         <nav aria-label="设置与记录分类">
-          <MCard variant="outlined" padding="sm">
-            <div class="flex gap-1 overflow-x-auto pb-1 md:flex-col md:overflow-visible md:pb-0">
+          <!-- 移动端二级页面：手机设置风格列表 -->
+          <MCard variant="outlined" padding="none" class="overflow-hidden md:hidden">
+            <div class="divide-y divide-outline-variant/40">
+              <button
+                v-for="item in navSections"
+                :key="item.id"
+                type="button"
+                class="flex w-full cursor-pointer items-center gap-3.5 px-4 py-3.5 text-left transition-colors hover:bg-on-surface/5 active:bg-on-surface/10"
+                @click="selectSection(item.id)"
+              >
+                <span class="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-surface-container-high text-primary">
+                  <MIcon :name="item.icon" :size="20" />
+                </span>
+                <span class="min-w-0 flex-1 truncate typescale-body-lg text-on-surface">
+                  {{ item.label }}
+                </span>
+                <span
+                  v-if="item.badge"
+                  class="shrink-0 rounded-full bg-warning-container px-2 py-0.5 typescale-label-sm text-on-warning-container"
+                >
+                  {{ item.badge }}
+                </span>
+                <MIcon name="chevron_right" :size="20" class="shrink-0 text-on-surface-variant" />
+              </button>
+            </div>
+          </MCard>
+
+          <!-- PC 端侧栏导航（保持原样） -->
+          <MCard variant="outlined" padding="sm" class="hidden md:block">
+            <div class="flex flex-col gap-1">
               <button
                 v-for="item in navSections"
                 :key="item.id"
@@ -695,7 +766,7 @@ onMounted(async () => {
                     ? 'bg-secondary-container font-medium text-on-secondary-container'
                     : 'text-on-surface-variant hover:bg-on-surface/8 hover:text-on-surface',
                 ]"
-                @click="activeSection = item.id"
+                @click="selectSection(item.id)"
               >
                 <MIcon
                   :name="item.icon"
@@ -703,7 +774,7 @@ onMounted(async () => {
                   :filled="activeSection === item.id"
                   class="shrink-0"
                 />
-                <span class="whitespace-nowrap typescale-label-lg md:min-w-0 md:flex-1 md:truncate">
+                <span class="min-w-0 flex-1 truncate typescale-label-lg">
                   {{ item.label }}
                 </span>
                 <span
@@ -718,11 +789,11 @@ onMounted(async () => {
         </nav>
       </aside>
 
-      <!-- 右侧：当前选中的具体设置或记录面板 -->
-      <section class="min-w-0 space-y-4">
+      <!-- 右侧：当前选中的具体设置或记录面板（移动端仅在三级子页显示） -->
+      <section :class="['min-w-0 space-y-4', isSectionRoute ? 'block' : 'hidden md:block']">
         <!-- 1. 账号概览 -->
         <template v-if="activeSection === 'overview'">
-          <MCard variant="outlined" padding="lg">
+          <MCard variant="outlined" padding="lg" bare-mobile>
             <div class="flex flex-wrap items-start justify-between gap-3">
               <div class="space-y-1">
                 <h2 class="typescale-title-lg text-on-surface">账号概览</h2>
@@ -773,14 +844,14 @@ onMounted(async () => {
             >
               <div class="flex flex-wrap items-center justify-between gap-2">
                 <span>你可以正常下载全站资料；完成校园身份认证后即可上传分享资料。</span>
-                <MButton variant="tonal" size="xs" @click="activeSection = 'verify'">
+                <MButton variant="tonal" size="xs" @click="selectSection('verify')">
                   去认证
                 </MButton>
               </div>
             </MBanner>
           </MCard>
 
-          <MCard v-if="myStats" variant="outlined" padding="lg">
+          <MCard v-if="myStats" variant="outlined" padding="lg" bare-mobile>
             <div class="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <div class="flex items-center gap-2">
@@ -818,7 +889,7 @@ onMounted(async () => {
         <CampusVerificationCard v-else-if="activeSection === 'verify'" />
 
         <!-- 3. 个人资料设置 -->
-        <MCard v-else-if="activeSection === 'profile'" variant="outlined" padding="lg">
+        <MCard v-else-if="activeSection === 'profile'" variant="outlined" padding="lg" bare-mobile>
           <div class="space-y-1">
             <h2 id="profile-settings-heading" class="typescale-title-lg text-on-surface">个人设置</h2>
             <p class="typescale-body-sm text-on-surface-variant">
@@ -835,17 +906,20 @@ onMounted(async () => {
             请补充你所在的学院、专业和年级，方便快速上传与浏览资料。
           </MBanner>
 
-          <div class="mt-5 flex flex-wrap items-center gap-4 rounded-2xl bg-surface-container-low p-4">
-            <MAvatar
-              :src="resolveApiUrl(auth.user.avatar_url)"
-              :name="auth.user.nickname"
-              size="l"
-            />
-            <div class="min-w-0 flex-1 space-y-1">
-              <p class="typescale-label-lg text-on-surface">个人头像</p>
-              <p class="typescale-body-sm text-on-surface-variant">
-                支持 PNG、JPG 或 WebP 格式（原图 20MB 以内），上传前可截取 1:1 区域并自动压缩
-              </p>
+          <div class="mt-5 flex flex-col gap-3.5 rounded-2xl bg-surface-container-low p-4 sm:flex-row sm:flex-wrap sm:items-center sm:gap-4">
+            <div class="flex min-w-0 flex-1 items-center gap-3.5">
+              <MAvatar
+                :src="resolveApiUrl(auth.user.avatar_url)"
+                :name="auth.user.nickname"
+                size="l"
+                class="shrink-0"
+              />
+              <div class="min-w-0 flex-1 space-y-1">
+                <p class="typescale-label-lg text-on-surface">个人头像</p>
+                <p class="typescale-body-sm text-on-surface-variant">
+                  支持 PNG、JPG 或 WebP 格式（原图 20MB 以内），上传前可截取 1:1 区域并自动压缩
+                </p>
+              </div>
             </div>
             <input
               ref="avatarInput"
@@ -854,7 +928,7 @@ onMounted(async () => {
               class="hidden"
               @change="handleAvatarSelected"
             />
-            <div class="flex items-center gap-2">
+            <div class="flex flex-wrap items-center gap-2 sm:shrink-0">
               <MButton
                 variant="tonal"
                 size="s"
@@ -951,7 +1025,7 @@ onMounted(async () => {
         </MCard>
 
         <!-- 3.5 空间隐私设置 -->
-        <MCard v-else-if="activeSection === 'privacy'" variant="outlined" padding="lg" class="space-y-5">
+        <MCard v-else-if="activeSection === 'privacy'" variant="outlined" padding="lg" bare-mobile class="space-y-5">
           <div class="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 class="typescale-title-lg font-medium text-on-surface">个人空间隐私设置</h2>
@@ -971,17 +1045,18 @@ onMounted(async () => {
           </div>
 
           <div class="divide-y divide-outline-variant/40 rounded-2xl border border-outline-variant/50 bg-surface-container-low/40">
-            <div class="flex items-center justify-between gap-4 px-5 py-4">
-              <div class="min-w-0 space-y-1">
+            <div class="flex items-center justify-between gap-3 px-4 py-3.5 sm:gap-4 sm:px-5 sm:py-4">
+              <div class="min-w-0 flex-1 space-y-1">
                 <p class="typescale-title-sm font-medium text-on-surface">允许他人查看我的个人主页</p>
                 <p class="typescale-body-sm text-on-surface-variant">
                   关闭后，其他用户点击你的头像或昵称时将被拦截，完全无法进入你的对外个人主页
                 </p>
               </div>
               <MSwitch
+                class="shrink-0"
                 :model-value="allowSpaceView"
                 :disabled="savingPrivacy"
-                label="允许他人查看我的个人主页"
+                aria-label="允许他人查看我的个人主页"
                 @update:model-value="
                   (v) => {
                     allowSpaceView = v
@@ -991,17 +1066,18 @@ onMounted(async () => {
               />
             </div>
 
-            <div class="flex items-center justify-between gap-4 px-5 py-4">
-              <div class="min-w-0 space-y-1">
+            <div class="flex items-center justify-between gap-3 px-4 py-3.5 sm:gap-4 sm:px-5 sm:py-4">
+              <div class="min-w-0 flex-1 space-y-1">
                 <p class="typescale-title-sm font-medium text-on-surface">公开我的点赞记录（资料与评论）</p>
                 <p class="typescale-body-sm text-on-surface-variant">
                   默认仅自己可见；开启后，访问你主页的用户可查看你点赞过的资料与评论
                 </p>
               </div>
               <MSwitch
+                class="shrink-0"
                 :model-value="showLikes"
                 :disabled="savingPrivacy"
-                label="公开我的点赞记录"
+                aria-label="公开我的点赞记录"
                 @update:model-value="
                   (v) => {
                     showLikes = v
@@ -1011,17 +1087,18 @@ onMounted(async () => {
               />
             </div>
 
-            <div class="flex items-center justify-between gap-4 px-5 py-4">
-              <div class="min-w-0 space-y-1">
+            <div class="flex items-center justify-between gap-3 px-4 py-3.5 sm:gap-4 sm:px-5 sm:py-4">
+              <div class="min-w-0 flex-1 space-y-1">
                 <p class="typescale-title-sm font-medium text-on-surface">公开我的收藏记录（资料与评论）</p>
                 <p class="typescale-body-sm text-on-surface-variant">
                   默认仅自己可见；开启后，访问你主页的用户可查看你收藏过的资料与评论
                 </p>
               </div>
               <MSwitch
+                class="shrink-0"
                 :model-value="showFavorites"
                 :disabled="savingPrivacy"
-                label="公开我的收藏记录"
+                aria-label="公开我的收藏记录"
                 @update:model-value="
                   (v) => {
                     showFavorites = v
@@ -1039,7 +1116,7 @@ onMounted(async () => {
 
         <!-- 4. 被举报申诉（资料 + 评论） -->
         <template v-else-if="activeSection === 'appeals'">
-          <MCard variant="outlined" padding="lg" class="space-y-4">
+          <MCard variant="outlined" padding="lg" bare-mobile class="space-y-4">
             <div class="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h2 class="typescale-title-lg text-on-surface">被举报记录与申诉</h2>
@@ -1224,7 +1301,7 @@ onMounted(async () => {
         </template>
 
         <!-- 5. 账号安全与密码 -->
-        <MCard v-else-if="activeSection === 'security'" variant="outlined" padding="lg">
+        <MCard v-else-if="activeSection === 'security'" variant="outlined" padding="lg" bare-mobile>
           <div class="flex flex-wrap items-center justify-between gap-3">
             <div class="space-y-1">
               <h2 id="password-settings-heading" class="typescale-title-lg text-on-surface">账号安全 · 修改密码</h2>

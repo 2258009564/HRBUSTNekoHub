@@ -73,7 +73,7 @@ onMounted(() => {
 <template>
   <div class="space-y-4">
     <!-- 1. 项目介绍与仓库 -->
-    <MCard variant="outlined" padding="lg">
+    <MCard variant="outlined" padding="lg" bare-mobile>
       <div class="flex flex-wrap items-start justify-between gap-4">
         <div class="flex min-w-0 items-center gap-3.5">
           <picture class="shrink-0">
@@ -136,7 +136,7 @@ onMounted(() => {
     </MCard>
 
     <!-- 2. 隐私协议、用户协议与版权声明 -->
-    <MCard variant="outlined" padding="lg">
+    <MCard variant="outlined" padding="lg" bare-mobile>
       <div class="flex flex-wrap items-start justify-between gap-3">
         <div class="space-y-1">
           <h3 class="typescale-title-md font-semibold text-on-surface">隐私协议与社区规范</h3>
@@ -160,7 +160,7 @@ onMounted(() => {
     </MCard>
 
     <!-- 3. 开源许可入口 -->
-    <MCard variant="outlined" padding="lg">
+    <MCard variant="outlined" padding="lg" bare-mobile>
       <div class="flex flex-wrap items-center justify-between gap-3">
         <div class="space-y-1">
           <div class="flex flex-wrap items-center gap-2">
@@ -183,7 +183,7 @@ onMounted(() => {
     </MCard>
 
     <!-- 4. 社区共建：自动拉取 GitHub 开放 Issue -->
-    <MCard variant="outlined" padding="lg">
+    <MCard variant="outlined" padding="lg" bare-mobile>
       <div class="space-y-4">
         <div class="flex flex-wrap items-start justify-between gap-3">
           <div class="space-y-1">

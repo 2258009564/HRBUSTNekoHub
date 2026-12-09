@@ -385,6 +385,7 @@ func (h *MaterialHandler) List(c *gin.Context) {
 	tag := strings.TrimSpace(c.Query("tag"))
 	semester := strings.TrimSpace(c.Query("semester"))
 	featured := strings.TrimSpace(c.Query("featured"))
+	featuredAuthor := strings.TrimSpace(c.Query("featured_author"))
 	sortBy := strings.TrimSpace(c.Query("sort"))
 	q := strings.TrimSpace(c.Query("q"))
 
@@ -434,6 +435,10 @@ func (h *MaterialHandler) List(c *gin.Context) {
 	}
 	if featured == "1" || strings.EqualFold(featured, "true") {
 		query = query.Where("materials.is_featured = ?", true)
+	}
+	if featuredAuthor == "1" || strings.EqualFold(featuredAuthor, "true") {
+		query = query.Joins("JOIN users uploader ON uploader.id = materials.uploader_id").
+			Where("uploader.is_featured_author = ? AND uploader.is_verified = ? AND uploader.is_banned = ? AND uploader.role <> ?", true, true, false, model.RoleAdmin)
 	}
 	if q != "" {
 		like := "%" + escapeLike(q) + "%"

@@ -719,9 +719,10 @@ function visibleReplies(root: CommentItem): CommentItem[] {
         <div
           ref="composerRef"
           :class="[
-            'flex gap-2 rounded-2xl border border-outline-variant bg-surface-container px-3 py-1.5 transition-[border-color,box-shadow] spring-effects-fast focus-within:border-primary focus-within:shadow-[inset_0_0_0_1px_var(--md-sys-color-primary)]',
+            'flex cursor-text gap-2 rounded-2xl border border-outline-variant bg-surface-container px-3 py-1.5 transition-[border-color,box-shadow] spring-effects-fast focus-within:border-primary focus-within:shadow-[inset_0_0_0_1px_var(--md-sys-color-primary)]',
             isMultiline ? 'flex-col' : 'items-center',
           ]"
+          @click="($event.target as HTMLElement)?.closest('button') ? undefined : textareaRef?.focus()"
         >
           <textarea
             ref="textareaRef"
@@ -730,7 +731,7 @@ function visibleReplies(root: CommentItem): CommentItem[] {
             :placeholder="auth.isLoggedIn ? (replyTarget ? `回复 @${replyTarget.nickname}...` : '发一条友善的评论吧...') : '登录后即可发表评论...'"
             aria-label="评论输入框"
             :class="[
-              'resize-none bg-transparent py-1 typescale-body-md leading-6 text-on-surface outline-none placeholder:text-on-surface-variant/65',
+              'resize-none bg-transparent py-1 typescale-body-md leading-6 text-on-surface outline-none placeholder:select-none placeholder:text-on-surface-variant/65',
               isMultiline ? 'w-full overflow-y-auto' : 'min-w-0 flex-1 overflow-y-hidden',
             ]"
             style="height: 32px"

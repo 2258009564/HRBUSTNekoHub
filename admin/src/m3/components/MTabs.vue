@@ -51,6 +51,12 @@ const emit = defineEmits<{ 'update:modelValue': [value: string | number] }>()
         :size="20"
         :filled="item.value === modelValue"
       />
+      <img
+        v-else-if="item.iconUrl"
+        :src="item.iconUrl"
+        alt=""
+        class="h-5 w-5 shrink-0 rounded-md object-contain"
+      />
       <span :class="variant === 'primary' ? 'typescale-title-sm' : 'typescale-label-lg'">
         {{ item.label }}
       </span>

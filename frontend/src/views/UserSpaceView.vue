@@ -10,6 +10,7 @@ import {
   MCard,
   MEmptyState,
   MIcon,
+  MIconButton,
   MList,
   MListItem,
   MLoadingIndicator,
@@ -485,7 +486,7 @@ onUnmounted(() => {
     </div>
 
     <!-- 主页关闭或不存在 -->
-    <MCard v-else-if="spaceError || !spaceData" variant="outlined" padding="lg" class="mx-auto max-w-xl">
+    <MCard v-else-if="spaceError || !spaceData" variant="outlined" padding="lg" bare-mobile class="mx-auto max-w-xl">
       <MEmptyState
         :icon="spacePrivate ? 'lock' : 'person_off'"
         :title="spacePrivate ? '该用户已关闭个人主页' : '无法查看该用户空间'"
@@ -493,7 +494,17 @@ onUnmounted(() => {
       >
         <template #actions>
           <div class="flex flex-wrap items-center justify-center gap-2">
-            <MButton variant="tonal" icon="arrow_back" @click="router.back()">返回上一页</MButton>
+            <span class="sm:hidden">
+              <MIconButton
+                icon="arrow_back"
+                size="s"
+                aria-label="返回上一页"
+                @click="router.back()"
+              />
+            </span>
+            <span class="hidden sm:inline-flex">
+              <MButton variant="tonal" icon="arrow_back" @click="router.back()">返回上一页</MButton>
+            </span>
             <MButton variant="filled" icon="home" @click="router.push('/')">回到资料目录</MButton>
           </div>
         </template>
@@ -688,7 +699,7 @@ onUnmounted(() => {
         </MBanner>
 
         <!-- 1. 上传资料 -->
-        <MCard v-if="activeTab === 'uploads'" variant="outlined" padding="none">
+        <MCard v-if="activeTab === 'uploads'" variant="outlined" padding="none" bare-mobile>
           <div class="flex flex-wrap items-center justify-between gap-3 border-b border-outline-variant/50 px-5 py-3.5">
             <div class="flex items-center gap-2">
               <h2 class="typescale-title-md font-medium text-on-surface">上传资料</h2>
@@ -803,7 +814,7 @@ onUnmounted(() => {
         </MCard>
 
         <!-- 2. TA 的合集 -->
-        <MCard v-else-if="activeTab === 'collections'" variant="outlined" padding="none">
+        <MCard v-else-if="activeTab === 'collections'" variant="outlined" padding="none" bare-mobile>
           <div class="flex items-center justify-between gap-3 border-b border-outline-variant/50 px-5 py-3.5">
             <div class="flex items-center gap-2">
               <h2 class="typescale-title-md font-medium text-on-surface">TA 的合集</h2>
@@ -873,7 +884,7 @@ onUnmounted(() => {
         </MCard>
 
         <!-- 3. TA 的点赞 -->
-        <MCard v-else-if="activeTab === 'likes'" variant="outlined" padding="none">
+        <MCard v-else-if="activeTab === 'likes'" variant="outlined" padding="none" bare-mobile>
           <div class="flex flex-wrap items-center justify-between gap-3 border-b border-outline-variant/50 px-5 py-3.5">
             <h2 class="typescale-title-md font-medium text-on-surface">
               TA 的点赞
@@ -999,7 +1010,7 @@ onUnmounted(() => {
         </MCard>
 
         <!-- 4. TA 的收藏 -->
-        <MCard v-else-if="activeTab === 'favorites'" variant="outlined" padding="none">
+        <MCard v-else-if="activeTab === 'favorites'" variant="outlined" padding="none" bare-mobile>
           <div class="flex flex-wrap items-center justify-between gap-3 border-b border-outline-variant/50 px-5 py-3.5">
             <h2 class="typescale-title-md font-medium text-on-surface">
               TA 的收藏
@@ -1125,7 +1136,7 @@ onUnmounted(() => {
         </MCard>
 
         <!-- 5. 关注与粉丝 -->
-        <MCard v-else variant="outlined" padding="none">
+        <MCard v-else variant="outlined" padding="none" bare-mobile>
           <div class="flex flex-wrap items-center justify-between gap-3 border-b border-outline-variant/50 px-5 py-3.5">
             <h2 class="typescale-title-md font-medium text-on-surface">关注与粉丝</h2>
             <MSegmentedButton

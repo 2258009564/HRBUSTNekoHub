@@ -53,7 +53,7 @@ onMounted(() => updateKey('GET'))
 </script>
 
 <template>
-  <MCard variant="outlined" padding="lg">
+  <MCard variant="outlined" padding="lg" bare-mobile>
     <section aria-labelledby="agent-upload-heading" class="space-y-3">
       <h2 id="agent-upload-heading" class="typescale-title-lg text-on-surface">Agent 上传</h2>
       <p class="typescale-body-sm text-on-surface-variant">

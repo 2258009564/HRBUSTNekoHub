@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { ref } from 'vue'
 import MIcon from './MIcon.vue'
 import MIconButton from './MIconButton.vue'
 import MLoadingIndicator from './MLoadingIndicator.vue'
@@ -20,8 +21,16 @@ const emit = defineEmits<{
   submit: [value: string]
 }>()
 
+const inputRef = ref<HTMLInputElement | null>(null)
+
 function onInput(event: Event) {
   emit('update:modelValue', (event.target as HTMLInputElement).value)
+}
+
+function onFormClick(event: MouseEvent) {
+  if (props.disabled) return
+  if ((event.target as HTMLElement | null)?.closest('button, a, input')) return
+  inputRef.value?.focus()
 }
 </script>
 
@@ -31,14 +40,17 @@ function onInput(event: Event) {
     :class="[
       'flex w-full items-center rounded-full bg-surface-container-high transition-colors spring-effects-fast focus-within:bg-surface-container-highest',
       compact ? 'h-10 gap-2 px-3.5' : 'h-14 gap-3 px-4',
+      disabled ? 'cursor-not-allowed' : 'cursor-text',
     ]"
+    @click="onFormClick"
     @submit.prevent="emit('submit', props.modelValue)"
   >
-    <MIcon name="search" :size="compact ? 20 : 24" class="shrink-0 text-on-surface-variant" />
+    <MIcon name="search" :size="compact ? 20 : 24" class="shrink-0 select-none text-on-surface-variant" />
     <input
+      ref="inputRef"
       type="search"
       :class="[
-        'min-w-0 flex-1 bg-transparent outline-none text-on-surface placeholder:text-on-surface-variant/70',
+        'min-w-0 flex-1 bg-transparent outline-none text-on-surface placeholder:select-none placeholder:text-on-surface-variant/70',
         compact ? 'typescale-body-md' : 'typescale-body-lg',
       ]"
       :value="modelValue"

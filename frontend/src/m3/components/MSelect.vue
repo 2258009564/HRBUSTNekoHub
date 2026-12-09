@@ -106,6 +106,9 @@ function updatePosition() {
   menuStyle.value = openUpward
     ? {
         position: 'fixed',
+        inset: 'auto',
+        margin: '0',
+        padding: '0',
         left: `${rect.left}px`,
         bottom: `${viewportHeight - rect.top + 4}px`,
         width: `${rect.width}px`,
@@ -114,12 +117,42 @@ function updatePosition() {
       }
     : {
         position: 'fixed',
+        inset: 'auto',
+        margin: '0',
+        padding: '0',
         left: `${rect.left}px`,
         top: `${rect.bottom + 4}px`,
         width: `${rect.width}px`,
         maxHeight: `${maxHeight}px`,
         transformOrigin: 'top center',
       }
+}
+
+function onMenuEnter(el: Element) {
+  const node = el as HTMLElement & { showPopover?: () => void }
+  if (typeof node.showPopover === 'function') {
+    try {
+      if (!node.matches(':popover-open')) {
+        node.showPopover()
+      }
+    } catch {
+      // 忽略已打开或不支持的环境异常
+    }
+  }
+  updatePosition()
+}
+
+function onMenuAfterLeave(el: Element) {
+  const node = el as HTMLElement & { hidePopover?: () => void }
+  if (typeof node.hidePopover === 'function') {
+    try {
+      if (node.matches(':popover-open')) {
+        node.hidePopover()
+      }
+    } catch {
+      // 忽略已关闭或不支持的环境异常
+    }
+  }
 }
 
 async function openList() {
@@ -228,6 +261,7 @@ function onListKeyDown(event: KeyboardEvent) {
     }
   } else if (event.key === 'Escape') {
     event.preventDefault()
+    event.stopPropagation()
     closeList(true)
   } else if (event.key === 'Tab') {
     closeList()
@@ -242,13 +276,25 @@ function onViewportChange(event: Event) {
 
 useDismiss({ active: open, containers: [root, list], onDismiss: () => closeList() })
 
+let ancestorPopover: HTMLElement | null = null
+
+function onAncestorBeforeToggle(event: Event) {
+  if ((event as ToggleEvent).newState === 'closed' && open.value) {
+    closeList()
+  }
+}
+
 watch(open, (isOpen) => {
   if (isOpen) {
     window.addEventListener('resize', onViewportChange)
     window.addEventListener('scroll', onViewportChange, true)
+    ancestorPopover = root.value?.closest<HTMLElement>('[popover]') ?? null
+    ancestorPopover?.addEventListener('beforetoggle', onAncestorBeforeToggle)
   } else {
     window.removeEventListener('resize', onViewportChange)
     window.removeEventListener('scroll', onViewportChange, true)
+    ancestorPopover?.removeEventListener('beforetoggle', onAncestorBeforeToggle)
+    ancestorPopover = null
   }
 })
 
@@ -261,6 +307,8 @@ watch(activeIndex, async (index) => {
 onUnmounted(() => {
   window.removeEventListener('resize', onViewportChange)
   window.removeEventListener('scroll', onViewportChange, true)
+  ancestorPopover?.removeEventListener('beforetoggle', onAncestorBeforeToggle)
+  ancestorPopover = null
 })
 </script>
 
@@ -329,114 +377,116 @@ onUnmounted(() => {
       </button>
     </div>
 
-    <Teleport to="body">
-      <Transition
-        enter-active-class="transition-[transform,opacity] spring-effects-fast"
-        enter-from-class="scale-95 opacity-0"
-        enter-to-class="scale-100 opacity-100"
-        leave-active-class="transition-[transform,opacity] spring-effects-fast"
-        leave-from-class="scale-100 opacity-100"
-        leave-to-class="scale-95 opacity-0"
+    <Transition
+      enter-active-class="transition-[transform,opacity] spring-effects-fast"
+      enter-from-class="scale-95 opacity-0"
+      enter-to-class="scale-100 opacity-100"
+      leave-active-class="transition-[transform,opacity] spring-effects-fast"
+      leave-from-class="scale-100 opacity-100"
+      leave-to-class="scale-95 opacity-0"
+      @enter="onMenuEnter"
+      @after-leave="onMenuAfterLeave"
+    >
+      <div
+        v-if="open"
+        ref="list"
+        popover="manual"
+        :style="menuStyle"
+        class="z-[70] flex flex-col overflow-hidden rounded-lg border border-outline-variant/60 bg-surface-container shadow-lg outline-none"
+        @keydown="onListKeyDown"
       >
         <div
-          v-if="open"
-          ref="list"
-          :style="menuStyle"
-          class="z-[70] flex flex-col overflow-hidden rounded-lg border border-outline-variant/60 bg-surface-container shadow-lg outline-none"
-          @keydown="onListKeyDown"
+          v-if="searchable"
+          class="flex shrink-0 cursor-text items-center gap-2 border-b border-outline-variant/50 bg-surface-container-low px-3 py-2"
+          @click="searchInputRef?.focus()"
         >
-          <div
-            v-if="searchable"
-            class="flex shrink-0 items-center gap-2 border-b border-outline-variant/50 bg-surface-container-low px-3 py-2"
+          <MIcon name="search" :size="18" class="shrink-0 select-none text-on-surface-variant" />
+          <input
+            ref="searchInputRef"
+            :value="searchQuery"
+            type="search"
+            :placeholder="searchPlaceholder"
+            :aria-label="searchPlaceholder"
+            autocorrect="off"
+            autocapitalize="none"
+            spellcheck="false"
+            class="min-w-0 flex-1 bg-transparent typescale-body-sm text-on-surface outline-none placeholder:select-none placeholder:text-on-surface-variant/65"
+            @input="onSearchInput"
+            @compositionstart="isComposing = true"
+            @compositionend="isComposing = false"
+          />
+          <MLoadingIndicator
+            v-if="searchLoading"
+            :size="18"
+            color="current"
+            class="text-on-surface-variant"
+          />
+          <button
+            v-else-if="searchQuery"
+            type="button"
+            aria-label="清空选项搜索"
+            class="inline-flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded-full text-on-surface-variant hover:bg-on-surface/10"
+            @click.stop="clearSearch"
           >
-            <MIcon name="search" :size="18" class="shrink-0 text-on-surface-variant" />
-            <input
-              ref="searchInputRef"
-              :value="searchQuery"
-              type="search"
-              :placeholder="searchPlaceholder"
-              :aria-label="searchPlaceholder"
-              autocorrect="off"
-              autocapitalize="none"
-              spellcheck="false"
-              class="min-w-0 flex-1 bg-transparent typescale-body-sm text-on-surface outline-none placeholder:text-on-surface-variant/65"
-              @input="onSearchInput"
-              @compositionstart="isComposing = true"
-              @compositionend="isComposing = false"
-            />
-            <MLoadingIndicator
-              v-if="searchLoading"
-              :size="18"
-              color="current"
-              class="text-on-surface-variant"
-            />
-            <button
-              v-else-if="searchQuery"
-              type="button"
-              aria-label="清空选项搜索"
-              class="inline-flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded-full text-on-surface-variant hover:bg-on-surface/10"
-              @click="clearSearch"
-            >
-              <MIcon name="close" :size="14" />
-            </button>
-          </div>
-
-          <ul
-            :id="listboxId"
-            role="listbox"
-            :aria-labelledby="label ? labelId : triggerId"
-            tabindex="-1"
-            class="min-h-0 flex-1 overflow-y-auto overscroll-contain py-1.5 outline-none"
-          >
-            <li
-              v-if="displayedOptions.length === 0"
-              role="presentation"
-              class="px-3.5 py-2.5 text-center typescale-body-sm text-on-surface-variant"
-            >
-              {{ searchQuery.trim() ? '没有匹配的选项' : emptyText }}
-            </li>
-
-            <li
-              v-for="(option, index) in displayedOptions"
-              v-else
-              :key="String(option.value)"
-              :data-index="index"
-              role="option"
-              :aria-selected="!hasEmptyModelValue && option.value === modelValue"
-              :aria-disabled="option.disabled || undefined"
-              :class="[
-                'flex items-center gap-2.5 px-3.5 py-2 typescale-body-md select-none',
-                option.disabled
-                  ? 'cursor-not-allowed text-on-surface/38'
-                  : !hasEmptyModelValue && option.value === modelValue
-                    ? 'cursor-pointer bg-secondary-container font-medium text-on-secondary-container'
-                    : index === activeIndex
-                      ? 'cursor-pointer bg-on-surface/8 text-on-surface'
-                      : 'cursor-pointer text-on-surface hover:bg-on-surface/8',
-              ]"
-              @click="select(option)"
-              @mouseenter="activeIndex = option.disabled ? activeIndex : index"
-            >
-              <span class="min-w-0 flex-1 truncate">
-                {{ option.label }}
-              </span>
-              <span
-                v-if="option.hint"
-                class="shrink-0 typescale-label-sm text-on-surface-variant"
-              >
-                {{ option.hint }}
-              </span>
-              <MIcon
-                v-if="!hasEmptyModelValue && option.value === modelValue"
-                name="check"
-                :size="18"
-                class="shrink-0"
-              />
-            </li>
-          </ul>
+            <MIcon name="close" :size="14" />
+          </button>
         </div>
-      </Transition>
-    </Teleport>
+
+        <ul
+          :id="listboxId"
+          role="listbox"
+          :aria-labelledby="label ? labelId : triggerId"
+          tabindex="-1"
+          class="min-h-0 flex-1 overflow-y-auto overscroll-contain py-1.5 outline-none"
+        >
+          <li
+            v-if="displayedOptions.length === 0"
+            role="presentation"
+            class="px-3.5 py-2.5 text-center typescale-body-sm text-on-surface-variant"
+          >
+            {{ searchQuery.trim() ? '没有匹配的选项' : emptyText }}
+          </li>
+
+          <li
+            v-for="(option, index) in displayedOptions"
+            v-else
+            :key="String(option.value)"
+            :data-index="index"
+            role="option"
+            :aria-selected="!hasEmptyModelValue && option.value === modelValue"
+            :aria-disabled="option.disabled || undefined"
+            :class="[
+              'flex items-center gap-2.5 px-3.5 py-2 typescale-body-md select-none',
+              option.disabled
+                ? 'cursor-not-allowed text-on-surface/38'
+                : !hasEmptyModelValue && option.value === modelValue
+                  ? 'cursor-pointer bg-secondary-container font-medium text-on-secondary-container'
+                  : index === activeIndex
+                    ? 'cursor-pointer bg-on-surface/8 text-on-surface'
+                    : 'cursor-pointer text-on-surface hover:bg-on-surface/8',
+            ]"
+            @click="select(option)"
+            @mouseenter="activeIndex = option.disabled ? activeIndex : index"
+          >
+            <span class="min-w-0 flex-1 truncate">
+              {{ option.label }}
+            </span>
+            <span
+              v-if="option.hint"
+              class="shrink-0 typescale-label-sm text-on-surface-variant"
+            >
+              {{ option.hint }}
+            </span>
+            <MIcon
+              v-if="!hasEmptyModelValue && option.value === modelValue"
+              name="check"
+              :size="18"
+              class="shrink-0"
+            />
+          </li>
+        </ul>
+      </div>
+    </Transition>
 
     <p
       v-if="supportText"

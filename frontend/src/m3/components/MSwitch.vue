@@ -5,6 +5,7 @@ const props = withDefaults(
   defineProps<{
     modelValue?: boolean
     label?: string
+    ariaLabel?: string
     disabled?: boolean
     id?: string
   }>(),
@@ -26,7 +27,7 @@ function toggle() {
       type="button"
       role="switch"
       :aria-checked="modelValue"
-      :aria-label="label"
+      :aria-label="ariaLabel || label"
       :disabled="disabled"
       :class="[
         'relative inline-flex h-8 w-13 shrink-0 items-center rounded-full border-2 transition-[background-color,border-color] spring-effects-fast',

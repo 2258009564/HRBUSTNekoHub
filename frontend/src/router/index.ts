@@ -37,6 +37,12 @@ const router = createRouter({
       component: () => import('../views/ProfileView.vue'),
       meta: { title: '设置' },
     },
+    {
+      path: '/profile/:section(overview|verify|profile|privacy|appeals|security|about)',
+      name: 'profile-section',
+      component: () => import('../views/ProfileView.vue'),
+      meta: { title: '设置' },
+    },
     ...(import.meta.env.DEV
       ? [
           {

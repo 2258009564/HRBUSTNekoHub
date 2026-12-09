@@ -598,7 +598,7 @@ onMounted(() => {
 
 <template>
   <div class="w-full px-4 py-5 sm:px-6 lg:px-8">
-    <MCard v-if="!auth.isLoggedIn" variant="outlined" padding="lg">
+    <MCard v-if="!auth.isLoggedIn" variant="outlined" padding="lg" bare-mobile>
       <MEmptyState
         icon="bookmarks"
         title="登录后进入个人空间"
@@ -746,7 +746,7 @@ onMounted(() => {
         </MBanner>
 
         <!-- 1. 我的上传（支持合集管理与批量选择） -->
-        <MCard v-else-if="activeSection === 'uploads'" variant="outlined" padding="none">
+        <MCard v-else-if="activeSection === 'uploads'" variant="outlined" padding="none" bare-mobile>
           <div class="flex flex-wrap items-center justify-between gap-3 border-b border-outline-variant/50 px-5 py-4">
             <div>
               <h2 class="typescale-title-md font-medium text-on-surface">我的上传</h2>
@@ -922,7 +922,7 @@ onMounted(() => {
 
         <!-- 2. 我的合集 -->
         <div v-else-if="activeSection === 'collections'" class="space-y-4">
-          <MCard variant="outlined" padding="md">
+          <MCard variant="outlined" padding="md" bare-mobile>
             <div class="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h2 class="typescale-title-md font-medium text-on-surface">我的合集</h2>
@@ -1011,7 +1011,7 @@ onMounted(() => {
         </div>
 
         <!-- 3. 我的点赞（资料 + 评论） -->
-        <MCard v-else-if="activeSection === 'likes'" variant="outlined" padding="none">
+        <MCard v-else-if="activeSection === 'likes'" variant="outlined" padding="none" bare-mobile>
           <div class="flex flex-wrap items-center justify-between gap-3 border-b border-outline-variant/50 px-5 py-3.5">
             <h2 class="typescale-title-md font-medium text-on-surface">我的点赞</h2>
             <MSegmentedButton
@@ -1150,7 +1150,7 @@ onMounted(() => {
         </MCard>
 
         <!-- 4. 我的收藏（资料） -->
-        <MCard v-else-if="activeSection === 'favorites'" variant="outlined" padding="none">
+        <MCard v-else-if="activeSection === 'favorites'" variant="outlined" padding="none" bare-mobile>
           <div class="flex flex-wrap items-center justify-between gap-3 border-b border-outline-variant/50 px-5 py-3.5">
             <h2 class="typescale-title-md font-medium text-on-surface">
               我的收藏（{{ myFavorites.length }}）
@@ -1234,7 +1234,7 @@ onMounted(() => {
         </MCard>
 
         <!-- 5. 关注与粉丝 -->
-        <MCard v-else variant="outlined" padding="none">
+        <MCard v-else variant="outlined" padding="none" bare-mobile>
           <div class="flex flex-wrap items-center justify-between gap-3 border-b border-outline-variant/50 px-5 py-3.5">
             <h2 class="typescale-title-md font-medium text-on-surface">关注与粉丝</h2>
             <MSegmentedButton
@@ -1463,10 +1463,11 @@ onMounted(() => {
             <MButton
               variant="tonal"
               size="xs"
-              :icon="manageAddMode ? 'close' : 'add'"
+              :icon="manageAddMode ? 'arrow_back' : 'add'"
               @click="manageAddMode = !manageAddMode; manageAddingMaterialIds = []"
             >
-              {{ manageAddMode ? '返回合集内容' : '从我的上传添加' }}
+              <span class="hidden sm:inline">{{ manageAddMode ? '返回合集内容' : '从我的上传添加' }}</span>
+              <span class="sm:hidden">{{ manageAddMode ? '返回' : '添加资料' }}</span>
             </MButton>
           </div>
         </div>

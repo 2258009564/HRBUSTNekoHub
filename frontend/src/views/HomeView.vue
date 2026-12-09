@@ -88,6 +88,9 @@ const collectionId = computed(() => {
 const activeTag = computed(() => (typeof route.query.tag === 'string' ? route.query.tag : ''))
 const activeSemester = computed(() => (typeof route.query.semester === 'string' ? route.query.semester : ''))
 const featuredOnly = computed(() => route.query.featured === '1' || route.query.featured === 'true')
+const featuredAuthorOnly = computed(
+  () => route.query.featured_author === '1' || route.query.featured_author === 'true',
+)
 const sortBy = computed(() => {
   const s = typeof route.query.sort === 'string' ? route.query.sort : 'latest'
   return s === 'hot' || s === 'likes' ? s : 'latest'
@@ -109,7 +112,8 @@ const hasActiveFilters = computed(
         keyword.value.trim() ||
         activeTag.value ||
         activeSemester.value ||
-        featuredOnly.value,
+        featuredOnly.value ||
+        featuredAuthorOnly.value,
     ),
 )
 
@@ -260,6 +264,7 @@ async function loadMaterials() {
   if (activeTag.value) params.set('tag', activeTag.value)
   if (activeSemester.value) params.set('semester', activeSemester.value)
   if (featuredOnly.value) params.set('featured', '1')
+  if (featuredAuthorOnly.value) params.set('featured_author', '1')
   if (sortBy.value !== 'latest') params.set('sort', sortBy.value)
   if (keyword.value.trim()) params.set('q', keyword.value.trim())
 
