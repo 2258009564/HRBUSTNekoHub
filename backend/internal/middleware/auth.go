@@ -5,6 +5,7 @@ import (
 	"hrbust-nekohub/internal/pkg/jwtutil"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
@@ -13,7 +14,10 @@ import (
 const ContextUserKey = "currentUser"
 
 // AuthRequired validates the Bearer JWT and loads the fresh User from DB.
-func AuthRequired(db *gorm.DB, jwtSecret string) gin.HandlerFunc {
+// Optional max-age arguments enforce shorter token lifetimes for regular users
+// and admins without invalidating tokens issued before this deploy.
+func AuthRequired(db *gorm.DB, jwtSecret string, maxAges ...time.Duration) gin.HandlerFunc {
+	userMaxAge, adminMaxAge := pickMaxAges(maxAges)
 	return func(c *gin.Context) {
 		header := c.GetHeader("Authorization")
 		if !strings.HasPrefix(header, "Bearer ") {
@@ -26,10 +30,18 @@ func AuthRequired(db *gorm.DB, jwtSecret string) gin.HandlerFunc {
 			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "登录已失效，请重新登录"})
 			return
 		}
+		if tokenTooOld(claims, userMaxAge, adminMaxAge) {
+			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "登录已过期，请重新登录"})
+			return
+		}
 
 		var user model.User
 		if err := db.Preload("Major").First(&user, claims.UserID).Error; err != nil {
 			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "账号不存在"})
+			return
+		}
+		if passwordChangedAfter(claims, &user) {
+			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "密码已更新，请重新登录"})
 			return
 		}
 		c.Set(ContextUserKey, &user)
@@ -38,7 +50,8 @@ func AuthRequired(db *gorm.DB, jwtSecret string) gin.HandlerFunc {
 }
 
 // OptionalAuth parses a Bearer JWT if present and sets currentUser without aborting guests.
-func OptionalAuth(db *gorm.DB, jwtSecret string) gin.HandlerFunc {
+func OptionalAuth(db *gorm.DB, jwtSecret string, maxAges ...time.Duration) gin.HandlerFunc {
+	userMaxAge, adminMaxAge := pickMaxAges(maxAges)
 	return func(c *gin.Context) {
 		if u := PreAuthenticatedAgentUser(c.Request.Context()); u != nil {
 			c.Set(ContextUserKey, u)
@@ -48,15 +61,47 @@ func OptionalAuth(db *gorm.DB, jwtSecret string) gin.HandlerFunc {
 		header := c.GetHeader("Authorization")
 		if strings.HasPrefix(header, "Bearer ") && db != nil {
 			tokenStr := strings.TrimSpace(strings.TrimPrefix(header, "Bearer "))
-			if claims, err := jwtutil.Parse(jwtSecret, tokenStr); err == nil {
+			if claims, err := jwtutil.Parse(jwtSecret, tokenStr); err == nil && !tokenTooOld(claims, userMaxAge, adminMaxAge) {
 				var user model.User
-				if err := db.Preload("Major").First(&user, claims.UserID).Error; err == nil {
+				if err := db.Preload("Major").First(&user, claims.UserID).Error; err == nil && !passwordChangedAfter(claims, &user) {
 					c.Set(ContextUserKey, &user)
 				}
 			}
 		}
 		c.Next()
 	}
+}
+
+func pickMaxAges(maxAges []time.Duration) (time.Duration, time.Duration) {
+	var userMaxAge, adminMaxAge time.Duration
+	if len(maxAges) > 0 {
+		userMaxAge = maxAges[0]
+	}
+	if len(maxAges) > 1 {
+		adminMaxAge = maxAges[1]
+	}
+	return userMaxAge, adminMaxAge
+}
+
+func tokenTooOld(claims *jwtutil.Claims, userMaxAge, adminMaxAge time.Duration) bool {
+	if claims == nil || claims.IssuedAt == nil {
+		return false
+	}
+	maxAge := userMaxAge
+	if claims.Role == model.RoleAdmin && adminMaxAge > 0 {
+		maxAge = adminMaxAge
+	}
+	if maxAge <= 0 {
+		return false
+	}
+	return time.Since(claims.IssuedAt.Time) > maxAge
+}
+
+func passwordChangedAfter(claims *jwtutil.Claims, user *model.User) bool {
+	if claims == nil || claims.IssuedAt == nil || user == nil || user.PasswordChangedAt == nil {
+		return false
+	}
+	return claims.IssuedAt.Time.Unix() < user.PasswordChangedAt.Unix()
 }
 
 // NotBanned ensures the authenticated user is not banned (required for commenting/social actions).

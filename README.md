@@ -32,6 +32,7 @@
 - **用户治理**：按用户列表管理认证状态（`verify`）与禁言状态（`ban`）。
 - **R2 多号池运维**：在线新增存储桶、调整启停与配额上限，支持按活跃资料重新核算实际已用字节数（`recalculate`）。
 - **课程批量导入**：支持通过 JSON 数组批量导入课程数据。
+- **审计日志**：独立「审计日志」页，覆盖管理员写操作、登录/注册/重置密码/校园认证事件，以及上传确认、资料删除、举报、评论删除等用户关键操作；支持按分类、动作、结果、日期区间与关键词筛选。
 
 ### 5. Material Design 3 Expressive (`m3`) 与主题系统
 - **统一设计语言**：以 `#4355B9` 为品牌种子色，提供浅色/暗色模式切换、系统配色跟随与首屏防闪白脚本。
@@ -227,7 +228,7 @@ go test ./...
 
 | 分组 | 权限要求 | 主要端点 |
 | --- | --- | --- |
-| **健康检查** | 公开 | `GET /api/health` |
+| **健康检查** | 公开 | `GET /api/health`（存活）、`GET /api/ready`（数据库就绪）、`GET /api/version` |
 | **公开目录** | 公开 | `GET /api/majors`、`GET /api/courses`、`GET /api/materials`、`GET /api/materials/:id` |
 | **账号认证** | 公开 | `POST /api/auth/send-code`、`POST /api/auth/register`、`POST /api/auth/login` |
 | **登录用户** | 已登录（含禁言） | `GET /api/auth/me`、`PATCH /api/auth/profile`、`GET /api/auth/verification/methods`、`POST /api/auth/verification/edu/send-code`、`POST /api/auth/verification/verify`、`GET /api/my/materials`、`DELETE /api/materials/:id`、`POST /api/materials/:id/download`、`POST /api/materials/:id/report` |
@@ -236,7 +237,7 @@ go test ./...
 | **Agent 基础与下载** | `nh_up_…` 临时密钥（含未认证/禁言账号） | `GET /api/agent/me`、`POST /api/agent/materials/:id/download`、`POST /api/agent/materials/:id/preview` |
 | **Agent 上传与管理** | 密钥所属账号已认证且未禁言 | `GET /api/agent/uploads/limits`、`GET/POST /api/agent/uploads/collections`、`POST /api/agent/uploads/check-duplicate`、`POST /api/agent/uploads/presign`、`POST /api/agent/uploads/:id/confirm`、`GET /api/agent/uploads/mine`、`PATCH /api/agent/uploads/:id`、`DELETE /api/agent/uploads/:id` |
 | **远程 MCP 服务** | 公开检索 + `nh_up_…` 密钥鉴权操作 | `POST/GET/DELETE /api/mcp`（Streamable HTTP；不支持或关闭时降级使用 `/agent.txt` 普通接口） |
-| **管理后台** | 管理员（`admin`） | `GET /api/admin/materials`、`DELETE /api/admin/materials/:id`、`POST /api/admin/materials/batch-delete`、`GET /api/admin/reports`、`POST /api/admin/reports/:id/resolve`、`POST /api/admin/reports/batch-resolve`、`GET /api/admin/users`、`PATCH /api/admin/users/:id/verify`、`PATCH /api/admin/users/:id/ban`、`GET/POST /api/admin/buckets`、`PATCH /api/admin/buckets/:id`、`POST /api/admin/buckets/:id/recalculate`、`POST /api/admin/courses/import` |
+| **管理后台** | 管理员（`admin`） | `GET /api/admin/materials`、`DELETE /api/admin/materials/:id`、`POST /api/admin/materials/batch-delete`、`GET /api/admin/reports`、`POST /api/admin/reports/:id/resolve`、`POST /api/admin/reports/batch-resolve`、`GET /api/admin/users`、`PATCH /api/admin/users/:id/verify`、`PATCH /api/admin/users/:id/ban`、`GET/POST /api/admin/buckets`、`PATCH /api/admin/buckets/:id`、`POST /api/admin/buckets/:id/recalculate`、`POST /api/admin/courses/import`、`GET /api/admin/audit-logs`、`GET /api/admin/audit-logs/stats` |
 
 ---
 
@@ -269,6 +270,23 @@ go test ./...
 | `SERVER_PORT` | 否 | `22` | 服务器 SSH 端口 |
 | `BACKEND_DEPLOY_DIR` | 否 | `/opt/hrbust-nekohub` | 服务器上存放生产 Compose 与 `.env` 的目录 |
 | `VITE_API_BASE_URL` | 否 | `""` | 若 1Panel 站点已配置 `/api/` 反代则留空；如使用独立 API 域名可填写基础地址 |
+
+---
+
+## 运维、备份与灾备
+
+生产环境新增了以下能力，完整操作步骤见 [`deploy/runbook.md`](deploy/runbook.md)：
+
+- **探活**：`/api/health` 为存活检查；`/api/ready` 检查数据库连通性，容器健康检查已指向它。
+- **R2 异地加密备份**：`scripts/backup-db.sh` 每 6 小时通过 `pg_dump` + AES-256 加密上传到独立 R2 备份桶；`.env`、compose 与 `deploy/` 由 `scripts/backup-config.sh` 加密归档。配置模板见 [`deploy/backup.env.example`](deploy/backup.env.example)，定时任务见 [`deploy/systemd/nekohub-backup.timer`](deploy/systemd/nekohub-backup.timer)。
+- **恢复**：`scripts/restore-db.sh --latest --yes` 默认恢复到临时库用于演练；生产覆盖需显式 `ALLOW_PROD_RESTORE=1`。
+- **发布快照与回滚**：`scripts/release-preflight.sh`、`release-snapshot.sh`、`release-rollback.sh`、`release-verify.sh` 覆盖发布前备份、镜像/静态站快照、失败回滚与发布后校验，不改变现有 GitHub Actions。
+- **安全基线**：生产启动校验 `JWT_SECRET`、数据库密码与 CORS；密码至少 8 位且含字母和数字；普通用户 JWT 72 小时、管理员 12 小时；改密后旧 token 失效；API 带安全响应头与请求体上限；容器非 root、只读根文件系统、`cap_drop: ALL`。
+- **反代要求**：1Panel 必须透传 `X-Forwarded-For`（参考 [`deploy/nginx/api-proxy.conf`](deploy/nginx/api-proxy.conf)），否则限流会把所有用户识别为同一个 IP。安全头与静态缓存参考同目录下的 `security-headers.conf` 与 `static-cache.conf`。
+- **依赖扫描**：`bash scripts/security-check.sh` 运行 `go vet`、`govulncheck` 与前端 `npm audit`；Dependabot 配置见 [`.github/dependabot.yml`](.github/dependabot.yml)。
+
+> [!NOTE]
+> 当前 GitHub Actions 仍只探测 `/api/health`。工作流未在本次改动范围内；下一次可单独改为 `docker compose up -d --wait` + `/api/ready`。
 
 ---
 

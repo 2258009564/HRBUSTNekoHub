@@ -3,6 +3,7 @@ package handler
 import (
 	"errors"
 	"fmt"
+	"hrbust-nekohub/internal/audit"
 	"hrbust-nekohub/internal/middleware"
 	"hrbust-nekohub/internal/model"
 	"hrbust-nekohub/internal/moderation"
@@ -18,6 +19,7 @@ import (
 type DynamicHandler struct {
 	db     *gorm.DB
 	modSvc *moderation.Service
+	audit  *audit.Recorder
 }
 
 func NewDynamicHandler(db *gorm.DB) *DynamicHandler {
@@ -26,6 +28,11 @@ func NewDynamicHandler(db *gorm.DB) *DynamicHandler {
 
 func (h *DynamicHandler) WithModeration(modSvc *moderation.Service) *DynamicHandler {
 	h.modSvc = modSvc
+	return h
+}
+
+func (h *DynamicHandler) WithAudit(rec *audit.Recorder) *DynamicHandler {
+	h.audit = rec
 	return h
 }
 
@@ -440,6 +447,14 @@ func (h *DynamicHandler) Delete(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "删除动态失败"})
 		return
 	}
+	h.audit.Record(c, audit.Event{
+		Category:    "user",
+		Action:      "user.dynamic.delete",
+		Result:      "success",
+		TargetType:  "dynamic",
+		TargetID:    dyn.ID,
+		TargetLabel: dyn.Content,
+	})
 	c.JSON(http.StatusOK, gin.H{"message": "动态已删除"})
 }
 
@@ -561,6 +576,19 @@ func (h *DynamicHandler) Report(c *gin.Context) {
 	if h.modSvc != nil {
 		h.modSvc.ReviewReportAsync(rep.ID)
 	}
+	h.audit.Record(c, audit.Event{
+		Category:    "user",
+		Action:      "user.report.submit",
+		Result:      "success",
+		TargetType:  "report",
+		TargetID:    rep.ID,
+		TargetLabel: "校园动态",
+		Detail: map[string]any{
+			"target_type": "dynamic",
+			"target_id":   dyn.ID,
+			"reason_type": reasonType,
+		},
+	})
 	c.JSON(http.StatusCreated, gin.H{"message": "举报已提交，感谢反馈", "report_id": rep.ID})
 }
 
@@ -1004,6 +1032,19 @@ func (h *DynamicHandler) ReportComment(c *gin.Context) {
 	if h.modSvc != nil {
 		h.modSvc.ReviewReportAsync(rep.ID)
 	}
+	h.audit.Record(c, audit.Event{
+		Category:    "user",
+		Action:      "user.report.submit",
+		Result:      "success",
+		TargetType:  "report",
+		TargetID:    rep.ID,
+		TargetLabel: "动态评论",
+		Detail: map[string]any{
+			"target_type": "dynamic_comment",
+			"target_id":   dc.ID,
+			"reason_type": reasonType,
+		},
+	})
 	c.JSON(http.StatusCreated, gin.H{"message": "举报已提交，感谢反馈", "report_id": rep.ID})
 }
 
@@ -1054,5 +1095,13 @@ func (h *DynamicHandler) DeleteComment(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "删除评论失败"})
 		return
 	}
+	h.audit.Record(c, audit.Event{
+		Category:    "user",
+		Action:      "user.comment.delete",
+		Result:      "success",
+		TargetType:  "dynamic_comment",
+		TargetID:    dc.ID,
+		TargetLabel: dc.Content,
+	})
 	c.JSON(http.StatusOK, gin.H{"message": "评论已删除"})
 }

@@ -1,0 +1,14 @@
+[Unit]
+Description=HRBUSTNekoHub encrypted PostgreSQL backup to R2
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+WorkingDirectory=/opt/hrbust-nekohub
+EnvironmentFile=/opt/hrbust-nekohub/backup.env
+ExecStart=/bin/bash /opt/hrbust-nekohub/scripts/backup-db.sh
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7

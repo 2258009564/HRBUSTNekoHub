@@ -9,6 +9,7 @@ import {
   MEmptyState,
   MIcon,
   MProgressLinear,
+  MSegmentedButton,
   MSkeleton,
   MTag,
   MTextField,
@@ -16,6 +17,7 @@ import {
 } from '../m3'
 import type { AIUsageData, DashboardData, DashboardTopMaterial } from '../types'
 import { formatBytes, formatDateTime } from '../utils/format'
+import { auditActionLabel, auditCategoryLabel } from '../utils/audit'
 
 const router = useRouter()
 const snackbar = useSnackbar()
@@ -25,6 +27,11 @@ const aiUsage = ref<AIUsageData | null>(null)
 const loading = ref(true)
 const error = ref('')
 const togglingId = ref<number | null>(null)
+const rangeDays = ref(7)
+const rangeOptions = [
+  { value: 7, label: '近 7 天' },
+  { value: 30, label: '近 30 天' },
+]
 
 const pricingForm = ref({
   input: '0',
@@ -33,11 +40,12 @@ const pricingForm = ref({
 })
 const savingPricing = ref(false)
 
-async function load() {
+async function load(days = rangeDays.value) {
   loading.value = true
   error.value = ''
   try {
-    const [dashRes, aiRes] = await Promise.all([getDashboard(), getAIUsage()])
+    const [dashRes, aiRes] = await Promise.all([getDashboard(days), getAIUsage()])
+    rangeDays.value = days
     data.value = dashRes
     aiUsage.value = aiRes
     pricingForm.value = {
@@ -141,7 +149,26 @@ function barHeightPercent(value: number): number {
   return Math.max(8, Math.round((value / trendMax.value) * 100))
 }
 
-onMounted(load)
+const ops = computed(() => data.value?.ops)
+const recentAudit = computed(() => data.value?.audit?.recent ?? [])
+const auditToday = computed(() => data.value?.audit?.today_by_category ?? [])
+const topErrorRoutes = computed(() => ops.value?.top_error_routes ?? [])
+
+function setRange(days: number) {
+  if (rangeDays.value === days) return
+  void load(days)
+}
+
+function formatDuration(seconds: number): string {
+  const s = Math.max(0, seconds ?? 0)
+  const days = Math.floor(s / 86400)
+  const hours = Math.floor((s % 86400) / 3600)
+  if (days > 0) return `${days} 天 ${hours} 小时`
+  const minutes = Math.floor((s % 3600) / 60)
+  return `${hours} 小时 ${minutes} 分`
+}
+
+onMounted(() => load())
 </script>
 
 <template>
@@ -174,6 +201,13 @@ onMounted(load)
         >
           精选管理
         </MButton>
+        <MSegmentedButton
+          :model-value="rangeDays"
+          :items="rangeOptions"
+          density="compact"
+          aria-label="趋势时间范围"
+          @update:model-value="setRange(Number($event))"
+        />
         <MButton variant="outlined" size="s" icon="refresh" :loading="loading" @click="load">
           刷新数据
         </MButton>
@@ -222,6 +256,12 @@ onMounted(load)
             </span>
             <span aria-hidden="true">·</span>
             <span class="text-primary">7日 +{{ data.summary.new_materials_7d }}</span>
+            <span aria-hidden="true">·</span>
+            <span>24h 上传 {{ data.summary.uploads_24h ?? 0 }}</span>
+            <template v-if="(data.summary.stale_pending_materials ?? 0) > 0">
+              <span aria-hidden="true">·</span>
+              <span class="text-warning">待处理上传 {{ data.summary.stale_pending_materials }}</span>
+            </template>
           </div>
         </MCard>
 
@@ -305,6 +345,138 @@ onMounted(load)
         </MCard>
       </section>
 
+      <!-- 运行状态 + 审计动态 -->
+      <section class="grid grid-cols-1 gap-4 lg:grid-cols-2">
+        <MCard variant="outlined" class="space-y-4">
+          <div class="flex flex-wrap items-start justify-between gap-2">
+            <div>
+              <div class="flex items-center gap-2">
+                <MIcon name="bar_chart" :size="20" filled class="text-primary" />
+                <h3 class="typescale-title-md text-on-surface">运行状态</h3>
+                <MTag v-if="ops" :label="`自启动 ${formatDuration(ops.uptime_seconds)}`" tone="secondary" />
+              </div>
+              <p class="mt-1 typescale-body-sm text-on-surface-variant">
+                进程内累计指标，重启后清零；用于快速判断限流与上传链路是否异常
+              </p>
+            </div>
+            <MButton variant="text" size="s" icon="refresh" :loading="loading" @click="load(rangeDays)">
+              刷新
+            </MButton>
+          </div>
+
+          <MEmptyState
+            v-if="!ops || ops.requests_total === 0"
+            icon="bar_chart"
+            title="暂无运行指标"
+            description="产生流量后这里会显示请求量、错误率、延迟与限流命中"
+          />
+          <template v-else>
+            <div class="grid grid-cols-2 gap-3 sm:grid-cols-3">
+              <div class="rounded-2xl bg-surface-container-low px-3 py-2.5">
+                <p class="typescale-label-sm text-on-surface-variant">请求总量</p>
+                <p class="typescale-title-lg tabular-nums text-on-surface">{{ ops.requests_total }}</p>
+              </div>
+              <div class="rounded-2xl bg-surface-container-low px-3 py-2.5">
+                <p class="typescale-label-sm text-on-surface-variant">5xx 错误率</p>
+                <p :class="['typescale-title-lg tabular-nums', ops.error_rate_percent > 1 ? 'text-error' : 'text-on-surface']">
+                  {{ ops.error_rate_percent }}%
+                </p>
+                <p class="typescale-label-sm tabular-nums text-on-surface-variant">4xx {{ ops.status_4xx }} · 5xx {{ ops.status_5xx }}</p>
+              </div>
+              <div class="rounded-2xl bg-surface-container-low px-3 py-2.5">
+                <p class="typescale-label-sm text-on-surface-variant">P95 延迟</p>
+                <p class="typescale-title-lg tabular-nums text-on-surface">{{ ops.latency_p95_ms }} ms</p>
+              </div>
+              <div class="rounded-2xl bg-surface-container-low px-3 py-2.5">
+                <p class="typescale-label-sm text-on-surface-variant">限流命中 (429)</p>
+                <p class="typescale-title-lg tabular-nums text-on-surface">{{ ops.rate_limited_total }}</p>
+              </div>
+              <div class="rounded-2xl bg-surface-container-low px-3 py-2.5">
+                <p class="typescale-label-sm text-on-surface-variant">上传预签名</p>
+                <p class="typescale-title-lg tabular-nums text-on-surface">
+                  {{ ops.upload_presign_success }}
+                  <span class="typescale-body-sm font-normal text-on-surface-variant">成功 / {{ ops.upload_presign_failed }} 失败</span>
+                </p>
+              </div>
+              <div class="rounded-2xl bg-surface-container-low px-3 py-2.5">
+                <p class="typescale-label-sm text-on-surface-variant">上传确认</p>
+                <p class="typescale-title-lg tabular-nums text-on-surface">
+                  {{ ops.upload_confirm_success }}
+                  <span class="typescale-body-sm font-normal text-on-surface-variant">成功 / {{ ops.upload_confirm_failed }} 失败</span>
+                </p>
+              </div>
+            </div>
+
+            <div v-if="topErrorRoutes.length > 0" class="space-y-1.5">
+              <p class="typescale-label-lg text-on-surface-variant">错误最多的接口</p>
+              <div class="divide-y divide-outline-variant/40 rounded-2xl border border-outline-variant/50">
+                <div
+                  v-for="route in topErrorRoutes"
+                  :key="route.route"
+                  class="flex items-center justify-between gap-3 px-3 py-2 typescale-body-sm"
+                >
+                  <span class="truncate font-mono text-on-surface-variant">{{ route.route }}</span>
+                  <span class="shrink-0 tabular-nums text-on-surface">
+                    {{ route.count }}
+                    <span v-if="route.server_errors" class="text-error"> (5xx {{ route.server_errors }})</span>
+                  </span>
+                </div>
+              </div>
+            </div>
+          </template>
+        </MCard>
+
+        <MCard variant="outlined" class="space-y-4">
+          <div class="flex flex-wrap items-start justify-between gap-2">
+            <div>
+              <div class="flex items-center gap-2">
+                <MIcon name="history" :size="20" filled class="text-primary" />
+                <h3 class="typescale-title-md text-on-surface">审计动态</h3>
+              </div>
+              <p class="mt-1 typescale-body-sm text-on-surface-variant">
+                今日管理操作、认证事件与用户关键动作
+              </p>
+            </div>
+            <MButton variant="text" size="s" icon="open_in_new" @click="router.push({ name: 'audit-logs' })">
+              审计日志
+            </MButton>
+          </div>
+
+          <div v-if="auditToday.length > 0" class="flex flex-wrap gap-2">
+            <MTag
+              v-for="item in auditToday"
+              :key="item.category"
+              :label="`${auditCategoryLabel(item.category)} · ${item.count}`"
+              tone="secondary"
+            />
+          </div>
+
+          <MEmptyState
+            v-if="recentAudit.length === 0"
+            icon="history"
+            title="暂无审计记录"
+            description="登录、管理操作与上传确认会实时写入"
+          />
+          <div v-else class="divide-y divide-outline-variant/40">
+            <button
+              v-for="item in recentAudit"
+              :key="item.id"
+              type="button"
+              class="flex w-full cursor-pointer items-start justify-between gap-3 px-1 py-2.5 text-left hover:bg-surface-container-low"
+              @click="router.push({ name: 'audit-logs' })"
+            >
+              <span class="min-w-0">
+                <span class="block truncate typescale-body-md text-on-surface">{{ auditActionLabel(item.action) }}</span>
+                <span class="block truncate typescale-body-sm text-on-surface-variant">
+                  {{ item.actor_name || '游客' }}<template v-if="item.target_label"> · {{ item.target_label }}</template>
+                </span>
+              </span>
+              <span class="shrink-0 typescale-label-sm text-on-surface-variant">{{ formatDateTime(item.created_at) }}</span>
+            </button>
+          </div>
+        </MCard>
+      </section>
+
       <!-- 存储容量总览 -->
       <MCard variant="outlined" class="space-y-4">
         <div class="flex flex-wrap items-start justify-between gap-3">
@@ -372,13 +544,13 @@ onMounted(load)
         </div>
       </MCard>
 
-      <!-- 近 7 日趋势 + 格式/专业分布 -->
+      <!-- 近 N 日趋势 + 格式/专业分布 -->
       <div class="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <MCard variant="outlined" class="space-y-4">
           <div class="flex flex-wrap items-center justify-between gap-2">
             <div class="flex items-center gap-2">
               <MIcon name="trending_up" :size="20" class="text-primary" />
-              <h3 class="typescale-title-md text-on-surface">近 7 日活跃趋势</h3>
+              <h3 class="typescale-title-md text-on-surface">近 {{ data.range_days ?? rangeDays }} 日活跃趋势</h3>
             </div>
             <div class="flex items-center gap-3 typescale-label-sm text-on-surface-variant">
               <span class="inline-flex items-center gap-1">
@@ -394,34 +566,40 @@ onMounted(load)
           </div>
 
           <figure class="space-y-2">
-            <div class="grid h-44 grid-cols-7 items-end gap-2 rounded-2xl bg-surface-container-low px-3 pt-4 pb-3">
+            <div
+              class="grid h-44 items-end gap-1 rounded-2xl bg-surface-container-low px-3 pt-4 pb-3"
+              :style="{ gridTemplateColumns: `repeat(${Math.max(1, data.daily_trend.length)}, minmax(0, 1fr))` }"
+            >
               <div
-                v-for="day in data.daily_trend"
+                v-for="(day, idx) in data.daily_trend"
                 :key="day.date"
                 class="flex h-full flex-col items-center justify-end gap-1.5"
                 :title="`${day.date}：资料 ${day.materials} · 评论 ${day.comments} · 用户 ${day.users}`"
               >
                 <div class="flex w-full flex-1 items-end justify-center gap-1">
                   <div
-                    class="w-2.5 rounded-t-sm bg-primary transition-[height] spring-effects-fast"
+                    class="w-full max-w-2.5 rounded-t-sm bg-primary transition-[height] spring-effects-fast"
                     :style="{ height: `${barHeightPercent(day.materials)}%` }"
                   />
                   <div
-                    class="w-2.5 rounded-t-sm bg-tertiary transition-[height] spring-effects-fast"
+                    class="w-full max-w-2.5 rounded-t-sm bg-tertiary transition-[height] spring-effects-fast"
                     :style="{ height: `${barHeightPercent(day.comments)}%` }"
                   />
                   <div
-                    class="w-2.5 rounded-t-sm bg-secondary transition-[height] spring-effects-fast"
+                    class="w-full max-w-2.5 rounded-t-sm bg-secondary transition-[height] spring-effects-fast"
                     :style="{ height: `${barHeightPercent(day.users)}%` }"
                   />
                 </div>
-                <span class="typescale-label-sm tabular-nums text-on-surface-variant">
+                <span
+                  v-if="(data.range_days ?? rangeDays) <= 7 || idx % 5 === 0"
+                  class="typescale-label-sm tabular-nums text-on-surface-variant"
+                >
                   {{ day.label }}
                 </span>
               </div>
             </div>
             <figcaption class="flex flex-wrap justify-between gap-2 typescale-body-sm text-on-surface-variant tabular-nums">
-              <span>7 日新增：资料 {{ data.summary.new_materials_7d }} 份</span>
+              <span>近 7 日新增：资料 {{ data.summary.new_materials_7d }} 份</span>
               <span>评论 {{ data.summary.new_comments_7d }} 条</span>
               <span>用户 {{ data.summary.new_users_7d }} 人</span>
               <span>举报 {{ data.summary.new_reports_7d }} 条</span>

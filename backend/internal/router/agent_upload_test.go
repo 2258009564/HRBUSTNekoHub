@@ -1,6 +1,7 @@
 package router
 
 import (
+	"log/slog"
 	"encoding/json"
 	"fmt"
 	"hrbust-nekohub/internal/config"
@@ -43,7 +44,7 @@ func TestAgentUploadRoutes(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg := &config.Config{JWTSecret: "test-secret", MaxUploadSizeBytes: 1024}
-	router := New(db, cfg, nil, s3util.NewPool(db))
+	router := New(db, cfg, nil, s3util.NewPool(db), slog.Default())
 
 	save := func(value any) {
 		t.Helper()
@@ -247,7 +248,7 @@ func TestAgentUploadMinePatchAndDeleteClosedLoop(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg := &config.Config{JWTSecret: "test-secret", MaxUploadSizeBytes: 4096}
-	router := New(db, cfg, nil, s3util.NewPool(db))
+	router := New(db, cfg, nil, s3util.NewPool(db), slog.Default())
 
 	save := func(v any) {
 		t.Helper()

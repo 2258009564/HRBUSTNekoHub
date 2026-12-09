@@ -1,27 +1,49 @@
 package router
 
 import (
+	"context"
+	"hrbust-nekohub/internal/audit"
 	"hrbust-nekohub/internal/config"
 	"hrbust-nekohub/internal/handler"
 	"hrbust-nekohub/internal/mcp"
+	"hrbust-nekohub/internal/metrics"
 	"hrbust-nekohub/internal/middleware"
 	"hrbust-nekohub/internal/moderation"
 	"hrbust-nekohub/internal/pkg/mailer"
 	"hrbust-nekohub/internal/pkg/s3util"
+	"hrbust-nekohub/internal/ratelimit"
 	"hrbust-nekohub/internal/verification"
-	"log"
+	"log/slog"
 	"net/http"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 )
 
-func New(db *gorm.DB, cfg *config.Config, m *mailer.Mailer, pool *s3util.Pool) *gin.Engine {
+func New(db *gorm.DB, cfg *config.Config, m *mailer.Mailer, pool *s3util.Pool, logger *slog.Logger) *gin.Engine {
 	if cfg.AppEnv == "production" {
 		gin.SetMode(gin.ReleaseMode)
 	}
 	r := gin.New()
-	r.Use(gin.Logger(), gin.Recovery(), middleware.CORS(cfg.CORSAllowOrigins))
+	// Gin trusts every proxy by default; restrict it so c.ClientIP() cannot be
+	// spoofed by clients while still honouring 1Panel/nginx on loopback.
+	_ = r.SetTrustedProxies(cfg.TrustedProxies)
+
+	collector := metrics.New()
+	recorder := audit.New(db, logger)
+	startedAt := time.Now()
+
+	limiters := newRateLimiters(cfg)
+	r.Use(
+		middleware.RequestID(),
+		middleware.Recovery(logger),
+		middleware.AccessLog(logger),
+		middleware.Metrics(collector),
+		middleware.SecurityHeaders(cfg.SecurityHeadersEnabled, cfg.HSTSEnabled),
+		middleware.BodyLimit(cfg.MaxJSONBodyBytes),
+		middleware.CORS(cfg.CORSAllowOrigins),
+	)
 
 	var mailSender verification.MailSender
 	if m != nil {
@@ -37,32 +59,74 @@ func New(db *gorm.DB, cfg *config.Config, m *mailer.Mailer, pool *s3util.Pool) *
 		DisableThinking: cfg.ModerationThinkDisabled,
 	})
 	if modSvc.IsEnabled() {
-		log.Printf("AI moderation enabled (model=%s, base_url=%s, disable_thinking=%v)",
-			cfg.ModerationAPIModel, cfg.ModerationAPIBaseURL, cfg.ModerationThinkDisabled)
+		logger.Info("AI moderation enabled",
+			"model", cfg.ModerationAPIModel,
+			"base_url", cfg.ModerationAPIBaseURL,
+			"disable_thinking", cfg.ModerationThinkDisabled)
 	} else {
-		log.Printf("AI moderation disabled (MODERATION_API_ENABLED=%v, base_url_set=%v, api_key_set=%v)",
-			cfg.ModerationAPIEnabled, cfg.ModerationAPIBaseURL != "", cfg.ModerationAPIKey != "")
+		logger.Info("AI moderation disabled",
+			"enabled", cfg.ModerationAPIEnabled,
+			"base_url_set", cfg.ModerationAPIBaseURL != "",
+			"api_key_set", cfg.ModerationAPIKey != "")
 	}
 
-	authH := handler.NewAuthHandler(db, cfg, m, pool).WithVerification(verifySvc)
+	authH := handler.NewAuthHandler(db, cfg, m, pool).
+		WithVerification(verifySvc).
+		WithRateLimit(limiters.loginGuard).
+		WithAudit(recorder)
 	agentKeyH := handler.NewAgentUploadKeyHandler(db)
-	verifyH := handler.NewVerificationHandler(verifySvc)
+	verifyH := handler.NewVerificationHandler(verifySvc).WithAudit(recorder)
 	catalogH := handler.NewCatalogHandler(db)
-	matH := handler.NewMaterialHandler(db, cfg, pool).WithModeration(modSvc)
+	matH := handler.NewMaterialHandler(db, cfg, pool).WithModeration(modSvc).WithAudit(recorder)
 	colH := handler.NewCollectionHandler(db, matH)
 	userSpaceH := handler.NewUserSpaceHandler(db, matH)
-	cmtH := handler.NewCommentHandler(db).WithModeration(modSvc, cfg.CommentAutoHideThreshold)
-	dynH := handler.NewDynamicHandler(db).WithModeration(modSvc)
+	cmtH := handler.NewCommentHandler(db).WithModeration(modSvc, cfg.CommentAutoHideThreshold).WithAudit(recorder)
+	dynH := handler.NewDynamicHandler(db).WithModeration(modSvc).WithAudit(recorder)
 	appealH := handler.NewAppealHandler(db)
-	adminH := handler.NewAdminHandler(db, pool, verifySvc)
+	adminH := handler.NewAdminHandler(db, pool, verifySvc).WithMetrics(collector)
 
 	api := r.Group("/api")
 	{
 		api.GET("/health", func(c *gin.Context) {
+			dbStatus := "ok"
+			if db != nil {
+				ctx, cancel := context.WithTimeout(c.Request.Context(), 2*time.Second)
+				defer cancel()
+				if err := db.WithContext(ctx).Exec("SELECT 1").Error; err != nil {
+					dbStatus = "down"
+				}
+			}
 			c.JSON(http.StatusOK, gin.H{
-				"status":      "ok",
-				"service":     "hrbust-nekohub",
-				"mcp_enabled": cfg.MCPEnabled,
+				"status":         "ok",
+				"service":        "hrbust-nekohub",
+				"mcp_enabled":    cfg.MCPEnabled,
+				"version":        cfg.AppVersion,
+				"commit":         cfg.AppCommit,
+				"db":             dbStatus,
+				"uptime_seconds": int64(time.Since(startedAt).Seconds()),
+			})
+		})
+
+		// Readiness fails when the database is unreachable. The container
+		// healthcheck and future deploy gates should use this endpoint.
+		api.GET("/ready", func(c *gin.Context) {
+			if db == nil {
+				c.JSON(http.StatusServiceUnavailable, gin.H{"status": "degraded", "db": "uninitialized"})
+				return
+			}
+			ctx, cancel := context.WithTimeout(c.Request.Context(), 2*time.Second)
+			defer cancel()
+			if err := db.WithContext(ctx).Exec("SELECT 1").Error; err != nil {
+				c.JSON(http.StatusServiceUnavailable, gin.H{"status": "degraded", "db": "down"})
+				return
+			}
+			c.JSON(http.StatusOK, gin.H{"status": "ready", "db": "ok"})
+		})
+
+		api.GET("/version", func(c *gin.Context) {
+			c.JSON(http.StatusOK, gin.H{
+				"version": cfg.AppVersion,
+				"commit":  cfg.AppCommit,
 			})
 		})
 
@@ -72,7 +136,7 @@ func New(db *gorm.DB, cfg *config.Config, m *mailer.Mailer, pool *s3util.Pool) *
 		api.GET("/major-collections", colH.ListPublicMajorCollections)
 
 		publicWithUser := api.Group("")
-		publicWithUser.Use(middleware.OptionalAuth(db, cfg.JWTSecret))
+		publicWithUser.Use(middleware.OptionalAuth(db, cfg.JWTSecret, cfg.JWTTTL, cfg.AdminJWTTTL))
 		{
 			publicWithUser.GET("/materials", matH.List)
 			publicWithUser.GET("/materials/:id", matH.Get)
@@ -98,20 +162,20 @@ func New(db *gorm.DB, cfg *config.Config, m *mailer.Mailer, pool *s3util.Pool) *
 		}
 
 		// Auth
-		api.POST("/auth/send-code", authH.SendCode)
-		api.POST("/auth/register", authH.Register)
-		api.POST("/auth/login", authH.Login)
-		api.POST("/auth/login/send-code", authH.SendLoginCode)
-		api.POST("/auth/login/code", authH.LoginWithCode)
-		api.POST("/auth/password/send-reset-code", authH.SendResetPasswordCode)
-		api.POST("/auth/password/reset", authH.ResetPassword)
-		api.POST("/auth/betterhrbust/detect", authH.DetectBetterHRBUSTAccount)
-		api.POST("/auth/betterhrbust/quick-login", authH.QuickLoginBetterHRBUST)
+		api.POST("/auth/send-code", middleware.IPRateLimit(limiters.sendCodeIP, "发送验证码过于频繁，请稍后再试"), authH.SendCode)
+		api.POST("/auth/register", middleware.IPRateLimit(limiters.registerIP, "注册请求过于频繁，请稍后再试"), authH.Register)
+		api.POST("/auth/login", middleware.IPRateLimit(limiters.loginIP, "登录尝试过于频繁，请稍后再试"), authH.Login)
+		api.POST("/auth/login/send-code", middleware.IPRateLimit(limiters.sendCodeIP, "发送验证码过于频繁，请稍后再试"), authH.SendLoginCode)
+		api.POST("/auth/login/code", middleware.IPRateLimit(limiters.loginIP, "登录尝试过于频繁，请稍后再试"), authH.LoginWithCode)
+		api.POST("/auth/password/send-reset-code", middleware.IPRateLimit(limiters.sendCodeIP, "发送验证码过于频繁，请稍后再试"), authH.SendResetPasswordCode)
+		api.POST("/auth/password/reset", middleware.IPRateLimit(limiters.registerIP, "重置密码请求过于频繁，请稍后再试"), authH.ResetPassword)
+		api.POST("/auth/betterhrbust/detect", middleware.IPRateLimit(limiters.miscIP, "请求过于频繁，请稍后再试"), authH.DetectBetterHRBUSTAccount)
+		api.POST("/auth/betterhrbust/quick-login", middleware.IPRateLimit(limiters.miscIP, "请求过于频繁，请稍后再试"), authH.QuickLoginBetterHRBUST)
 		api.GET("/users/:id/avatar", authH.GetUserAvatar)
 
 		// Authenticated (banned users retain download & report permissions)
 		authed := api.Group("")
-		authed.Use(middleware.AuthRequired(db, cfg.JWTSecret))
+		authed.Use(middleware.AuthRequired(db, cfg.JWTSecret, cfg.JWTTTL, cfg.AdminJWTTTL))
 		{
 			authed.GET("/auth/me", authH.Me)
 			authed.POST("/auth/privacy/agree", authH.AgreePrivacy)
@@ -169,7 +233,10 @@ func New(db *gorm.DB, cfg *config.Config, m *mailer.Mailer, pool *s3util.Pool) *
 
 			// Verified & Not Banned required for posting comments/replies & dynamics
 			commenters := authed.Group("")
-			commenters.Use(middleware.VerifiedAndNotBannedComment())
+			commenters.Use(
+				middleware.VerifiedAndNotBannedComment(),
+				middleware.UserRateLimit(limiters.contentPost, "发表过于频繁，请稍后再试"),
+			)
 			{
 				commenters.POST("/materials/:id/comments", cmtH.Create)
 				commenters.POST("/dynamics", dynH.Create)
@@ -186,16 +253,22 @@ func New(db *gorm.DB, cfg *config.Config, m *mailer.Mailer, pool *s3util.Pool) *
 				uploaders.POST("/courses/link-majors", catalogH.LinkCourseMajors)
 				uploaders.DELETE("/courses/:id/majors/:majorId", catalogH.UnlinkCourseMajor)
 				uploaders.POST("/materials/check-duplicate", matH.CheckDuplicate)
-				uploaders.POST("/materials/presign-upload", matH.PresignUpload)
+				uploaders.POST("/materials/presign-upload", middleware.UserRateLimit(limiters.uploadPresign, "上传请求过于频繁，请稍后再试"), matH.PresignUpload)
 				uploaders.POST("/materials/:id/confirm", matH.ConfirmUpload)
 				uploaders.POST("/auth/agent-upload-key", agentKeyH.Issue)
 			}
 
 			// Admin panel
 			admin := authed.Group("/admin")
-			admin.Use(middleware.AdminRequired())
+			admin.Use(
+				middleware.AdminRequired(),
+				middleware.UserRateLimit(limiters.adminWrite, "管理操作过于频繁，请稍后再试"),
+				middleware.AdminAudit(recorder),
+			)
 			{
 				admin.GET("/dashboard", adminH.Dashboard)
+				admin.GET("/audit-logs", adminH.ListAuditLogs)
+				admin.GET("/audit-logs/stats", adminH.AuditStats)
 				admin.GET("/materials", adminH.ListMaterials)
 				admin.PATCH("/materials/:id/feature", adminH.SetMaterialFeatured)
 				admin.POST("/materials/batch-feature", adminH.BatchSetMaterialsFeatured)
@@ -232,9 +305,9 @@ func New(db *gorm.DB, cfg *config.Config, m *mailer.Mailer, pool *s3util.Pool) *
 			}
 		}
 
-		registerAgentRoutes(api, db, cfg, agentKeyH, matH, colH)
+		registerAgentRoutes(api, db, cfg, agentKeyH, matH, colH, limiters)
 
-		mcpDispatcher := newMCPDispatcher(db, cfg, agentKeyH, catalogH, matH, colH, cmtH, dynH)
+		mcpDispatcher := newMCPDispatcher(db, cfg, agentKeyH, catalogH, matH, colH, cmtH, dynH, limiters)
 		mcpServer := mcp.NewServer(db, cfg, mcpDispatcher)
 		api.POST("/mcp", mcpServer.HandlePost)
 		api.GET("/mcp", mcpServer.HandleGet)
@@ -251,6 +324,7 @@ func registerAgentRoutes(
 	agentKeyH *handler.AgentUploadKeyHandler,
 	matH *handler.MaterialHandler,
 	colH *handler.CollectionHandler,
+	limiters *rateLimiters,
 ) {
 	agentBasic := api.Group("/agent")
 	agentBasic.Use(middleware.AgentUploadAuth(db))
@@ -270,7 +344,7 @@ func registerAgentRoutes(
 		agent.GET("/collections", colH.ListPublicMajorCollections)
 		agent.POST("/collections", colH.CreatePublicMajorCollection)
 		agent.POST("/check-duplicate", matH.CheckDuplicate)
-		agent.POST("/presign", matH.PresignAgentUpload)
+		agent.POST("/presign", middleware.UserRateLimit(limiters.uploadPresign, "上传请求过于频繁，请稍后再试"), matH.PresignAgentUpload)
 		agent.POST("/:id/confirm", matH.ConfirmAgentUpload)
 		agent.PATCH("/:id", matH.UpdateAgentUpload)
 		agent.DELETE("/:id", matH.DeleteAgentUpload)
@@ -286,6 +360,7 @@ func newMCPDispatcher(
 	colH *handler.CollectionHandler,
 	cmtH *handler.CommentHandler,
 	dynH *handler.DynamicHandler,
+	limiters *rateLimiters,
 ) *gin.Engine {
 	d := gin.New()
 	d.Use(gin.Recovery())
@@ -295,7 +370,7 @@ func newMCPDispatcher(
 	api.GET("/major-collections", colH.ListPublicMajorCollections)
 
 	publicWithUser := api.Group("")
-	publicWithUser.Use(middleware.OptionalAuth(db, cfg.JWTSecret))
+	publicWithUser.Use(middleware.OptionalAuth(db, cfg.JWTSecret, cfg.JWTTTL, cfg.AdminJWTTTL))
 	{
 		publicWithUser.GET("/materials", matH.List)
 		publicWithUser.GET("/materials/:id", matH.Get)
@@ -304,6 +379,33 @@ func newMCPDispatcher(
 		publicWithUser.GET("/dynamics", dynH.List)
 	}
 
-	registerAgentRoutes(api, db, cfg, agentKeyH, matH, colH)
+	registerAgentRoutes(api, db, cfg, agentKeyH, matH, colH, limiters)
 	return d
+}
+
+type rateLimiters struct {
+	sendCodeIP   *ratelimit.Limiter
+	registerIP   *ratelimit.Limiter
+	loginIP      *ratelimit.Limiter
+	miscIP       *ratelimit.Limiter
+	contentPost  *ratelimit.Limiter
+	uploadPresign *ratelimit.Limiter
+	adminWrite   *ratelimit.Limiter
+	loginGuard   *ratelimit.FailureGuard
+}
+
+func newRateLimiters(cfg *config.Config) *rateLimiters {
+	if cfg == nil || !cfg.RateLimitEnabled {
+		return &rateLimiters{}
+	}
+	return &rateLimiters{
+		sendCodeIP:    ratelimit.New(time.Hour, cfg.SendCodeIPLimitPerHour, nil),
+		registerIP:    ratelimit.New(time.Hour, cfg.RegisterIPLimitPerHour, nil),
+		loginIP:       ratelimit.New(time.Minute, cfg.LoginIPLimitPerMin, nil),
+		miscIP:        ratelimit.New(time.Minute, cfg.LoginIPLimitPerMin, nil),
+		contentPost:   ratelimit.New(10*time.Minute, cfg.ContentPostLimitPer10, nil),
+		uploadPresign: ratelimit.New(time.Hour, cfg.UploadPresignPerHour, nil),
+		adminWrite:    ratelimit.New(time.Minute, cfg.AdminRateLimitPerMin, nil),
+		loginGuard:    ratelimit.NewFailureGuard(cfg.LoginEmailWindow, cfg.LoginEmailMaxFailures, nil),
+	}
 }

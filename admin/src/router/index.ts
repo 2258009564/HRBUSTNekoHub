@@ -31,6 +31,12 @@ const router = createRouter({
           meta: { title: '审核与隐藏' },
         },
         {
+          path: 'audit-logs',
+          name: 'audit-logs',
+          component: () => import('../views/AuditLogView.vue'),
+          meta: { title: '审计日志' },
+        },
+        {
           path: 'featured',
           name: 'featured',
           component: () => import('../views/FeaturedView.vue'),

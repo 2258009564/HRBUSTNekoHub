@@ -262,8 +262,59 @@ export interface DashboardTopMaterial {
   is_featured: boolean
 }
 
+export interface DashboardOps {
+  since: string
+  uptime_seconds: number
+  requests_total: number
+  status_2xx: number
+  status_3xx: number
+  status_4xx: number
+  status_5xx: number
+  error_rate_percent: number
+  latency_p50_ms: number
+  latency_p95_ms: number
+  latency_p99_ms: number
+  rate_limited_total: number
+  upload_presign_success: number
+  upload_presign_failed: number
+  upload_confirm_success: number
+  upload_confirm_failed: number
+  download_total: number
+  preview_total: number
+  top_error_routes: { route: string; count: number; server_errors: number }[]
+}
+
+export type AuditCategory = 'admin' | 'auth' | 'user' | 'system'
+
+export interface AuditLogItem {
+  id: number
+  category: string
+  action: string
+  result: 'success' | 'failure' | 'denied' | string
+  actor_id?: number | null
+  actor_name: string
+  actor_role: string
+  target_type: string
+  target_id: number
+  target_label: string
+  reason: string
+  detail: string
+  ip: string
+  user_agent: string
+  request_id: string
+  created_at: string
+}
+
+export interface DashboardAudit {
+  today_by_category: { category: string; count: number }[]
+  recent: AuditLogItem[]
+}
+
 export interface DashboardData {
   generated_at: string
+  range_days?: number
+  ops?: DashboardOps
+  audit?: DashboardAudit
   storage: {
     total_quota_bytes: number
     total_used_bytes: number
@@ -308,6 +359,12 @@ export interface DashboardData {
     new_users_7d: number
     new_comments_7d: number
     new_reports_7d: number
+    new_dynamics_7d?: number
+    uploads_24h?: number
+    active_uploaders_7d?: number
+    stale_pending_materials?: number
+    auth_failures_24h?: number
+    rate_limited_total?: number
   }
   daily_trend: DashboardDailyPoint[]
   file_ext_breakdown: DashboardFileExtStat[]

@@ -13,6 +13,7 @@ const navItems: MNavItem[] = [
   { value: 'dashboard', label: '概览看板', icon: 'dashboard' },
   { value: 'reports', label: '举报审核', icon: 'flag' },
   { value: 'moderation', label: '审核与隐藏', icon: 'visibility_off' },
+  { value: 'audit-logs', label: '审计日志', icon: 'history' },
   { value: 'featured', label: '精选管理', icon: 'workspace_premium' },
   { value: 'materials', label: '资料管理', icon: 'description' },
   { value: 'users', label: '用户', icon: 'group' },

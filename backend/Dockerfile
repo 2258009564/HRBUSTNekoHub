@@ -13,10 +13,13 @@ RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /nekohub-ser
 FROM alpine:3.20
 
 WORKDIR /app
-RUN apk add --no-cache ca-certificates tzdata
+RUN apk add --no-cache ca-certificates tzdata tini \
+    && addgroup -S app \
+    && adduser -S -G app -h /app app
 ENV TZ=Asia/Shanghai
 
-COPY --from=builder /nekohub-server /app/nekohub-server
+COPY --from=builder --chown=app:app /nekohub-server /app/nekohub-server
 
+USER app
 EXPOSE 8080
-CMD ["/app/nekohub-server"]
+ENTRYPOINT ["/sbin/tini", "--", "/app/nekohub-server"]

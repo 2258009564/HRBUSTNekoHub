@@ -118,6 +118,9 @@ func TestLoadStudentIDHashSalt(t *testing.T) {
 		}
 
 		t.Setenv("STUDENT_ID_HASH_SALT", "prod-strong-random-secret-key")
+		t.Setenv("JWT_SECRET", "prod-jwt-secret-with-at-least-32-characters")
+		t.Setenv("CORS_ALLOW_ORIGINS", "https://hrbustnekohub.example.com")
+		t.Setenv("DATABASE_URL", "postgres://nekohub:strong-prod-password@postgres:5432/nekohub?sslmode=disable")
 		cfg, err := Load()
 		if err != nil {
 			t.Fatalf("Load failed in production with valid salt: %v", err)

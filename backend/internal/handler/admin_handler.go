@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"errors"
+	"hrbust-nekohub/internal/metrics"
 	"hrbust-nekohub/internal/middleware"
 	"hrbust-nekohub/internal/model"
 	"hrbust-nekohub/internal/moderation"
@@ -24,10 +25,16 @@ type AdminHandler struct {
 	db        *gorm.DB
 	s3Pool    *s3util.Pool
 	verifySvc *verification.Service
+	metrics   *metrics.Collector
 }
 
 func NewAdminHandler(db *gorm.DB, pool *s3util.Pool, verifySvc *verification.Service) *AdminHandler {
 	return &AdminHandler{db: db, s3Pool: pool, verifySvc: verifySvc}
+}
+
+func (h *AdminHandler) WithMetrics(collector *metrics.Collector) *AdminHandler {
+	h.metrics = collector
+	return h
 }
 
 type listParams struct {
@@ -64,8 +71,20 @@ func parseListParams(c *gin.Context, allowedSorts map[string]string, defaultSort
 	return listParams{Page: page, PageSize: pageSize, Sort: column, Order: order, HasSort: ok}
 }
 
+func parseDashboardDays(raw string) int {
+	days, err := strconv.Atoi(strings.TrimSpace(raw))
+	if err != nil || days < 1 {
+		return 7
+	}
+	if days > 90 {
+		return 90
+	}
+	return days
+}
+
 func (h *AdminHandler) Dashboard(c *gin.Context) {
 	ctx := c.Request.Context()
+	days := parseDashboardDays(c.Query("days"))
 
 	// 1. Storage capacity across buckets
 	var buckets []model.StorageBucket
@@ -210,11 +229,56 @@ func (h *AdminHandler) Dashboard(c *gin.Context) {
 		Where("appeal_status = ?", model.AppealStatusPending).
 		Count(&pendingAppeals).Error
 
-	// 3. Last 7 days trend computed in Go for cross-dialect Postgres/SQLite parity
+	// Operational aggregates for the enhanced dashboard.
 	now := time.Now()
 	loc := now.Location()
 	todayStart := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, loc)
-	since := todayStart.AddDate(0, 0, -6)
+	cutoff24h := now.Add(-24 * time.Hour)
+	var uploads24h, activeUploaders7d, stalePendingMaterials int64
+	_ = h.db.WithContext(ctx).Model(&model.Material{}).
+		Where("status != ? AND created_at >= ?", model.MaterialStatusDeleted, cutoff24h).
+		Count(&uploads24h).Error
+	_ = h.db.WithContext(ctx).Model(&model.Material{}).
+		Where("status != ? AND created_at >= ?", model.MaterialStatusDeleted, now.AddDate(0, 0, -7)).
+		Distinct("uploader_id").
+		Count(&activeUploaders7d).Error
+	_ = h.db.WithContext(ctx).Model(&model.Material{}).
+		Where("status = ? AND created_at < ?", model.MaterialStatusPending, cutoff24h).
+		Count(&stalePendingMaterials).Error
+
+	var newDynamics7d, authFailures24h int64
+	if h.db.Migrator().HasTable(&model.DynamicPost{}) {
+		_ = h.db.WithContext(ctx).Model(&model.DynamicPost{}).
+			Where("status = ? AND created_at >= ?", model.DynamicStatusActive, now.AddDate(0, 0, -7)).
+			Count(&newDynamics7d).Error
+	}
+	auditToday := []gin.H{}
+	recentAudit := []model.AuditLog{}
+	if h.db.Migrator().HasTable(&model.AuditLog{}) {
+		type auditCategoryCount struct {
+			Category string
+			Count    int64
+		}
+		var rows []auditCategoryCount
+		_ = h.db.WithContext(ctx).Model(&model.AuditLog{}).
+			Select("category, COUNT(*) AS count").
+			Where("created_at >= ?", todayStart).
+			Group("category").
+			Scan(&rows).Error
+		for _, r := range rows {
+			auditToday = append(auditToday, gin.H{"category": r.Category, "count": r.Count})
+		}
+		_ = h.db.WithContext(ctx).Model(&model.AuditLog{}).
+			Where("category = ? AND result = ? AND created_at >= ?", "auth", "failure", cutoff24h).
+			Count(&authFailures24h).Error
+		_ = h.db.WithContext(ctx).Model(&model.AuditLog{}).
+			Order("created_at DESC, id DESC").
+			Limit(10).
+			Find(&recentAudit).Error
+	}
+
+	// 3. Daily trend computed in Go for cross-dialect Postgres/SQLite parity.
+	since := todayStart.AddDate(0, 0, -(days - 1))
 
 	type dayBucket struct {
 		Date      string `json:"date"`
@@ -223,9 +287,9 @@ func (h *AdminHandler) Dashboard(c *gin.Context) {
 		Users     int64  `json:"users"`
 		Comments  int64  `json:"comments"`
 	}
-	trend := make([]dayBucket, 7)
-	dayIndex := make(map[string]int, 7)
-	for i := 0; i < 7; i++ {
+	trend := make([]dayBucket, days)
+	dayIndex := make(map[string]int, days)
+	for i := 0; i < days; i++ {
 		d := since.AddDate(0, 0, i)
 		key := d.Format("2006-01-02")
 		trend[i] = dayBucket{
@@ -365,11 +429,15 @@ func (h *AdminHandler) Dashboard(c *gin.Context) {
 		Find(&hotRows).Error
 	topMaterials := make([]gin.H, 0, len(hotRows))
 	for _, m := range hotRows {
+		majorName := ""
+		if m.Major != nil {
+			majorName = m.Major.Name
+		}
 		topMaterials = append(topMaterials, gin.H{
 			"id":             m.ID,
 			"title":          m.Title,
 			"course_name":    m.CourseName,
-			"major_name":     m.Major.Name,
+			"major_name":     majorName,
 			"file_ext":       m.FileExt,
 			"file_size":      m.FileSize,
 			"download_count": m.DownloadCount,
@@ -380,8 +448,19 @@ func (h *AdminHandler) Dashboard(c *gin.Context) {
 		})
 	}
 
+	collectorSnapshot := metrics.Snapshot{}
+	if h.metrics != nil {
+		collectorSnapshot = h.metrics.Snapshot()
+	}
+
 	c.JSON(http.StatusOK, gin.H{
 		"generated_at": time.Now(),
+		"range_days":   days,
+		"ops":          collectorSnapshot,
+		"audit": gin.H{
+			"today_by_category": auditToday,
+			"recent":            recentAudit,
+		},
 		"storage": gin.H{
 			"total_quota_bytes":     totalQuota,
 			"total_used_bytes":      totalUsed,
@@ -426,6 +505,12 @@ func (h *AdminHandler) Dashboard(c *gin.Context) {
 			"new_users_7d":               int64(len(recentUserTimes)),
 			"new_comments_7d":            int64(len(recentCommentTimes)),
 			"new_reports_7d":             newReports7d,
+			"new_dynamics_7d":            newDynamics7d,
+			"uploads_24h":                uploads24h,
+			"active_uploaders_7d":        activeUploaders7d,
+			"stale_pending_materials":    stalePendingMaterials,
+			"auth_failures_24h":          authFailures24h,
+			"rate_limited_total":         collectorSnapshot.RateLimitedTotal,
 		},
 		"daily_trend":        trend,
 		"file_ext_breakdown": extBreakdown,

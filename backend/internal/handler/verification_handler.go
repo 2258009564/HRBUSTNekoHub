@@ -2,6 +2,7 @@ package handler
 
 import (
 	"errors"
+	"hrbust-nekohub/internal/audit"
 	"hrbust-nekohub/internal/middleware"
 	"hrbust-nekohub/internal/model"
 	"hrbust-nekohub/internal/verification"
@@ -82,6 +83,7 @@ func pruneOldTimestamps(list []time.Time, cutoff time.Time) []time.Time {
 type VerificationHandler struct {
 	svc     *verification.Service
 	limiter *verifyAttemptLimiter
+	audit   *audit.Recorder
 }
 
 func NewVerificationHandler(svc *verification.Service) *VerificationHandler {
@@ -89,6 +91,11 @@ func NewVerificationHandler(svc *verification.Service) *VerificationHandler {
 		svc:     svc,
 		limiter: newVerifyAttemptLimiter(time.Now),
 	}
+}
+
+func (h *VerificationHandler) WithAudit(rec *audit.Recorder) *VerificationHandler {
+	h.audit = rec
+	return h
 }
 
 func (h *VerificationHandler) ListMethods(c *gin.Context) {
@@ -145,6 +152,15 @@ func (h *VerificationHandler) Verify(c *gin.Context) {
 	}
 
 	if !h.limiter.allow(user.ID) {
+		h.audit.Record(c, audit.Event{
+			Category:    "auth",
+			Action:      "auth.verify_edu",
+			Result:      "denied",
+			TargetType:  "user",
+			TargetID:    user.ID,
+			TargetLabel: user.Nickname,
+			Reason:      "验证尝试次数过多",
+		})
 		c.JSON(http.StatusTooManyRequests, gin.H{"error": "验证码错误次数过多，请 10 分钟后再试"})
 		return
 	}
@@ -158,11 +174,29 @@ func (h *VerificationHandler) Verify(c *gin.Context) {
 		if errors.Is(err, verification.ErrCodeMismatch) || errors.Is(err, verification.ErrCodeInvalidOrExpired) {
 			h.limiter.recordFailure(user.ID)
 		}
+		h.audit.Record(c, audit.Event{
+			Category:    "auth",
+			Action:      "auth.verify_edu",
+			Result:      "failure",
+			TargetType:  "user",
+			TargetID:    user.ID,
+			TargetLabel: user.Nickname,
+			Reason:      err.Error(),
+		})
 		writeVerificationError(c, err)
 		return
 	}
 
 	h.limiter.reset(user.ID)
+	h.audit.Record(c, audit.Event{
+		Category:    "auth",
+		Action:      "auth.verify_edu",
+		Result:      "success",
+		TargetType:  "user",
+		TargetID:    user.ID,
+		TargetLabel: user.Nickname,
+		Detail:      map[string]any{"method": method},
+	})
 	c.JSON(http.StatusOK, gin.H{
 		"message": "校园身份认证成功，已解锁上传权限",
 		"user":    userDTO(updated),

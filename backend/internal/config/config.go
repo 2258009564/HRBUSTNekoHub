@@ -11,7 +11,11 @@ import (
 	"time"
 )
 
-const defaultDevStudentIDHashSalt = "dev-insecure-student-id-salt-change-me"
+const (
+	defaultDevStudentIDHashSalt = "dev-insecure-student-id-salt-change-me"
+	defaultDevJWTSecret         = "dev-insecure-jwt-secret-change-me"
+	defaultAdminPassword        = "AdminChangeMe123!"
+)
 
 // BucketSeed represents a single S3-compatible bucket node in S3_POOL_JSON or single-bucket fallback.
 type BucketSeed struct {
@@ -63,6 +67,46 @@ type Config struct {
 	BetterHRBUSTExpectedAud string
 
 	MCPEnabled bool
+
+	TrustedProxies []string
+
+	RateLimitEnabled       bool
+	LoginIPLimitPerMin     int
+	LoginEmailMaxFailures  int
+	LoginEmailWindow       time.Duration
+	SendCodeIPLimitPerHour int
+	RegisterIPLimitPerHour int
+	ContentPostLimitPer10  int
+	UploadPresignPerHour   int
+	UploadDailyMaxFiles    int
+	UploadDailyMaxBytes    int64
+	AdminRateLimitPerMin   int
+
+	PasswordMinLength int
+	JWTTTL            time.Duration
+	AdminJWTTTL       time.Duration
+	MaxJSONBodyBytes  int64
+
+	SecurityHeadersEnabled bool
+	HSTSEnabled            bool
+
+	HTTPReadHeaderTimeout time.Duration
+	HTTPReadTimeout       time.Duration
+	HTTPWriteTimeout      time.Duration
+	HTTPIdleTimeout       time.Duration
+	ShutdownTimeout       time.Duration
+
+	DBMaxOpenConns    int
+	DBMaxIdleConns    int
+	DBConnMaxLifetime time.Duration
+
+	LogLevel  string
+	LogFormat string
+
+	AuditLogRetentionDays int
+
+	AppVersion string
+	AppCommit  string
 }
 
 // Load reads configuration from environment variables with sensible defaults.
@@ -109,11 +153,39 @@ func Load() (*Config, error) {
 		studentIDSalt = defaultDevStudentIDHashSalt
 	}
 
+	trustedProxies := splitCSV(getEnv("TRUSTED_PROXIES", "127.0.0.1,::1"))
+	passwordMinLen := int(getEnvInt64("PASSWORD_MIN_LENGTH", 8))
+	if passwordMinLen < 8 {
+		passwordMinLen = 8
+	} else if passwordMinLen > 72 {
+		passwordMinLen = 72
+	}
+	jwtTTLHours := getEnvInt64("JWT_TTL_HOURS", 72)
+	if jwtTTLHours < 1 {
+		jwtTTLHours = 1
+	} else if jwtTTLHours > 24*30 {
+		jwtTTLHours = 24 * 30
+	}
+	adminJWTTLHours := getEnvInt64("ADMIN_JWT_TTL_HOURS", 12)
+	if adminJWTTLHours < 1 {
+		adminJWTTLHours = 1
+	} else if adminJWTTLHours > 168 {
+		adminJWTTLHours = 168
+	}
+	uploadDailyBytes := getEnvInt64("UPLOAD_DAILY_MAX_BYTES", 1<<30)
+	if uploadDailyBytes < maxMB*1024*1024 {
+		uploadDailyBytes = maxMB * 1024 * 1024
+	}
+	uploadDailyFiles := int(getEnvInt64("UPLOAD_DAILY_MAX_FILES", 20))
+	if uploadDailyFiles < 1 {
+		uploadDailyFiles = 1
+	}
+
 	cfg := &Config{
 		AppPort:                  getEnv("APP_PORT", "8080"),
 		AppEnv:                   appEnv,
 		DatabaseURL:              getEnv("DATABASE_URL", "postgres://nekohub:nekohub_change_me_in_prod@localhost:25432/nekohub?sslmode=disable"),
-		JWTSecret:                getEnv("JWT_SECRET", "dev-insecure-jwt-secret-change-me"),
+		JWTSecret:                getEnv("JWT_SECRET", defaultDevJWTSecret),
 		StudentIDHashSalt:        studentIDSalt,
 		CORSAllowOrigins:         origins,
 		AdminEmail:               strings.TrimSpace(getEnv("ADMIN_EMAIL", "admin@hrbust-nekohub.local")),
@@ -137,6 +209,48 @@ func Load() (*Config, error) {
 		BetterHRBUSTPublicKey:    strings.TrimSpace(os.Getenv("BETTERHRBUST_SSO_PUBLIC_KEY")),
 		BetterHRBUSTExpectedAud:  strings.TrimSpace(getEnv("BETTERHRBUST_SSO_AUDIENCE", "hrbust-nekohub")),
 		MCPEnabled:               getEnvBool("MCP_ENABLED", true),
+
+		TrustedProxies:        trustedProxies,
+		RateLimitEnabled:      getEnvBool("RATE_LIMIT_ENABLED", true),
+		LoginIPLimitPerMin:    clampInt(getEnvInt64("LOGIN_IP_LIMIT_PER_MIN", 120), 1, 10000),
+		LoginEmailMaxFailures: clampInt(getEnvInt64("LOGIN_EMAIL_MAX_FAILURES", 5), 1, 1000),
+		LoginEmailWindow:      time.Duration(clampInt(getEnvInt64("LOGIN_EMAIL_WINDOW_MINUTES", 15), 1, 1440)) * time.Minute,
+		SendCodeIPLimitPerHour: clampInt(getEnvInt64("SEND_CODE_IP_LIMIT_PER_HOUR", 100), 1, 100000),
+		RegisterIPLimitPerHour: clampInt(getEnvInt64("REGISTER_IP_LIMIT_PER_HOUR", 50), 1, 100000),
+		ContentPostLimitPer10:  clampInt(getEnvInt64("CONTENT_POST_LIMIT_PER_10MIN", 20), 1, 100000),
+		UploadPresignPerHour:   clampInt(getEnvInt64("UPLOAD_PRESIGN_LIMIT_PER_HOUR", 30), 1, 100000),
+		UploadDailyMaxFiles:    uploadDailyFiles,
+		UploadDailyMaxBytes:    uploadDailyBytes,
+		AdminRateLimitPerMin:   clampInt(getEnvInt64("ADMIN_RATE_LIMIT_PER_MIN", 60), 1, 100000),
+
+		PasswordMinLength: passwordMinLen,
+		JWTTTL:            time.Duration(jwtTTLHours) * time.Hour,
+		AdminJWTTTL:       time.Duration(adminJWTTLHours) * time.Hour,
+		MaxJSONBodyBytes:  clampInt64(getEnvInt64("MAX_JSON_BODY_BYTES", 1<<20), 1024, 64<<20),
+
+		SecurityHeadersEnabled: getEnvBool("SECURITY_HEADERS_ENABLED", true),
+		HSTSEnabled:            getEnvBool("HSTS_ENABLED", true),
+
+		HTTPReadHeaderTimeout: envDurationSeconds("HTTP_READ_HEADER_TIMEOUT_SECONDS", 10),
+		HTTPReadTimeout:       envDurationSeconds("HTTP_READ_TIMEOUT_SECONDS", 60),
+		HTTPWriteTimeout:      envDurationSeconds("HTTP_WRITE_TIMEOUT_SECONDS", 60),
+		HTTPIdleTimeout:       envDurationSeconds("HTTP_IDLE_TIMEOUT_SECONDS", 120),
+		ShutdownTimeout:       envDurationSeconds("SHUTDOWN_TIMEOUT_SECONDS", 20),
+
+		DBMaxOpenConns:    clampInt(getEnvInt64("DB_MAX_OPEN_CONNS", 25), 1, 1000),
+		DBMaxIdleConns:    clampInt(getEnvInt64("DB_MAX_IDLE_CONNS", 10), 1, 1000),
+		DBConnMaxLifetime: time.Duration(clampInt(getEnvInt64("DB_CONN_MAX_LIFETIME_MINUTES", 30), 1, 1440)) * time.Minute,
+
+		LogLevel:              strings.ToLower(getEnv("LOG_LEVEL", "info")),
+		LogFormat:             strings.ToLower(getEnv("LOG_FORMAT", defaultLogFormat(appEnv))),
+		AuditLogRetentionDays: clampInt(getEnvInt64("AUDIT_LOG_RETENTION_DAYS", 180), 1, 3650),
+
+		AppVersion: getEnv("APP_VERSION", "dev"),
+		AppCommit:  strings.TrimSpace(os.Getenv("APP_COMMIT")),
+	}
+
+	if err := validateProductionConfig(cfg); err != nil {
+		return nil, err
 	}
 
 	seeds, err := parseBucketSeeds()
@@ -145,6 +259,80 @@ func Load() (*Config, error) {
 	}
 	cfg.BucketSeeds = seeds
 	return cfg, nil
+}
+
+func defaultLogFormat(appEnv string) string {
+	if strings.EqualFold(appEnv, "production") {
+		return "json"
+	}
+	return "text"
+}
+
+func splitCSV(raw string) []string {
+	parts := strings.Split(raw, ",")
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if v := strings.TrimSpace(p); v != "" {
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
+func clampInt(v int64, min, max int) int {
+	n := int(v)
+	if n < min {
+		return min
+	}
+	if n > max {
+		return max
+	}
+	return n
+}
+
+func clampInt64(v int64, min, max int64) int64 {
+	if v < min {
+		return min
+	}
+	if v > max {
+		return max
+	}
+	return v
+}
+
+func envDurationSeconds(key string, fallback int64) time.Duration {
+	sec := getEnvInt64(key, fallback)
+	if sec < 1 {
+		sec = 1
+	}
+	return time.Duration(sec) * time.Second
+}
+
+func validateProductionConfig(cfg *Config) error {
+	if !strings.EqualFold(cfg.AppEnv, "production") {
+		return nil
+	}
+	if cfg.JWTSecret == defaultDevJWTSecret || len(cfg.JWTSecret) < 32 {
+		return errors.New("JWT_SECRET must be a unique random secret of at least 32 characters in production")
+	}
+	if strings.Contains(cfg.DatabaseURL, "nekohub_change_me_in_prod") {
+		return errors.New("DATABASE_URL still uses the default password in production")
+	}
+	for _, origin := range cfg.CORSAllowOrigins {
+		if origin == "*" {
+			return errors.New("CORS_ALLOW_ORIGINS must not contain wildcard in production")
+		}
+		if !strings.HasPrefix(origin, "https://") {
+			return fmt.Errorf("CORS_ALLOW_ORIGINS entry %q must use https:// in production", origin)
+		}
+	}
+	if cfg.AdminPassword == defaultAdminPassword || len(cfg.AdminPassword) < 12 {
+		log.Println("WARNING: ADMIN_PASSWORD is still the default or shorter than 12 characters; change it before launch")
+	}
+	if len(cfg.TrustedProxies) == 0 {
+		log.Println("WARNING: TRUSTED_PROXIES is empty; all requests will share the reverse proxy IP for rate limiting")
+	}
+	return nil
 }
 
 func parseBucketSeeds() ([]BucketSeed, error) {

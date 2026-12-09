@@ -47,6 +47,7 @@ func openFullTestDB(t *testing.T) *gorm.DB {
 		&model.DynamicComment{},
 		&model.DynamicCommentLike{},
 		&model.ModerationLog{},
+		&model.AuditLog{},
 	); err != nil {
 		t.Fatalf("auto migrate: %v", err)
 	}

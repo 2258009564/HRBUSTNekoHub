@@ -6,6 +6,7 @@ import { apiRequest } from './client'
 import type {
   AdminCourse,
   AIUsageData,
+  AuditLogItem,
   BatchResult,
   CourseImportItem,
   CourseShareScope,
@@ -37,6 +38,12 @@ export interface ListParams {
   outdated?: string
   source?: string
   action?: string
+  category?: string
+  result?: string
+  actor_id?: string
+  target_id?: string
+  from?: string
+  to?: string
   signal?: AbortSignal
 }
 
@@ -58,6 +65,12 @@ function toQuery(params: ListParams): string {
   if (params.outdated) search.set('outdated', params.outdated)
   if (params.source) search.set('source', params.source)
   if (params.action) search.set('action', params.action)
+  if (params.category) search.set('category', params.category)
+  if (params.result) search.set('result', params.result)
+  if (params.actor_id) search.set('actor_id', params.actor_id)
+  if (params.target_id) search.set('target_id', params.target_id)
+  if (params.from) search.set('from', params.from)
+  if (params.to) search.set('to', params.to)
   const query = search.toString()
   return query ? `?${query}` : ''
 }
@@ -70,8 +83,8 @@ export type ResolveAction =
   | 'dismiss'
 
 /* ------------------------------------------------------------------ 概览看板 */
-export function getDashboard() {
-  return apiRequest<DashboardData>('/api/admin/dashboard')
+export function getDashboard(days = 7) {
+  return apiRequest<DashboardData>(`/api/admin/dashboard?days=${days}`)
 }
 
 export function getAIUsage() {
@@ -233,6 +246,21 @@ export function listModerationLogs(params: ListParams = {}) {
   return apiRequest<Paged<ModerationLogItem>>(`/api/admin/moderation/logs${toQuery(params)}`, {
     signal: params.signal,
   })
+}
+
+/* ------------------------------------------------------------------ 审计 */
+export function listAuditLogs(params: ListParams = {}) {
+  return apiRequest<Paged<AuditLogItem>>(`/api/admin/audit-logs${toQuery(params)}`, {
+    signal: params.signal,
+  })
+}
+
+export function getAuditStats() {
+  return apiRequest<{
+    by_category: { key: string; count: number }[]
+    by_result: { key: string; count: number }[]
+    by_action: { key: string; count: number }[]
+  }>('/api/admin/audit-logs/stats')
 }
 
 /* ------------------------------------------------------------------ 用户 */

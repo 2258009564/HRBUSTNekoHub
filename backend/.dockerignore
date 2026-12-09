@@ -1,0 +1,14 @@
+.env
+.env.*
+*.exe
+*.exe~
+server
+nekohub-server
+tmp/
+*.test
+*.out
+*_test.go
+.git
+.gitignore
+Dockerfile
+.dockerignore

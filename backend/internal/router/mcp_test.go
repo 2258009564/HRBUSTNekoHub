@@ -1,6 +1,7 @@
 package router
 
 import (
+	"log/slog"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -63,7 +64,7 @@ func setupMCPTestRouter(t *testing.T, mcpEnabled bool) (*gorm.DB, *config.Config
 		DownloadURLTTL:     60 * time.Second,
 		MCPEnabled:         mcpEnabled,
 	}
-	r := New(db, cfg, nil, s3util.NewPool(db))
+	r := New(db, cfg, nil, s3util.NewPool(db), slog.Default())
 	return db, cfg, r, s3Stub
 }
 

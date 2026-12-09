@@ -4,12 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"hrbust-nekohub/internal/audit"
 	"hrbust-nekohub/internal/config"
 	"hrbust-nekohub/internal/middleware"
 	"hrbust-nekohub/internal/model"
 	"hrbust-nekohub/internal/pkg/jwtutil"
 	"hrbust-nekohub/internal/pkg/mailer"
 	"hrbust-nekohub/internal/pkg/s3util"
+	"hrbust-nekohub/internal/ratelimit"
 	"hrbust-nekohub/internal/verification"
 	"net/http"
 	"net/mail"
@@ -17,6 +19,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -26,6 +29,16 @@ import (
 
 const maxAvatarSizeBytes int64 = 5 * 1024 * 1024 // 5 MB
 
+// A precomputed bcrypt hash keeps unknown-account logins roughly as slow as
+// real password checks, reducing email enumeration through timing.
+var dummyPasswordHash = func() []byte {
+	h, err := bcrypt.GenerateFromPassword([]byte("nekohub-timing-equalizer"), bcrypt.DefaultCost)
+	if err != nil {
+		return nil
+	}
+	return h
+}()
+
 var allowedAvatarExts = map[string]string{
 	".png":  "image/png",
 	".jpg":  "image/jpeg",
@@ -34,11 +47,13 @@ var allowedAvatarExts = map[string]string{
 }
 
 type AuthHandler struct {
-	db        *gorm.DB
-	cfg       *config.Config
-	mailer    *mailer.Mailer
-	s3Pool    *s3util.Pool
-	verifySvc *verification.Service
+	db         *gorm.DB
+	cfg        *config.Config
+	mailer     *mailer.Mailer
+	s3Pool     *s3util.Pool
+	verifySvc  *verification.Service
+	loginGuard *ratelimit.FailureGuard
+	audit      *audit.Recorder
 }
 
 func NewAuthHandler(db *gorm.DB, cfg *config.Config, m *mailer.Mailer, pool *s3util.Pool) *AuthHandler {
@@ -47,6 +62,16 @@ func NewAuthHandler(db *gorm.DB, cfg *config.Config, m *mailer.Mailer, pool *s3u
 
 func (h *AuthHandler) WithVerification(svc *verification.Service) *AuthHandler {
 	h.verifySvc = svc
+	return h
+}
+
+func (h *AuthHandler) WithRateLimit(guard *ratelimit.FailureGuard) *AuthHandler {
+	h.loginGuard = guard
+	return h
+}
+
+func (h *AuthHandler) WithAudit(rec *audit.Recorder) *AuthHandler {
+	h.audit = rec
 	return h
 }
 
@@ -107,6 +132,13 @@ func (h *AuthHandler) SendCode(c *gin.Context) {
 		return
 	}
 
+	h.audit.Record(c, audit.Event{
+		Category:    "auth",
+		Action:      "auth.send_code",
+		Result:      "success",
+		TargetType:  "email",
+		TargetLabel: audit.MaskEmail(email),
+	})
 	c.JSON(http.StatusOK, gin.H{"message": "验证码已发送至你的邮箱，10 分钟内有效"})
 }
 
@@ -122,12 +154,37 @@ type registerReq struct {
 	PrivacyVersion  string `json:"privacy_version"`
 }
 
-func validatePasswordPair(password, confirm string) string {
-	if len(password) < 6 || len(password) > 72 {
-		return "密码长度需在 6 到 72 位之间"
+func (h *AuthHandler) validatePasswordPair(email, password, confirm string) string {
+	minLen := 8
+	if h != nil && h.cfg != nil && h.cfg.PasswordMinLength > 0 {
+		minLen = h.cfg.PasswordMinLength
+	}
+	if len(password) > 72 {
+		return "密码长度不能超过 72 个字节"
+	}
+	if len([]rune(password)) < minLen {
+		return fmt.Sprintf("密码长度至少为 %d 位", minLen)
 	}
 	if password != confirm {
 		return "两次输入的密码不一致"
+	}
+	hasLetter, hasDigit := false, false
+	for _, r := range password {
+		if unicode.IsLetter(r) {
+			hasLetter = true
+		}
+		if unicode.IsDigit(r) {
+			hasDigit = true
+		}
+	}
+	if !hasLetter || !hasDigit {
+		return "密码需同时包含字母和数字"
+	}
+	if email != "" {
+		local := strings.SplitN(strings.ToLower(strings.TrimSpace(email)), "@", 2)[0]
+		if len(local) >= 3 && strings.EqualFold(local, password) {
+			return "密码不能与邮箱前缀相同"
+		}
 	}
 	return ""
 }
@@ -175,7 +232,13 @@ func (h *AuthHandler) Register(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "邮箱格式不正确"})
 		return
 	}
-	if pwErr := validatePasswordPair(req.Password, req.ConfirmPassword); pwErr != "" {
+	if h.loginGuard != nil {
+		if ok, retry := h.loginGuard.Allow(email); !ok {
+			writeRateLimited(c, "验证码尝试过于频繁，请稍后再试", retry)
+			return
+		}
+	}
+	if pwErr := h.validatePasswordPair(email, req.Password, req.ConfirmPassword); pwErr != "" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": pwErr})
 		return
 	}
@@ -204,6 +267,10 @@ func (h *AuthHandler) Register(c *gin.Context) {
 		return
 	}
 	if emailCode.CodeHash != verification.HashCode(email, code) {
+		if h.loginGuard != nil {
+			h.loginGuard.RecordFailure(email)
+		}
+		h.recordAuthFailure(c, "auth.register", email, "验证码错误", "failure")
 		c.JSON(http.StatusBadRequest, gin.H{"error": "验证码错误"})
 		return
 	}
@@ -224,6 +291,7 @@ func (h *AuthHandler) Register(c *gin.Context) {
 		Role:                 model.RoleUser,
 		IsVerified:           false,
 		IsBanned:             false,
+		PasswordChangedAt:    &agreedAt,
 		PrivacyPolicyVersion: model.CurrentPrivacyPolicyVersion,
 		PrivacyAgreedAt:      &agreedAt,
 	}
@@ -245,7 +313,19 @@ func (h *AuthHandler) Register(c *gin.Context) {
 	}
 	user.Major = major
 
-	token, err := jwtutil.Generate(h.cfg.JWTSecret, user.ID, user.Role, 7*24*time.Hour)
+	if h.loginGuard != nil {
+		h.loginGuard.Reset(email)
+	}
+	h.audit.Record(c, audit.Event{
+		Category:    "auth",
+		Action:      "auth.register",
+		Result:      "success",
+		TargetType:  "user",
+		TargetID:    user.ID,
+		TargetLabel: user.Nickname,
+	})
+
+	token, err := jwtutil.Generate(h.cfg.JWTSecret, user.ID, user.Role, h.ttlForRole(user.Role))
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "登录状态创建失败，请重试"})
 		return
@@ -270,9 +350,20 @@ func (h *AuthHandler) Login(c *gin.Context) {
 	}
 
 	email := strings.ToLower(strings.TrimSpace(req.Email))
+	if h.loginGuard != nil {
+		if ok, retry := h.loginGuard.Allow(email); !ok {
+			h.recordAuthFailure(c, "auth.login_failed", email, "账号暂时锁定", "denied")
+			writeRateLimited(c, "登录尝试过于频繁，请稍后再试", retry)
+			return
+		}
+	}
+
 	var user model.User
 	if err := h.db.Preload("Major").Where("email = ?", email).First(&user).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
+			// Burn comparable time on unknown accounts to reduce enumeration.
+			_ = bcrypt.CompareHashAndPassword(dummyPasswordHash, []byte(req.Password))
+			h.noteLoginFailure(c, email, "用户不存在")
 			c.JSON(http.StatusUnauthorized, gin.H{"error": "邮箱或密码错误"})
 			return
 		}
@@ -281,19 +372,71 @@ func (h *AuthHandler) Login(c *gin.Context) {
 	}
 
 	if err := bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(req.Password)); err != nil {
+		h.noteLoginFailure(c, email, "密码错误")
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "邮箱或密码错误"})
 		return
 	}
 
-	token, err := jwtutil.Generate(h.cfg.JWTSecret, user.ID, user.Role, 7*24*time.Hour)
+	token, err := jwtutil.Generate(h.cfg.JWTSecret, user.ID, user.Role, h.ttlForRole(user.Role))
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "登录状态创建失败，请重试"})
 		return
 	}
+	if h.loginGuard != nil {
+		h.loginGuard.Reset(email)
+	}
+	h.audit.Record(c, audit.Event{
+		Category:    "auth",
+		Action:      "auth.login",
+		Result:      "success",
+		TargetType:  "user",
+		TargetID:    user.ID,
+		TargetLabel: user.Nickname,
+	})
 
 	c.JSON(http.StatusOK, gin.H{
 		"token": token,
 		"user":  userDTO(&user),
+	})
+}
+
+func (h *AuthHandler) ttlForRole(role string) time.Duration {
+	if role == model.RoleAdmin && h.cfg != nil && h.cfg.AdminJWTTTL > 0 {
+		return h.cfg.AdminJWTTTL
+	}
+	if h.cfg != nil && h.cfg.JWTTTL > 0 {
+		return h.cfg.JWTTTL
+	}
+	return 7 * 24 * time.Hour
+}
+
+func (h *AuthHandler) noteLoginFailure(c *gin.Context, email, reason string) {
+	if h.loginGuard != nil {
+		h.loginGuard.RecordFailure(email)
+	}
+	h.recordAuthFailure(c, "auth.login_failed", email, reason, "failure")
+}
+
+func (h *AuthHandler) recordAuthFailure(c *gin.Context, action, email, reason, result string) {
+	h.audit.Record(c, audit.Event{
+		Category:    "auth",
+		Action:      action,
+		Result:      result,
+		TargetType:  "email",
+		TargetLabel: audit.MaskEmail(email),
+		Reason:      reason,
+	})
+}
+
+func writeRateLimited(c *gin.Context, message string, retry time.Duration) {
+	seconds := int((retry + time.Second - 1) / time.Second)
+	if seconds < 1 {
+		seconds = 1
+	}
+	c.Header("Retry-After", strconv.Itoa(seconds))
+	c.JSON(http.StatusTooManyRequests, gin.H{
+		"error":               message,
+		"retry_after_seconds": seconds,
 	})
 }
 
@@ -404,7 +547,16 @@ func (h *AuthHandler) QuickLoginBetterHRBUST(c *gin.Context) {
 		return
 	}
 
-	token, err := jwtutil.Generate(h.cfg.JWTSecret, user.ID, user.Role, 7*24*time.Hour)
+	h.audit.Record(c, audit.Event{
+		Category:    "auth",
+		Action:      "auth.betterhrbust",
+		Result:      "success",
+		TargetType:  "user",
+		TargetID:    user.ID,
+		TargetLabel: user.Nickname,
+	})
+
+	token, err := jwtutil.Generate(h.cfg.JWTSecret, user.ID, user.Role, h.ttlForRole(user.Role))
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "登录状态创建失败，请重试"})
 		return
@@ -477,6 +629,13 @@ func (h *AuthHandler) sendExistingUserCode(c *gin.Context, purpose string, sendF
 		return
 	}
 
+	h.audit.Record(c, audit.Event{
+		Category:    "auth",
+		Action:      "auth.send_code",
+		Result:      "success",
+		TargetType:  "email",
+		TargetLabel: audit.MaskEmail(email),
+	})
 	c.JSON(http.StatusOK, gin.H{"message": "验证码已发送至你的邮箱，10 分钟内有效"})
 }
 
@@ -501,6 +660,13 @@ func (h *AuthHandler) LoginWithCode(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "邮箱格式不正确"})
 		return
 	}
+	if h.loginGuard != nil {
+		if ok, retry := h.loginGuard.Allow(email); !ok {
+			h.recordAuthFailure(c, "auth.login_code", email, "账号暂时锁定", "denied")
+			writeRateLimited(c, "登录尝试过于频繁，请稍后再试", retry)
+			return
+		}
+	}
 	if len(code) != 6 {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "请输入 6 位数字验证码"})
 		return
@@ -509,6 +675,7 @@ func (h *AuthHandler) LoginWithCode(c *gin.Context) {
 	var user model.User
 	if err := h.db.Preload("Major").Where("email = ?", email).First(&user).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
+			h.noteLoginFailure(c, email, "用户不存在")
 			c.JSON(http.StatusNotFound, gin.H{"error": "该邮箱尚未注册，请先注册"})
 			return
 		}
@@ -523,6 +690,7 @@ func (h *AuthHandler) LoginWithCode(c *gin.Context) {
 		return
 	}
 	if emailCode.CodeHash != verification.HashCode(email, code) {
+		h.noteLoginFailure(c, email, "验证码错误")
 		c.JSON(http.StatusBadRequest, gin.H{"error": "验证码错误"})
 		return
 	}
@@ -543,7 +711,19 @@ func (h *AuthHandler) LoginWithCode(c *gin.Context) {
 		return
 	}
 
-	token, err := jwtutil.Generate(h.cfg.JWTSecret, user.ID, user.Role, 7*24*time.Hour)
+	if h.loginGuard != nil {
+		h.loginGuard.Reset(email)
+	}
+	h.audit.Record(c, audit.Event{
+		Category:    "auth",
+		Action:      "auth.login_code",
+		Result:      "success",
+		TargetType:  "user",
+		TargetID:    user.ID,
+		TargetLabel: user.Nickname,
+	})
+
+	token, err := jwtutil.Generate(h.cfg.JWTSecret, user.ID, user.Role, h.ttlForRole(user.Role))
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "登录状态创建失败，请重试"})
 		return
@@ -579,11 +759,18 @@ func (h *AuthHandler) ResetPassword(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "邮箱格式不正确"})
 		return
 	}
+	if h.loginGuard != nil {
+		if ok, retry := h.loginGuard.Allow(email); !ok {
+			h.recordAuthFailure(c, "auth.reset_password", email, "账号暂时锁定", "denied")
+			writeRateLimited(c, "重置密码请求过于频繁，请稍后再试", retry)
+			return
+		}
+	}
 	if len(code) != 6 {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "请输入 6 位数字验证码"})
 		return
 	}
-	if pwErr := validatePasswordPair(req.NewPassword, req.ConfirmPassword); pwErr != "" {
+	if pwErr := h.validatePasswordPair(email, req.NewPassword, req.ConfirmPassword); pwErr != "" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": pwErr})
 		return
 	}
@@ -605,6 +792,7 @@ func (h *AuthHandler) ResetPassword(c *gin.Context) {
 		return
 	}
 	if emailCode.CodeHash != verification.HashCode(email, code) {
+		h.noteLoginFailure(c, email, "重置验证码错误")
 		c.JSON(http.StatusBadRequest, gin.H{"error": "验证码错误"})
 		return
 	}
@@ -615,6 +803,7 @@ func (h *AuthHandler) ResetPassword(c *gin.Context) {
 		return
 	}
 
+	changedAt := time.Now()
 	if err := h.db.Transaction(func(tx *gorm.DB) error {
 		res := tx.Model(&model.EmailCode{}).
 			Where("id = ? AND used = ?", emailCode.ID, false).
@@ -625,11 +814,26 @@ func (h *AuthHandler) ResetPassword(c *gin.Context) {
 		if res.RowsAffected == 0 {
 			return errors.New("verification code already used")
 		}
-		return tx.Model(&model.User{}).Where("id = ?", user.ID).Update("password_hash", string(pwHash)).Error
+		return tx.Model(&model.User{}).Where("id = ?", user.ID).Updates(map[string]any{
+			"password_hash":       string(pwHash),
+			"password_changed_at": changedAt,
+		}).Error
 	}); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "重置密码失败，请稍后重试"})
 		return
 	}
+
+	if h.loginGuard != nil {
+		h.loginGuard.Reset(email)
+	}
+	h.audit.Record(c, audit.Event{
+		Category:    "auth",
+		Action:      "auth.reset_password",
+		Result:      "success",
+		TargetType:  "user",
+		TargetID:    user.ID,
+		TargetLabel: user.Nickname,
+	})
 
 	c.JSON(http.StatusOK, gin.H{"message": "密码已重置，请使用新密码登录"})
 }
@@ -646,13 +850,25 @@ func (h *AuthHandler) ChangePassword(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "请填写完整的密码信息"})
 		return
 	}
-	if pwErr := validatePasswordPair(req.NewPassword, req.ConfirmPassword); pwErr != "" {
+	user := middleware.CurrentUser(c)
+	if user == nil {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "请先登录"})
+		return
+	}
+	if pwErr := h.validatePasswordPair(user.Email, req.NewPassword, req.ConfirmPassword); pwErr != "" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": pwErr})
 		return
 	}
-
-	user := middleware.CurrentUser(c)
 	if err := bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(req.CurrentPassword)); err != nil {
+		h.audit.Record(c, audit.Event{
+			Category:    "auth",
+			Action:      "auth.change_password",
+			Result:      "failure",
+			TargetType:  "user",
+			TargetID:    user.ID,
+			TargetLabel: user.Nickname,
+			Reason:      "当前密码错误",
+		})
 		c.JSON(http.StatusBadRequest, gin.H{"error": "当前密码错误"})
 		return
 	}
@@ -662,11 +878,24 @@ func (h *AuthHandler) ChangePassword(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "密码加密失败"})
 		return
 	}
-	if err := h.db.Model(user).Update("password_hash", string(pwHash)).Error; err != nil {
+	changedAt := time.Now()
+	if err := h.db.Model(user).Updates(map[string]any{
+		"password_hash":       string(pwHash),
+		"password_changed_at": changedAt,
+	}).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "修改密码失败，请稍后重试"})
 		return
 	}
 	user.PasswordHash = string(pwHash)
+	user.PasswordChangedAt = &changedAt
+	h.audit.Record(c, audit.Event{
+		Category:    "auth",
+		Action:      "auth.change_password",
+		Result:      "success",
+		TargetType:  "user",
+		TargetID:    user.ID,
+		TargetLabel: user.Nickname,
+	})
 
 	c.JSON(http.StatusOK, gin.H{"message": "密码已更新"})
 }

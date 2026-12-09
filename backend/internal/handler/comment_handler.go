@@ -3,6 +3,7 @@ package handler
 import (
 	"errors"
 	"fmt"
+	"hrbust-nekohub/internal/audit"
 	"hrbust-nekohub/internal/middleware"
 	"hrbust-nekohub/internal/model"
 	"hrbust-nekohub/internal/moderation"
@@ -27,6 +28,7 @@ type CommentHandler struct {
 	db                *gorm.DB
 	modSvc            *moderation.Service
 	autoHideThreshold int
+	audit             *audit.Recorder
 }
 
 func NewCommentHandler(db *gorm.DB) *CommentHandler {
@@ -36,6 +38,11 @@ func NewCommentHandler(db *gorm.DB) *CommentHandler {
 func (h *CommentHandler) WithModeration(modSvc *moderation.Service, threshold int) *CommentHandler {
 	h.modSvc = modSvc
 	h.autoHideThreshold = threshold
+	return h
+}
+
+func (h *CommentHandler) WithAudit(rec *audit.Recorder) *CommentHandler {
+	h.audit = rec
 	return h
 }
 
@@ -517,6 +524,14 @@ func (h *CommentHandler) Delete(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "删除评论失败"})
 		return
 	}
+	h.audit.Record(c, audit.Event{
+		Category:    "user",
+		Action:      "user.comment.delete",
+		Result:      "success",
+		TargetType:  "comment",
+		TargetID:    comment.ID,
+		TargetLabel: comment.Content,
+	})
 
 	c.JSON(http.StatusOK, gin.H{"message": "评论已删除"})
 }
@@ -591,6 +606,19 @@ func (h *CommentHandler) Report(c *gin.Context) {
 	if h.modSvc != nil {
 		h.modSvc.ReviewReportAsync(report.ID)
 	}
+	h.audit.Record(c, audit.Event{
+		Category:    "user",
+		Action:      "user.report.submit",
+		Result:      "success",
+		TargetType:  "report",
+		TargetID:    report.ID,
+		TargetLabel: comment.Content,
+		Detail: map[string]any{
+			"target_type": "comment",
+			"target_id":   comment.ID,
+			"reason_type": reasonType,
+		},
+	})
 
 	c.JSON(http.StatusCreated, gin.H{
 		"message":     "举报已提交，感谢反馈",

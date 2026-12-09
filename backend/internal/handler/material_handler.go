@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"hrbust-nekohub/internal/audit"
 	"hrbust-nekohub/internal/config"
 	"hrbust-nekohub/internal/middleware"
 	"hrbust-nekohub/internal/model"
@@ -112,6 +113,7 @@ type MaterialHandler struct {
 	limiter        *downloadLimiter
 	previewLimiter *downloadLimiter
 	modSvc         *moderation.Service
+	audit          *audit.Recorder
 }
 
 func NewMaterialHandler(db *gorm.DB, cfg *config.Config, pool *s3util.Pool) *MaterialHandler {
@@ -126,6 +128,11 @@ func NewMaterialHandler(db *gorm.DB, cfg *config.Config, pool *s3util.Pool) *Mat
 
 func (h *MaterialHandler) WithModeration(modSvc *moderation.Service) *MaterialHandler {
 	h.modSvc = modSvc
+	return h
+}
+
+func (h *MaterialHandler) WithAudit(rec *audit.Recorder) *MaterialHandler {
+	h.audit = rec
 	return h
 }
 
@@ -719,6 +726,41 @@ type presignUploadReq struct {
 	PersonalCollectionID *uint    `json:"personal_collection_id"`
 }
 
+// overUploadDailyQuota enforces a rolling 24h per-user upload budget. It counts
+// pending rows too, so repeatedly obtaining presign URLs cannot bypass it.
+func (h *MaterialHandler) overUploadDailyQuota(c *gin.Context, user *model.User, size int64) bool {
+	if user == nil || h.cfg == nil || h.db == nil {
+		return false
+	}
+	if h.cfg.UploadDailyMaxFiles <= 0 && h.cfg.UploadDailyMaxBytes <= 0 {
+		return false
+	}
+	var agg struct {
+		Count int64
+		Total int64
+	}
+	cutoff := time.Now().Add(-24 * time.Hour)
+	if err := h.db.Model(&model.Material{}).
+		Select("COUNT(*) AS count, COALESCE(SUM(file_size), 0) AS total").
+		Where("uploader_id = ? AND status != ? AND created_at >= ?", user.ID, model.MaterialStatusDeleted, cutoff).
+		Scan(&agg).Error; err != nil {
+		return false
+	}
+	if h.cfg.UploadDailyMaxFiles > 0 && agg.Count >= int64(h.cfg.UploadDailyMaxFiles) {
+		c.JSON(http.StatusTooManyRequests, gin.H{
+			"error": fmt.Sprintf("过去 24 小时最多上传 %d 个文件，请明天再试", h.cfg.UploadDailyMaxFiles),
+		})
+		return true
+	}
+	if h.cfg.UploadDailyMaxBytes > 0 && agg.Total+size > h.cfg.UploadDailyMaxBytes {
+		c.JSON(http.StatusTooManyRequests, gin.H{
+			"error": fmt.Sprintf("过去 24 小时上传总量接近上限（%d MiB），请明天再试", h.cfg.UploadDailyMaxBytes/(1024*1024)),
+		})
+		return true
+	}
+	return false
+}
+
 func (h *MaterialHandler) PresignUpload(c *gin.Context) {
 	h.presignUpload(c, false)
 }
@@ -849,6 +891,13 @@ func (h *MaterialHandler) presignUpload(c *gin.Context, agent bool) {
 	}
 
 	user := middleware.CurrentUser(c)
+	if user == nil {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "请先登录"})
+		return
+	}
+	if h.overUploadDailyQuota(c, user, req.FileSize) {
+		return
+	}
 	var targetCollectionID uint
 	var targetPersonalCollectionID uint
 	var majorID *uint
@@ -1130,6 +1179,20 @@ func (h *MaterialHandler) confirmUpload(c *gin.Context, agent bool) {
 		c.JSON(http.StatusOK, gin.H{"message": "资料已发布", "material_id": mat.ID})
 		return
 	}
+
+	h.audit.Record(c, audit.Event{
+		Category:    "user",
+		Action:      "user.material.confirm",
+		Result:      "success",
+		TargetType:  "material",
+		TargetID:    mat.ID,
+		TargetLabel: mat.Title,
+		Detail: map[string]any{
+			"bucket_id": mat.BucketID,
+			"file_size": mat.FileSize,
+			"category":  mat.Category,
+		},
+	})
 
 	c.JSON(http.StatusOK, gin.H{
 		"message":     "资料已发布",
@@ -1536,6 +1599,14 @@ func (h *MaterialHandler) updateMaterial(c *gin.Context, agent bool) {
 	}
 
 	_ = h.db.Preload("Major").Preload("Uploader").Preload("Uploader.Major").First(&mat, mat.ID).Error
+	h.audit.Record(c, audit.Event{
+		Category:    "user",
+		Action:      "user.material.update",
+		Result:      "success",
+		TargetType:  "material",
+		TargetID:    mat.ID,
+		TargetLabel: mat.Title,
+	})
 	dto := h.hydrateMaterials(c, []model.Material{mat})
 	c.JSON(http.StatusOK, gin.H{"message": "资料信息已更新", "item": dto[0]})
 }
@@ -1701,6 +1772,14 @@ func (h *MaterialHandler) deleteMaterial(c *gin.Context, agent bool) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "删除资料失败"})
 		return
 	}
+	h.audit.Record(c, audit.Event{
+		Category:    "user",
+		Action:      "user.material.delete",
+		Result:      "success",
+		TargetType:  "material",
+		TargetID:    mat.ID,
+		TargetLabel: mat.Title,
+	})
 	c.JSON(http.StatusOK, gin.H{"message": "资料已删除"})
 }
 
@@ -1752,6 +1831,19 @@ func (h *MaterialHandler) Report(c *gin.Context) {
 	if h.modSvc != nil {
 		h.modSvc.ReviewReportAsync(report.ID)
 	}
+	h.audit.Record(c, audit.Event{
+		Category:    "user",
+		Action:      "user.report.submit",
+		Result:      "success",
+		TargetType:  "report",
+		TargetID:    report.ID,
+		TargetLabel: mat.Title,
+		Detail: map[string]any{
+			"target_type": "material",
+			"target_id":   mat.ID,
+			"reason_type": reasonType,
+		},
+	})
 	c.JSON(http.StatusCreated, gin.H{"message": "举报已提交，感谢反馈", "report_id": report.ID})
 }
 
