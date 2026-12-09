@@ -1512,11 +1512,17 @@ onUnmounted(() => {
       <main
         id="main-content"
         tabindex="-1"
-        class="scrollbar-inset-rounded flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-y-auto overscroll-contain outline-none"
+        :class="[
+          'scrollbar-inset-rounded flex h-full min-h-0 min-w-0 flex-1 flex-col overscroll-contain outline-none',
+          isPreview ? 'overflow-hidden' : 'overflow-y-auto',
+        ]"
         :style="{ '--scrollbar-inset-top': `${topbarHeight + 12}px` }"
       >
         <div
-          class="flex flex-1 flex-col pb-[var(--bth-android-bottom-inset,env(safe-area-inset-bottom))]"
+          :class="[
+            'flex flex-1 flex-col pb-[var(--bth-android-bottom-inset,env(safe-area-inset-bottom))]',
+            isPreview ? 'h-full min-h-0 overflow-hidden' : '',
+          ]"
           :style="{ paddingTop: `${topbarHeight}px` }"
         >
           <div

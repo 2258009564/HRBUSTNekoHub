@@ -1,18 +1,19 @@
 <script setup lang="ts">
-import { computed, onUnmounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, onUnmounted, ref, watch } from 'vue'
 import { apiRequest } from '../api/client'
 import { MBanner, MButton, MLoadingIndicator } from '../m3'
 import type { Material } from '../types'
 import { downloadMaterialDirect } from '../utils/download'
-import { isBetterHRBUSTAndroid } from '../utils/betterhrbust'
 import { canPreviewExt, formatBytes } from '../utils/format'
 import DocxPreview from './office/DocxPreview.vue'
 import LegacyOfficePreview from './office/LegacyOfficePreview.vue'
 import PptxPreview from './office/PptxPreview.vue'
 import SpreadsheetPreview from './office/SpreadsheetPreview.vue'
 
+const PdfPreview = defineAsyncComponent(() => import('./pdf/PdfPreview.vue'))
+
 const APP_TITLE = '理工猫娘聚集地'
-const OFFICE_SIZE_WARN_BYTES = 30 * 1024 * 1024
+const PREVIEW_SIZE_WARN_BYTES = 30 * 1024 * 1024
 
 const props = defineProps<{
   material: Material
@@ -27,6 +28,7 @@ const textContent = ref('')
 const officeBuffer = ref<ArrayBuffer | null>(null)
 const largeFileConfirmed = ref(false)
 const previousTitle = typeof document !== 'undefined' ? document.title : APP_TITLE
+let loadSeq = 0
 
 const ext = computed(() => (props.material.file_ext || '').toLowerCase().replace(/^\./, ''))
 const isImage = computed(() => ['png', 'jpg', 'jpeg'].includes(ext.value))
@@ -39,20 +41,12 @@ const isLegacyOffice = computed(() => ext.value === 'doc' || ext.value === 'ppt'
 const isOffice = computed(
   () => isDocx.value || isSpreadsheet.value || isPptx.value || isLegacyOffice.value,
 )
-const needsLargeOfficeConfirm = computed(
+const needsLargeFileConfirm = computed(
   () =>
-    isOffice.value &&
+    (isOffice.value || isPdf.value) &&
     !largeFileConfirmed.value &&
-    props.material.file_size > OFFICE_SIZE_WARN_BYTES,
+    props.material.file_size > PREVIEW_SIZE_WARN_BYTES,
 )
-
-/**
- * BetterHRBUST 的 WebView 没有内置 PDF 阅读器：iframe 加载 PDF 会被系统当成下载，
- * 同时留下空白页面。客户端内改为显式下载提示，避免误触发下载。
- * 后续网页接入 PDF 渲染后可移除该分支。
- */
-const inBetterHRBUSTAndroid = isBetterHRBUSTAndroid()
-const needsManualPdfDownload = computed(() => isPdf.value && inBetterHRBUSTAndroid)
 
 async function handleDownloadFallback() {
   if (downloading.value) return
@@ -65,6 +59,7 @@ async function handleDownloadFallback() {
 }
 
 async function loadPreview(forceLarge = false) {
+  const seq = ++loadSeq
   if (forceLarge) {
     largeFileConfirmed.value = true
   }
@@ -83,12 +78,7 @@ async function loadPreview(forceLarge = false) {
     return
   }
 
-  // 客户端内不申请 PDF 预览链接，避免 iframe 触发系统下载与空白页
-  if (needsManualPdfDownload.value) {
-    return
-  }
-
-  if (needsLargeOfficeConfirm.value) {
+  if (needsLargeFileConfirm.value) {
     return
   }
 
@@ -98,23 +88,33 @@ async function loadPreview(forceLarge = false) {
       `/api/materials/${props.material.id}/preview`,
       { method: 'POST', cache: 'no-store' },
     )
+    if (seq !== loadSeq) return
     previewUrl.value = res.preview_url
 
     if (isText.value) {
       const textRes = await fetch(res.preview_url)
+      if (seq !== loadSeq) return
       if (!textRes.ok) throw new Error('读取文本内容失败')
-      textContent.value = await textRes.text()
+      const content = await textRes.text()
+      if (seq !== loadSeq) return
+      textContent.value = content
     } else if (isOffice.value) {
       const binRes = await fetch(res.preview_url)
+      if (seq !== loadSeq) return
       if (!binRes.ok) throw new Error('获取文档内容失败，请尝试直接下载查看')
-      officeBuffer.value = await binRes.arrayBuffer()
-    } else if (isImage.value || isPdf.value) {
+      const buf = await binRes.arrayBuffer()
+      if (seq !== loadSeq) return
+      officeBuffer.value = buf
+    } else if (isImage.value) {
       contentLoading.value = true
     }
   } catch (e) {
+    if (seq !== loadSeq) return
     error.value = (e as Error).message || '加载在线预览失败'
   } finally {
-    loading.value = false
+    if (seq === loadSeq) {
+      loading.value = false
+    }
   }
 }
 
@@ -149,28 +149,8 @@ onUnmounted(() => {
     </MBanner>
 
     <div
-      v-if="needsManualPdfDownload"
-      class="flex flex-1 flex-col items-center justify-center py-8"
-    >
-      <MBanner tone="warning" title="客户端内暂不支持 PDF 在线预览" class="w-full max-w-xl">
-        为避免退出客户端或触发下载，PDF 已改为手动获取。请下载后使用系统应用打开，网页端将陆续支持在线预览。
-        <template #actions>
-          <MButton
-            variant="filled"
-            size="s"
-            icon="download"
-            :loading="downloading"
-            @click="handleDownloadFallback"
-          >
-            下载 PDF
-          </MButton>
-        </template>
-      </MBanner>
-    </div>
-
-    <div
-      v-else-if="needsLargeOfficeConfirm"
-      class="flex flex-1 flex-col items-center justify-center py-8"
+      v-if="needsLargeFileConfirm"
+      class="flex min-h-0 flex-1 flex-col items-center justify-center overflow-y-auto py-8"
     >
       <MBanner tone="warning" title="文件较大，建议确认后再在线预览" class="w-full max-w-xl">
         <p>
@@ -194,7 +174,7 @@ onUnmounted(() => {
       </p>
     </div>
 
-    <div v-else-if="error" class="flex flex-1 flex-col items-center justify-center py-8">
+    <div v-else-if="error" class="flex min-h-0 flex-1 flex-col items-center justify-center overflow-y-auto py-8">
       <MBanner tone="warning" title="无法在线预览" class="w-full max-w-xl">
         {{ error }}
         <template #actions>
@@ -230,27 +210,15 @@ onUnmounted(() => {
       />
     </div>
 
-    <div
+    <PdfPreview
       v-else-if="isPdf && previewUrl"
-      class="relative flex min-h-0 flex-1 overflow-hidden rounded-2xl border border-outline-variant bg-surface"
-    >
-      <Transition name="preview-fade">
-        <div
-          v-if="contentLoading"
-          class="pointer-events-none absolute inset-0 z-10 flex flex-col items-center justify-center gap-3 bg-surface/85"
-        >
-          <MLoadingIndicator contained :size="48" label="正在加载 PDF 文档..." />
-          <p class="typescale-body-sm text-on-surface-variant">正在加载 PDF 文档...</p>
-        </div>
-      </Transition>
-      <iframe
-        :src="previewUrl"
-        :title="material.file_name || 'PDF 在线预览'"
-        class="h-full min-h-[75dvh] w-full flex-1 bg-surface"
-        @load="contentLoading = false"
-        @error="contentLoading = false"
-      />
-    </div>
+      :preview-url="previewUrl"
+      :file-name="material.file_name"
+      :file-size="material.file_size"
+      :downloading="downloading"
+      @download="handleDownloadFallback"
+      @retry="loadPreview(largeFileConfirmed)"
+    />
 
     <pre
       v-else-if="isText"
