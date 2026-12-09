@@ -50,6 +50,7 @@ func New(db *gorm.DB, cfg *config.Config, m *mailer.Mailer, pool *s3util.Pool) *
 	colH := handler.NewCollectionHandler(db, matH)
 	userSpaceH := handler.NewUserSpaceHandler(db, matH)
 	cmtH := handler.NewCommentHandler(db).WithModeration(modSvc, cfg.CommentAutoHideThreshold)
+	dynH := handler.NewDynamicHandler(db).WithModeration(modSvc)
 	appealH := handler.NewAppealHandler(db)
 	adminH := handler.NewAdminHandler(db, pool, verifySvc)
 
@@ -80,6 +81,10 @@ func New(db *gorm.DB, cfg *config.Config, m *mailer.Mailer, pool *s3util.Pool) *
 			publicWithUser.GET("/users/:id/favorites", userSpaceH.ListFavorites)
 			publicWithUser.GET("/users/:id/following", userSpaceH.ListFollowing)
 			publicWithUser.GET("/users/:id/followers", userSpaceH.ListFollowers)
+			publicWithUser.GET("/dynamics", dynH.List)
+			publicWithUser.GET("/dynamics/:id", dynH.Get)
+			publicWithUser.GET("/dynamics/:id/comments", dynH.ListComments)
+			publicWithUser.POST("/dynamics/:id/share", dynH.Share)
 		}
 
 		// Auth
@@ -124,22 +129,33 @@ func New(db *gorm.DB, cfg *config.Config, m *mailer.Mailer, pool *s3util.Pool) *
 			authed.POST("/my/collections/:id/items", colH.AddItems)
 			authed.POST("/my/collections/:id/items/remove", colH.RemoveItems)
 			authed.DELETE("/materials/:id", matH.DeleteMine)
+			authed.PATCH("/materials/:id/outdated", matH.SetOutdated)
+			authed.GET("/materials/:id/outdated-feedbacks", matH.ListOutdatedFeedbacks)
+			authed.POST("/materials/:id/outdated-feedbacks/dismiss", matH.DismissOutdatedFeedbacks)
+			authed.POST("/materials/:id/outdated-feedback", middleware.NotBanned(), matH.SubmitOutdatedFeedback)
 			authed.POST("/materials/:id/download", matH.Download)
 			authed.POST("/materials/:id/preview", matH.Preview)
 			authed.POST("/materials/:id/like", matH.ToggleLike)
 			authed.POST("/materials/:id/favorite", matH.ToggleFavorite)
 			authed.POST("/materials/:id/report", matH.Report)
+			authed.GET("/my/dynamics", dynH.ListMine)
+			authed.DELETE("/dynamics/:id", dynH.Delete)
+			authed.POST("/dynamics/:id/like", dynH.ToggleLike)
+			authed.POST("/dynamics/:id/report", dynH.Report)
+			authed.DELETE("/dynamic-comments/:id", dynH.DeleteComment)
 			authed.POST("/users/:id/follow", userSpaceH.ToggleFollow)
 			authed.POST("/comments/:id/like", cmtH.ToggleLike)
 			authed.POST("/comments/:id/favorite", cmtH.ToggleFavorite)
 			authed.POST("/comments/:id/report", cmtH.Report)
 			authed.DELETE("/comments/:id", cmtH.Delete)
 
-			// Verified & Not Banned required for posting comments/replies
+			// Verified & Not Banned required for posting comments/replies & dynamics
 			commenters := authed.Group("")
 			commenters.Use(middleware.VerifiedAndNotBannedComment())
 			{
 				commenters.POST("/materials/:id/comments", cmtH.Create)
+				commenters.POST("/dynamics", dynH.Create)
+				commenters.POST("/dynamics/:id/comments", dynH.CreateComment)
 			}
 
 			// Verified & Not Banned required for uploading or adding missing majors/courses
@@ -163,6 +179,8 @@ func New(db *gorm.DB, cfg *config.Config, m *mailer.Mailer, pool *s3util.Pool) *
 				admin.GET("/materials", adminH.ListMaterials)
 				admin.PATCH("/materials/:id/feature", adminH.SetMaterialFeatured)
 				admin.POST("/materials/batch-feature", adminH.BatchSetMaterialsFeatured)
+				admin.PATCH("/materials/:id/outdated", adminH.SetMaterialOutdated)
+				admin.POST("/materials/batch-outdated", adminH.BatchSetMaterialsOutdated)
 				admin.DELETE("/materials/:id", adminH.DeleteMaterial)
 				admin.POST("/materials/batch-delete", adminH.BatchDeleteMaterials)
 				admin.GET("/reports", adminH.ListReports)
@@ -171,6 +189,12 @@ func New(db *gorm.DB, cfg *config.Config, m *mailer.Mailer, pool *s3util.Pool) *
 				admin.POST("/reports/batch-resolve", adminH.BatchResolveReports)
 				admin.GET("/comments/moderation", adminH.ListHiddenComments)
 				admin.POST("/comments/:id/approve", adminH.ApproveHiddenComment)
+				admin.GET("/moderation/hidden", adminH.ListHiddenContents)
+				admin.POST("/moderation/hide", adminH.HideContent)
+				admin.POST("/moderation/restore", adminH.RestoreContent)
+				admin.POST("/moderation/batch-restore", adminH.BatchRestoreContents)
+				admin.POST("/moderation/delete", adminH.DeleteHiddenContent)
+				admin.GET("/moderation/logs", adminH.ListModerationLogs)
 				admin.GET("/ai-usage", adminH.GetAIUsage)
 				admin.PUT("/ai-usage/pricing", adminH.UpdateAIPricing)
 				admin.GET("/users", adminH.ListUsers)

@@ -43,7 +43,7 @@ export function resolveBadge(badge?: string | null, label?: string | null): Badg
 
 /* ------------------------------------------------------------------ 举报状态 */
 
-export type ReportStatus = 'pending' | 'resolved_deleted' | 'dismissed'
+export type ReportStatus = 'pending' | 'resolved_deleted' | 'resolved_hidden' | 'dismissed'
 
 export interface StatusMeta {
   label: string
@@ -54,6 +54,7 @@ export interface StatusMeta {
 export const REPORT_STATUS_META: Record<ReportStatus, StatusMeta> = {
   pending: { label: '待处理', icon: 'schedule', tone: 'warning' },
   resolved_deleted: { label: '已删内容', icon: 'delete', tone: 'error' },
+  resolved_hidden: { label: '已临时隐藏', icon: 'visibility_off', tone: 'warning' },
   dismissed: { label: '已驳回', icon: 'check', tone: 'neutral' },
 }
 
@@ -63,11 +64,12 @@ export function resolveReportStatus(status?: string | null): StatusMeta {
 
 /* ------------------------------------------------------------------ 资料状态 */
 
-export type MaterialStatus = 'pending' | 'active' | 'deleted'
+export type MaterialStatus = 'pending' | 'active' | 'hidden' | 'deleted'
 
 export const MATERIAL_STATUS_META: Record<MaterialStatus, StatusMeta> = {
   pending: { label: '待确认', icon: 'schedule', tone: 'warning' },
   active: { label: '已发布', icon: 'check_circle', tone: 'success' },
+  hidden: { label: '已隐藏', icon: 'visibility_off', tone: 'warning' },
   deleted: { label: '已删除', icon: 'delete', tone: 'error' },
 }
 

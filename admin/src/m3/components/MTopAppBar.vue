@@ -16,7 +16,7 @@ const props = withDefaults(
 )
 
 const classes = computed(() => [
-  'relative z-30 w-full shrink-0 pt-[env(safe-area-inset-top)]',
+  'relative z-30 w-full shrink-0 pt-[var(--bth-android-top-inset,env(safe-area-inset-top))]',
   props.translucent
     ? 'topbar-translucent pointer-events-none'
     : 'bg-surface',
@@ -29,7 +29,7 @@ const classes = computed(() => [
   <header :class="classes">
     <div
       :class="[
-        'flex w-full items-center justify-between gap-1.5 px-3 sm:gap-2 sm:px-6',
+        'bth-topbar-main-row flex w-full items-center justify-between gap-1.5 px-3 sm:gap-2 sm:px-6',
         variant === 'large' ? 'min-h-16' : 'min-h-16',
         fullWidth ? '' : 'mx-auto max-w-7xl',
       ]"
@@ -59,7 +59,7 @@ const classes = computed(() => [
 
     <div
       v-if="$slots.subbar"
-      :class="['pointer-events-auto w-full px-3 pb-2.5 sm:px-6', fullWidth ? '' : 'mx-auto max-w-7xl']"
+      :class="['pointer-events-auto w-full px-3 sm:px-6', fullWidth ? '' : 'mx-auto max-w-7xl']"
     >
       <slot name="subbar" />
     </div>
@@ -107,5 +107,16 @@ const classes = computed(() => [
   backdrop-filter: blur(10px);
   -webkit-mask-image: linear-gradient(to bottom, #000 0%, rgb(0 0 0 / 0.55) 45%, transparent 100%);
   mask-image: linear-gradient(to bottom, #000 0%, rgb(0 0 0 / 0.55) 45%, transparent 100%);
+}
+
+/* 仅 BetterHRBUST Android 内嵌页激活：第一行避让左侧原生关闭按钮 */
+:global(.bth-android) .bth-topbar-main-row {
+  padding-left: calc(0.75rem + var(--bth-android-leading-avoid, 52px));
+}
+
+@media (min-width: 640px) {
+  :global(.bth-android) .bth-topbar-main-row {
+    padding-left: calc(1.5rem + var(--bth-android-leading-avoid, 52px));
+  }
 }
 </style>

@@ -215,6 +215,12 @@ onMounted(load)
             <span aria-hidden="true">·</span>
             <span>待确认 {{ data.summary.pending_materials }}</span>
             <span aria-hidden="true">·</span>
+            <span>已过时 {{ data.summary.outdated_materials ?? 0 }}</span>
+            <span v-if="data.summary.outdated_feedback_materials" aria-hidden="true">·</span>
+            <span v-if="data.summary.outdated_feedback_materials" class="text-warning">
+              待核过时 {{ data.summary.outdated_feedback_materials }}
+            </span>
+            <span aria-hidden="true">·</span>
             <span class="text-primary">7日 +{{ data.summary.new_materials_7d }}</span>
           </div>
         </MCard>
@@ -281,12 +287,20 @@ onMounted(load)
             <span>资料 {{ data.summary.pending_material_reports }}</span>
             <span aria-hidden="true">/</span>
             <span>评论 {{ data.summary.pending_comment_reports }}</span>
+            <span aria-hidden="true">/</span>
+            <span>动态 {{ data.summary.pending_dynamic_reports ?? 0 }}</span>
             <span aria-hidden="true">·</span>
             <span>申诉 {{ data.summary.pending_appeals ?? 0 }}</span>
             <span aria-hidden="true">·</span>
-            <span>评论 {{ data.summary.total_comments }}</span>
+            <span>动态总数 {{ data.summary.total_dynamics ?? 0 }}</span>
             <span aria-hidden="true">·</span>
-            <span>合集 {{ data.summary.total_collections }}</span>
+            <button
+              type="button"
+              class="cursor-pointer font-medium text-primary hover:underline"
+              @click="router.push({ name: 'moderation' })"
+            >
+              临时隐藏 {{ data.summary.total_hidden_contents ?? 0 }}
+            </button>
           </div>
         </MCard>
       </section>

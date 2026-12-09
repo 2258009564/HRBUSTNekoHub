@@ -29,6 +29,7 @@ import {
   MSnackbarHost,
   MStatusPill,
   MThemeToggle,
+  MTag,
   MTooltip,
   MTopAppBar,
   useDebouncedFn,
@@ -49,6 +50,7 @@ const showSidebar = computed(() => route.name === 'home')
 const isProfile = computed(() => route.name === 'profile')
 const isSpace = computed(() => route.name === 'space')
 const isUserSpace = computed(() => route.name === 'user-space')
+const isDynamics = computed(() => route.name === 'dynamics')
 const inBetterHRBUSTAndroid = ref(isBetterHRBUSTAndroid())
 
 const QUICK_LOGIN_DISMISSED_KEY = 'nekohub_bth_quick_login_dismissed'
@@ -174,6 +176,11 @@ const homeSemester = computed(() =>
 const homeFeatured = computed(() =>
   showSidebar.value && (route.query.featured === '1' || route.query.featured === 'true'),
 )
+const homeOutdated = computed(() => {
+  if (!showSidebar.value || typeof route.query.outdated !== 'string') return ''
+  const v = route.query.outdated.trim()
+  return v === 'only' || v === 'exclude' ? v : ''
+})
 const homeSortBy = computed(() => {
   const s = showSidebar.value && typeof route.query.sort === 'string' ? route.query.sort : 'latest'
   return s === 'hot' || s === 'likes' ? s : 'latest'
@@ -197,6 +204,7 @@ const activeFilterCount = computed(() => {
   if (homeTag.value) count += 1
   if (homeSemester.value) count += 1
   if (homeFeatured.value) count += 1
+  if (homeOutdated.value) count += 1
   if (homeSortBy.value !== 'latest') count += 1
   return count
 })
@@ -213,6 +221,7 @@ const hasAnyHomeFilter = computed(
         homeTag.value ||
         homeSemester.value ||
         homeFeatured.value ||
+        homeOutdated.value ||
         homeSortBy.value !== 'latest',
     ),
 )
@@ -526,7 +535,7 @@ onUnmounted(() => {
         <template #leading>
           <Transition name="topbar-swap" mode="out-in">
             <!-- 设置 / 个人空间 / 他人主页 / 文件预览顶栏左侧：返回按钮 + 页面标题 -->
-            <div v-if="isProfile || isSpace || isUserSpace || isPreview" key="subpage-or-preview" class="flex min-w-0 items-center gap-2">
+            <div v-if="isProfile || isSpace || isUserSpace || isDynamics || isPreview" key="subpage-or-preview" class="flex min-w-0 items-center gap-2">
               <MButton
                 variant="tonal"
                 size="s"
@@ -542,11 +551,20 @@ onUnmounted(() => {
                     ? previewTitle
                     : isSpace
                       ? '个人空间'
-                      : isUserSpace
+                      : isDynamics
+                        ? '校园动态'
+                        : isUserSpace
                         ? (catalog.viewingSpace ? `${catalog.viewingSpace.nickname} 的空间` : '用户空间')
                         : '设置'
                 }}
               </h1>
+              <MTag
+                v-if="isPreview && catalog.previewMaterial?.is_outdated"
+                label="已过时"
+                tone="warning"
+                icon="history"
+                class="hidden shrink-0 sm:inline-flex"
+              />
               <MTooltip
                 v-if="isPreview && catalog.previewMaterial"
                 :text="`${catalog.previewMaterial.title} · ${formatBytes(catalog.previewMaterial.file_size)}`"
@@ -895,8 +913,8 @@ onUnmounted(() => {
               </template>
             </div>
 
-            <!-- 设置页或未加载完成的他人主页隐藏上传按钮 -->
-            <div v-else-if="!isProfile && !isUserSpace" key="upload-action" class="flex items-center">
+            <!-- 设置、他人主页或动态页隐藏顶部上传按钮 -->
+            <div v-else-if="!isProfile && !isUserSpace && !isDynamics" key="upload-action" class="flex items-center">
               <span class="hidden sm:inline-flex">
                 <MButton
                   variant="filled"
@@ -918,6 +936,29 @@ onUnmounted(() => {
               </MTooltip>
             </div>
           </Transition>
+
+          <!-- 校园动态入口 -->
+          <template v-if="!isDynamics">
+            <span class="hidden sm:inline-flex">
+              <MButton
+                variant="text"
+                size="s"
+                icon="dynamic_feed"
+                @click="router.push('/dynamics')"
+              >
+                校园动态
+              </MButton>
+            </span>
+            <MTooltip text="校园动态" placement="bottom" class="sm:hidden">
+              <MIconButton
+                variant="standard"
+                size="xs"
+                icon="dynamic_feed"
+                aria-label="校园动态"
+                @click="router.push('/dynamics')"
+              />
+            </MTooltip>
+          </template>
 
           <!-- 个人空间入口（点赞 / 收藏 / 合集 / 上传管理） -->
           <template v-if="!isSpace">
@@ -1115,6 +1156,26 @@ onUnmounted(() => {
                 icon="workspace_premium"
                 :selected="homeFeatured"
                 @update:selected="setHomeQuery({ featured: homeFeatured ? null : '1', page: null })"
+              />
+            </div>
+          </div>
+
+          <div class="space-y-1.5">
+            <span class="block typescale-label-md text-on-surface-variant">时效筛选</span>
+            <div class="flex flex-wrap gap-1.5">
+              <MChip
+                variant="filter"
+                label="隐藏已过时资料"
+                icon="auto_awesome"
+                :selected="homeOutdated === 'exclude'"
+                @update:selected="setHomeQuery({ outdated: homeOutdated === 'exclude' ? null : 'exclude', page: null })"
+              />
+              <MChip
+                variant="filter"
+                label="仅看已过时资料"
+                icon="history"
+                :selected="homeOutdated === 'only'"
+                @update:selected="setHomeQuery({ outdated: homeOutdated === 'only' ? null : 'only', page: null })"
               />
             </div>
           </div>

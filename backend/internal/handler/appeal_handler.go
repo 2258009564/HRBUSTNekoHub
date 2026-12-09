@@ -36,6 +36,13 @@ func (h *AppealHandler) isReportOwner(rep *model.Report, userID uint) bool {
 		}
 		return false
 	}
+	if effTarget == model.ReportTargetDynamic && rep.DynamicID != nil {
+		var d model.DynamicPost
+		if err := h.db.Select("user_id").First(&d, *rep.DynamicID).Error; err == nil {
+			return d.UserID == userID
+		}
+		return false
+	}
 	var m model.Material
 	if err := h.db.Select("uploader_id").First(&m, rep.MaterialID).Error; err == nil {
 		return m.UploaderID == userID
@@ -63,6 +70,13 @@ func toMyReportDTO(r *model.Report) gin.H {
 	} else if effTarget == model.ReportTargetComment {
 		commentContent = r.TargetSnippet
 	}
+	var dynamicContent, dynamicStatus string
+	if r.Dynamic != nil {
+		dynamicContent = r.Dynamic.Content
+		dynamicStatus = r.Dynamic.Status
+	} else if effTarget == model.ReportTargetDynamic {
+		dynamicContent = r.TargetSnippet
+	}
 	canAppeal := r.Status != model.ReportStatusDismissed &&
 		r.AppealStatus != model.AppealStatusApproved &&
 		r.AppealStatus != model.AppealStatusRejected
@@ -78,6 +92,9 @@ func toMyReportDTO(r *model.Report) gin.H {
 		"comment_id":      r.CommentID,
 		"comment_content": commentContent,
 		"comment_status":  commentStatus,
+		"dynamic_id":      r.DynamicID,
+		"dynamic_content": dynamicContent,
+		"dynamic_status":  dynamicStatus,
 		"reason_type":     r.ReasonType,
 		"detail":          r.Detail,
 		"status":          r.Status,
@@ -101,6 +118,7 @@ func (h *AppealHandler) ListMyReports(c *gin.Context) {
 	query := h.db.Model(&model.Report{}).
 		Preload("Material").Preload("Material.Major").
 		Preload("Comment").
+		Preload("Dynamic").
 		Where(
 			`(target_author_id = ? OR ((target_type = 'material' OR target_type = '') AND EXISTS (SELECT 1 FROM materials m WHERE m.id = reports.material_id AND m.uploader_id = ?)) OR (target_type = 'comment' AND EXISTS (SELECT 1 FROM comments c WHERE c.id = reports.comment_id AND c.user_id = ?)))`,
 			user.ID, user.ID, user.ID,
@@ -111,6 +129,8 @@ func (h *AppealHandler) ListMyReports(c *gin.Context) {
 		query = query.Where("(target_type = ? OR target_type = '')", model.ReportTargetMaterial)
 	case model.ReportTargetComment:
 		query = query.Where("target_type = ?", model.ReportTargetComment)
+	case model.ReportTargetDynamic:
+		query = query.Where("target_type = ?", model.ReportTargetDynamic)
 	}
 	if status != "" {
 		query = query.Where("status = ?", status)
@@ -160,7 +180,7 @@ func (h *AppealHandler) SubmitAppeal(c *gin.Context) {
 	}
 
 	var rep model.Report
-	if err := h.db.Preload("Material").Preload("Material.Major").Preload("Comment").First(&rep, id).Error; err != nil {
+	if err := h.db.Preload("Material").Preload("Material.Major").Preload("Comment").Preload("Dynamic").First(&rep, id).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			c.JSON(http.StatusNotFound, gin.H{"error": "举报记录不存在"})
 			return

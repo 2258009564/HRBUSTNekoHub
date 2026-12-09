@@ -11,8 +11,11 @@ import type {
   CourseShareScope,
   DashboardData,
   HiddenCommentItem,
+  HiddenContentListResponse,
   Major,
   Material,
+  ModerationLogItem,
+  ModerationTargetType,
   Paged,
   ReportItem,
   StorageBucket,
@@ -31,6 +34,9 @@ export interface ListParams {
   target_type?: string
   appeal_status?: string
   share_scope?: string
+  outdated?: string
+  source?: string
+  action?: string
   signal?: AbortSignal
 }
 
@@ -49,11 +55,19 @@ function toQuery(params: ListParams): string {
   if (params.target_type) search.set('target_type', params.target_type)
   if (params.appeal_status) search.set('appeal_status', params.appeal_status)
   if (params.share_scope) search.set('share_scope', params.share_scope)
+  if (params.outdated) search.set('outdated', params.outdated)
+  if (params.source) search.set('source', params.source)
+  if (params.action) search.set('action', params.action)
   const query = search.toString()
   return query ? `?${query}` : ''
 }
 
-export type ResolveAction = 'delete_material' | 'delete_comment' | 'delete_target' | 'dismiss'
+export type ResolveAction =
+  | 'delete_material'
+  | 'delete_comment'
+  | 'delete_target'
+  | 'hide_target'
+  | 'dismiss'
 
 /* ------------------------------------------------------------------ 概览看板 */
 export function getDashboard() {
@@ -150,6 +164,74 @@ export function batchSetMaterialsFeatured(ids: number[], isFeatured: boolean) {
   return apiRequest<BatchResult>('/api/admin/materials/batch-feature', {
     method: 'POST',
     body: JSON.stringify({ ids, is_featured: isFeatured }),
+  })
+}
+
+export function setMaterialOutdated(id: number, isOutdated: boolean, reason = '') {
+  return apiRequest<{ message: string; is_outdated: boolean }>(`/api/admin/materials/${id}/outdated`, {
+    method: 'PATCH',
+    body: JSON.stringify({ is_outdated: isOutdated, reason }),
+  })
+}
+
+export function batchSetMaterialsOutdated(ids: number[], isOutdated: boolean, reason = '') {
+  return apiRequest<BatchResult>('/api/admin/materials/batch-outdated', {
+    method: 'POST',
+    body: JSON.stringify({ ids, is_outdated: isOutdated, reason }),
+  })
+}
+
+/* ------------------------------------------------------------------ 临时隐藏与审计日志 */
+export function listHiddenContents(params: ListParams = {}) {
+  return apiRequest<HiddenContentListResponse>(`/api/admin/moderation/hidden${toQuery(params)}`, {
+    signal: params.signal,
+  })
+}
+
+export function hideContent(targetType: ModerationTargetType, targetId: number, reason: string) {
+  return apiRequest<{ message: string }>('/api/admin/moderation/hide', {
+    method: 'POST',
+    body: JSON.stringify({ target_type: targetType, target_id: targetId, reason }),
+  })
+}
+
+export function restoreContent(
+  targetType: ModerationTargetType,
+  targetId: number,
+  note = '',
+  grantImmune = true,
+) {
+  return apiRequest<{ message: string }>('/api/admin/moderation/restore', {
+    method: 'POST',
+    body: JSON.stringify({
+      target_type: targetType,
+      target_id: targetId,
+      note,
+      grant_immune: grantImmune,
+    }),
+  })
+}
+
+export function batchRestoreContents(
+  items: Array<{ target_type: ModerationTargetType; target_id: number }>,
+  note = '',
+) {
+  return apiRequest<BatchResult>('/api/admin/moderation/batch-restore', {
+    method: 'POST',
+    body: JSON.stringify({ items, note }),
+  })
+}
+
+export function deleteHiddenContent(targetType: ModerationTargetType, targetId: number, note = '') {
+  return apiRequest<{ message: string }>('/api/admin/moderation/delete', {
+    method: 'POST',
+    body: JSON.stringify({ target_type: targetType, target_id: targetId, note }),
+  })
+}
+
+export function listModerationLogs(params: ListParams = {}) {
+  return apiRequest<Paged<ModerationLogItem>>(`/api/admin/moderation/logs${toQuery(params)}`, {
+    signal: params.signal,
   })
 }
 

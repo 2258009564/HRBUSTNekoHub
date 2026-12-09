@@ -511,7 +511,11 @@ function visibleReplies(root: CommentItem): CommentItem[] {
                   :role="item.user_role"
                 />
                 <MTag v-if="item.is_uploader" label="作者" tone="primary" />
-                <MTag v-if="item.status === 'hidden'" label="仅自己可见 · 审核中" tone="warning" />
+                <MTag
+                  v-if="item.status === 'hidden'"
+                  :label="item.moderation_source === 'admin_manual' ? '仅自己可见 · 已被临时隐藏' : '仅自己可见 · 审核中'"
+                  tone="warning"
+                />
               </div>
               <p class="mt-1.5 whitespace-pre-wrap break-words typescale-body-md text-on-surface">
                 {{ item.content }}
@@ -612,7 +616,11 @@ function visibleReplies(root: CommentItem): CommentItem[] {
                       :role="reply.user_role"
                     />
                     <MTag v-if="reply.is_uploader" label="作者" tone="primary" />
-                    <MTag v-if="reply.status === 'hidden'" label="仅自己可见 · 审核中" tone="warning" />
+                    <MTag
+                      v-if="reply.status === 'hidden'"
+                      :label="reply.moderation_source === 'admin_manual' ? '仅自己可见 · 已被临时隐藏' : '仅自己可见 · 审核中'"
+                      tone="warning"
+                    />
                     <template v-if="reply.reply_to_nickname">
                       <span class="text-on-surface-variant">回复</span>
                       <button

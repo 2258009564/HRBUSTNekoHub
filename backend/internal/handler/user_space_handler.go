@@ -96,7 +96,16 @@ func (h *UserSpaceHandler) GetSpace(c *gin.Context) {
 	}
 
 	var collectionCount int64
-	_ = h.db.Model(&model.Collection{}).Where("user_id = ?", target.ID).Count(&collectionCount).Error
+	_ = h.db.Model(&model.Collection{}).
+		Where("user_id = ? AND (status = ? OR status = '')", target.ID, model.CollectionStatusActive).
+		Count(&collectionCount).Error
+
+	var dynamicCount int64
+	if h.db.Migrator().HasTable(&model.DynamicPost{}) {
+		_ = h.db.Model(&model.DynamicPost{}).
+			Where("user_id = ? AND status = ?", target.ID, model.DynamicStatusActive).
+			Count(&dynamicCount).Error
+	}
 
 	var followerCount int64
 	_ = h.db.Model(&model.UserFollow{}).Where("following_id = ?", target.ID).Count(&followerCount).Error
@@ -119,6 +128,7 @@ func (h *UserSpaceHandler) GetSpace(c *gin.Context) {
 		"stats": gin.H{
 			"upload_count":     agg.UploadCount,
 			"collection_count": collectionCount,
+			"dynamic_count":    dynamicCount,
 			"follower_count":   followerCount,
 			"following_count":  followingCount,
 			"total_downloads":  agg.TotalDownloads,
@@ -185,7 +195,7 @@ func (h *UserSpaceHandler) ListCollections(c *gin.Context) {
 	}
 
 	var cols []model.Collection
-	if err := h.db.Where("user_id = ?", target.ID).
+	if err := h.db.Where("user_id = ? AND (status = ? OR status = '')", target.ID, model.CollectionStatusActive).
 		Order("updated_at DESC, id DESC").
 		Find(&cols).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "获取用户合集失败"})

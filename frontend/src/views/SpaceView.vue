@@ -4,6 +4,9 @@ import { useRoute, useRouter } from 'vue-router'
 import { apiRequest, resolveApiUrl } from '../api/client'
 import CourseSharingDialog from '../components/CourseSharingDialog.vue'
 import DeleteMaterialDialog from '../components/DeleteMaterialDialog.vue'
+import DynamicCard from '../components/DynamicCard.vue'
+import OutdatedDialog from '../components/OutdatedDialog.vue'
+import ShareDialog from '../components/ShareDialog.vue'
 import {
   MAvatar,
   MBanner,
@@ -26,7 +29,14 @@ import {
 } from '../m3'
 import { useAuthStore } from '../stores/auth'
 import { useCatalogStore } from '../stores/catalog'
-import type { CollectionSummary, FavoriteCommentItem, Material, UserFollowItem, UserStats } from '../types'
+import type {
+  CollectionSummary,
+  DynamicPostItem,
+  FavoriteCommentItem,
+  Material,
+  UserFollowItem,
+  UserStats,
+} from '../types'
 import { downloadMaterialDirect } from '../utils/download'
 import { canPreviewExt, formatBytes, formatDateTime, gradeLabel } from '../utils/format'
 
@@ -36,11 +46,20 @@ const auth = useAuthStore()
 const catalog = useCatalogStore()
 const snackbar = useSnackbar()
 
-type SpaceSection = 'uploads' | 'collections' | 'likes' | 'favorites' | 'follows'
+type SpaceSection = 'uploads' | 'collections' | 'dynamics' | 'likes' | 'favorites' | 'follows'
 
 function parseInitialSection(): SpaceSection {
   const s = route.query.tab
-  if (s === 'collections' || s === 'likes' || s === 'favorites' || s === 'follows' || s === 'uploads') return s
+  if (
+    s === 'collections' ||
+    s === 'dynamics' ||
+    s === 'likes' ||
+    s === 'favorites' ||
+    s === 'follows' ||
+    s === 'uploads'
+  ) {
+    return s
+  }
   return 'uploads'
 }
 
@@ -50,6 +69,7 @@ const followsSubTab = ref<'following' | 'followers'>('following')
 
 const myMaterials = ref<Material[]>([])
 const myCollections = ref<CollectionSummary[]>([])
+const myDynamics = ref<DynamicPostItem[]>([])
 const myLikedMaterials = ref<Material[]>([])
 const myLikedComments = ref<FavoriteCommentItem[]>([])
 const myFavorites = ref<Material[]>([])
@@ -62,6 +82,15 @@ const loading = ref(false)
 const loadError = ref('')
 const downloadingId = ref<number | null>(null)
 const deleteTarget = ref<Material | null>(null)
+const outdatedTarget = ref<Material | null>(null)
+const deletingDynamicId = ref<number | null>(null)
+const deletingDynamicBusy = ref(false)
+const sharingDynamic = ref<DynamicPostItem | null>(null)
+const dynamicShareUrl = computed(() =>
+  sharingDynamic.value
+    ? `${window.location.origin}${window.location.pathname}#/dynamics?dynamic=${sharingDynamic.value.id}`
+    : '',
+)
 const sharingTarget = ref<{ courseName: string; courseId?: number; majorId: number } | null>(null)
 
 function openPreview(item: Material) {
@@ -116,6 +145,7 @@ const deletingCollection = ref(false)
 const navSections = computed(() => [
   { id: 'uploads' as const, label: '我的上传', icon: 'upload_file', count: myMaterials.value.length },
   { id: 'collections' as const, label: '我的合集', icon: 'collections_bookmark', count: myCollections.value.length },
+  { id: 'dynamics' as const, label: '我的动态', icon: 'dynamic_feed', count: myDynamics.value.length },
   {
     id: 'likes' as const,
     label: '我的点赞',
@@ -246,6 +276,7 @@ async function loadSpaceData() {
   if (!auth.isLoggedIn || !auth.user) {
     myMaterials.value = []
     myCollections.value = []
+    myDynamics.value = []
     myLikedMaterials.value = []
     myLikedComments.value = []
     myFavorites.value = []
@@ -261,10 +292,11 @@ async function loadSpaceData() {
   loadError.value = ''
   try {
     const uid = auth.user.id
-    const [matsRes, colsRes, likedMatsRes, likedCmtsRes, favMatsRes, statsRes, followingRes, followersRes] =
+    const [matsRes, colsRes, dynRes, likedMatsRes, likedCmtsRes, favMatsRes, statsRes, followingRes, followersRes] =
       await Promise.all([
         apiRequest<{ items: Material[] }>('/api/my/materials'),
         apiRequest<{ items: CollectionSummary[] }>('/api/my/collections'),
+        apiRequest<{ items: DynamicPostItem[] }>('/api/my/dynamics'),
         apiRequest<{ items: Material[] }>('/api/my/likes'),
         apiRequest<{ items: FavoriteCommentItem[] }>('/api/my/liked-comments'),
         apiRequest<{ items: Material[] }>('/api/my/favorites'),
@@ -274,6 +306,7 @@ async function loadSpaceData() {
       ])
     myMaterials.value = matsRes.items
     myCollections.value = colsRes.items
+    myDynamics.value = dynRes.items
     myLikedMaterials.value = likedMatsRes.items
     myLikedComments.value = likedCmtsRes.items
     myFavorites.value = favMatsRes.items
@@ -330,6 +363,32 @@ function onMaterialDeleted(deletedId: number) {
   myMaterials.value = myMaterials.value.filter((item) => item.id !== deletedId)
   selectedUploadIds.value = selectedUploadIds.value.filter((id) => id !== deletedId)
   loadSpaceData()
+}
+
+function handleOutdatedUpdated(payload: Partial<Material> & { id: number }) {
+  myMaterials.value = myMaterials.value.map((m) => (m.id === payload.id ? { ...m, ...payload } : m))
+  if (catalog.previewMaterial?.id === payload.id) {
+    catalog.previewMaterial = { ...catalog.previewMaterial, ...payload }
+  }
+}
+
+function onDynamicUpdated(updated: DynamicPostItem) {
+  myDynamics.value = myDynamics.value.map((d) => (d.id === updated.id ? updated : d))
+}
+
+async function confirmDeleteDynamic() {
+  if (!deletingDynamicId.value || deletingDynamicBusy.value) return
+  deletingDynamicBusy.value = true
+  try {
+    await apiRequest(`/api/dynamics/${deletingDynamicId.value}`, { method: 'DELETE' })
+    myDynamics.value = myDynamics.value.filter((d) => d.id !== deletingDynamicId.value)
+    deletingDynamicId.value = null
+    snackbar.show('动态已删除')
+  } catch (e) {
+    snackbar.error((e as Error).message || '删除动态失败')
+  } finally {
+    deletingDynamicBusy.value = false
+  }
 }
 
 /* ---------------------------------------------------------- 合集创建与编辑 */
@@ -843,9 +902,19 @@ onMounted(() => {
                 <div class="min-w-0 flex-1 space-y-1">
                   <div class="flex flex-wrap items-center gap-2">
                     <MTag :label="(item.file_ext || 'file').toUpperCase()" tone="primary" />
-                    <span class="truncate typescale-title-sm text-on-surface">{{ item.title }}</span>
+                    <MTag v-if="item.is_outdated" label="已过时" tone="warning" icon="history" />
                     <MTag v-if="item.status === 'pending'" label="未完成上传" tone="warning" />
+                    <MTag v-if="item.status === 'hidden'" label="仅自己可见 · 已被临时隐藏" tone="warning" icon="visibility_off" />
+                    <MTag
+                      v-if="item.outdated_feedback_count"
+                      :label="`${item.outdated_feedback_count} 条过时反馈待核实`"
+                      tone="warning"
+                    />
+                    <span class="truncate typescale-title-sm text-on-surface">{{ item.title }}</span>
                   </div>
+                  <p v-if="item.status === 'hidden' && item.hidden_reason" class="typescale-body-sm text-warning">
+                    隐藏原因：{{ item.hidden_reason }}
+                  </p>
                   <p class="typescale-body-sm text-on-surface-variant">
                     {{ item.major_name }} · {{ gradeLabel(item.grade) }} · {{ item.course_name }} ·
                     {{ formatBytes(item.file_size) }} · {{ item.download_count }} 次下载 ·
@@ -864,6 +933,15 @@ onMounted(() => {
               </div>
 
               <div class="flex shrink-0 flex-wrap items-center justify-end gap-1.5 pl-8 sm:pl-0">
+                <MButton
+                  v-if="item.status !== 'pending'"
+                  :variant="item.is_outdated || item.outdated_feedback_count ? 'tonal' : 'text'"
+                  size="xs"
+                  icon="history"
+                  @click="outdatedTarget = item"
+                >
+                  过时标记
+                </MButton>
                 <MButton
                   v-if="item.status !== 'pending' && auth.canUpload"
                   variant="tonal"
@@ -960,8 +1038,14 @@ onMounted(() => {
                     <MIcon name="collections_bookmark" :size="20" class="shrink-0 text-primary" />
                     <h3 class="truncate typescale-title-md text-on-surface">{{ col.title }}</h3>
                   </div>
-                  <MTag :label="`${col.item_count} 份资料`" tone="primary" class="shrink-0" />
+                  <div class="flex shrink-0 flex-wrap items-center gap-1.5">
+                    <MTag v-if="col.status === 'hidden'" label="仅自己可见 · 已被临时隐藏" tone="warning" />
+                    <MTag :label="`${col.item_count} 份资料`" tone="primary" />
+                  </div>
                 </div>
+                <p v-if="col.status === 'hidden' && col.hidden_reason" class="typescale-body-sm text-warning">
+                  隐藏原因：{{ col.hidden_reason }}
+                </p>
                 <p v-if="col.description" class="line-clamp-2 typescale-body-sm text-on-surface-variant">
                   {{ col.description }}
                 </p>
@@ -1004,6 +1088,41 @@ onMounted(() => {
           </div>
         </div>
 
+        <!-- 2b. 我的动态 -->
+        <MCard v-else-if="activeSection === 'dynamics'" variant="outlined" padding="none">
+          <div class="flex flex-wrap items-center justify-between gap-3 border-b border-outline-variant/50 px-5 py-3.5">
+            <h2 class="typescale-title-md font-medium text-on-surface">
+              我的动态（{{ myDynamics.length }}）
+            </h2>
+            <MButton
+              variant="filled"
+              size="xs"
+              icon="edit"
+              @click="router.push('/dynamics')"
+            >
+              前往动态广场发布
+            </MButton>
+          </div>
+
+          <MEmptyState
+            v-if="myDynamics.length === 0"
+            icon="dynamic_feed"
+            title="暂无校园动态"
+            description="在「校园动态」广场发布经验分享、寻资料或课程答疑后，会展示在这里"
+          />
+
+          <div v-else class="space-y-3 p-4">
+            <DynamicCard
+              v-for="dyn in myDynamics"
+              :key="dyn.id"
+              :post="dyn"
+              @updated="onDynamicUpdated"
+              @deleted="deletingDynamicId = $event"
+              @share="sharingDynamic = $event"
+            />
+          </div>
+        </MCard>
+
         <!-- 3. 我的点赞（资料 + 评论） -->
         <MCard v-else-if="activeSection === 'likes'" variant="outlined" padding="none">
           <div class="flex flex-wrap items-center justify-between gap-3 border-b border-outline-variant/50 px-5 py-3.5">
@@ -1038,6 +1157,7 @@ onMounted(() => {
                 </template>
                 <div class="flex flex-wrap items-center gap-2">
                   <MTag v-if="item.is_featured" label="精选" tone="warning" icon="workspace_premium" />
+                  <MTag v-if="item.is_outdated" label="已过时" tone="warning" icon="history" />
                   <span class="truncate">{{ item.title }}</span>
                 </div>
 
@@ -1169,6 +1289,7 @@ onMounted(() => {
               </template>
               <div class="flex flex-wrap items-center gap-2">
                 <MTag v-if="item.is_featured" label="精选" tone="warning" icon="workspace_premium" />
+                <MTag v-if="item.is_outdated" label="已过时" tone="warning" icon="history" />
                 <span class="truncate">{{ item.title }}</span>
               </div>
 
@@ -1573,6 +1694,41 @@ onMounted(() => {
       @close="deleteTarget = null"
       @deleted="onMaterialDeleted"
     />
+
+    <OutdatedDialog
+      :material="outdatedTarget"
+      mode="manage"
+      @close="outdatedTarget = null"
+      @updated="handleOutdatedUpdated"
+    />
+
+    <ShareDialog
+      :open="Boolean(sharingDynamic)"
+      :title="sharingDynamic ? `@${sharingDynamic.user_nickname} 的校园动态` : ''"
+      :subtitle="sharingDynamic?.course_name || sharingDynamic?.major_name || undefined"
+      :url="dynamicShareUrl"
+      :share-api-path="sharingDynamic ? `/api/dynamics/${sharingDynamic.id}/share` : ''"
+      @update:open="!$event && (sharingDynamic = null)"
+      @shared="sharingDynamic && onDynamicUpdated({ ...sharingDynamic, share_count: $event })"
+    />
+
+    <MDialog
+      :open="deletingDynamicId !== null"
+      size="sm"
+      title="删除动态"
+      icon="delete_outline"
+      @update:open="!$event && (deletingDynamicId = null)"
+    >
+      <p class="typescale-body-md text-on-surface-variant">
+        确定删除这条校园动态吗？删除后将不再对外展示。
+      </p>
+      <template #actions>
+        <MButton variant="text" :disabled="deletingDynamicBusy" @click="deletingDynamicId = null">取消</MButton>
+        <MButton variant="filled" tone="error" :loading="deletingDynamicBusy" @click="confirmDeleteDynamic">
+          确认删除
+        </MButton>
+      </template>
+    </MDialog>
 
     <CourseSharingDialog
       :open="!!sharingTarget"

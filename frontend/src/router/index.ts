@@ -20,6 +20,12 @@ const router = createRouter({
       meta: { title: '登录与注册' },
     },
     {
+      path: '/dynamics',
+      name: 'dynamics',
+      component: () => import('../views/DynamicsView.vue'),
+      meta: { title: '校园动态' },
+    },
+    {
       path: '/space',
       name: 'space',
       component: () => import('../views/SpaceView.vue'),

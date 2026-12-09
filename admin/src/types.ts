@@ -53,12 +53,18 @@ export interface Material {
   share_count?: number
   is_featured?: boolean
   featured_at?: string | null
+  is_outdated?: boolean
+  outdated_reason?: string
+  outdated_at?: string | null
+  outdated_feedback_count?: number
+  hidden_reason?: string
+  hidden_at?: string | null
   created_at: string
 }
 
 export interface ReportItem {
   id: number
-  target_type?: 'material' | 'comment'
+  target_type?: 'material' | 'comment' | 'dynamic'
   material_id: number
   material_title: string
   material_status: string
@@ -74,6 +80,13 @@ export interface ReportItem {
   comment_author_badge?: string
   comment_author_badge_kind?: BadgeKind
   comment_author_role?: 'user' | 'admin'
+  dynamic_id?: number | null
+  dynamic_content?: string
+  dynamic_status?: string
+  dynamic_author_name?: string
+  dynamic_author_badge?: string
+  dynamic_author_badge_kind?: BadgeKind
+  dynamic_author_role?: 'user' | 'admin'
   uploader_name: string
   uploader_badge: string
   uploader_badge_kind?: BadgeKind
@@ -82,7 +95,7 @@ export interface ReportItem {
   reporter_email: string
   reason_type: string
   detail: string
-  status: 'pending' | 'resolved_deleted' | 'dismissed'
+  status: 'pending' | 'resolved_deleted' | 'resolved_hidden' | 'dismissed'
   admin_note: string
   handled_at?: string
   appeal_status?: '' | 'pending' | 'approved' | 'rejected'
@@ -259,8 +272,11 @@ export interface DashboardData {
   summary: {
     active_materials: number
     pending_materials: number
+    hidden_materials?: number
     deleted_materials: number
     featured_materials: number
+    outdated_materials?: number
+    outdated_feedback_materials?: number
     total_downloads: number
     total_likes: number
     total_favorites: number
@@ -271,10 +287,17 @@ export interface DashboardData {
     banned_users: number
     admin_users: number
     total_comments: number
+    hidden_comments?: number
     total_collections: number
+    hidden_collections?: number
+    total_dynamics?: number
+    hidden_dynamics?: number
+    hidden_dynamic_comments?: number
+    total_hidden_contents?: number
     pending_reports: number
     pending_material_reports: number
     pending_comment_reports: number
+    pending_dynamic_reports?: number
     resolved_reports: number
     pending_appeals?: number
     new_materials_7d: number
@@ -286,4 +309,49 @@ export interface DashboardData {
   file_ext_breakdown: DashboardFileExtStat[]
   top_majors: DashboardTopMajor[]
   top_materials: DashboardTopMaterial[]
+}
+
+export type ModerationTargetType =
+  | 'material'
+  | 'comment'
+  | 'dynamic'
+  | 'dynamic_comment'
+  | 'collection'
+
+export interface HiddenContentItem {
+  target_type: ModerationTargetType
+  target_id: number
+  title: string
+  snippet: string
+  parent_title?: string
+  author_id: number
+  author_nickname: string
+  author_badge: string
+  author_badge_kind?: BadgeKind
+  author_role?: 'user' | 'admin'
+  source: string
+  reason: string
+  hidden_at?: string | null
+  created_at: string
+}
+
+export interface HiddenContentListResponse {
+  items: HiddenContentItem[]
+  total: number
+  page: number
+  page_size: number
+  counts: Record<ModerationTargetType, number>
+}
+
+export interface ModerationLogItem {
+  id: number
+  target_type: ModerationTargetType
+  target_id: number
+  target_snapshot: string
+  action: string
+  operator_id?: number | null
+  operator_name: string
+  source: string
+  reason: string
+  created_at: string
 }

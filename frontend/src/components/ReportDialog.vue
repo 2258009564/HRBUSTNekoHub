@@ -2,17 +2,19 @@
 import { computed, ref, watch } from 'vue'
 import { apiRequest } from '../api/client'
 import { MBanner, MButton, MDialog, MRadioGroup, MTextarea } from '../m3'
-import type { CommentItem, Material } from '../types'
+import type { CommentItem, DynamicPostItem, Material } from '../types'
 
 const props = defineProps<{
   material?: Material | null
   comment?: CommentItem | null
+  dynamic?: DynamicPostItem | null
 }>()
 
 const emit = defineEmits<{ close: []; submitted: [] }>()
 
 const isCommentMode = computed(() => Boolean(props.comment))
-const isOpen = computed(() => Boolean(props.material || props.comment))
+const isDynamicMode = computed(() => Boolean(props.dynamic))
+const isOpen = computed(() => Boolean(props.material || props.comment || props.dynamic))
 
 const reasonType = ref('mismatch')
 const detail = ref('')
@@ -35,26 +37,30 @@ const commentReasons = [
   { value: 'other', label: '其他问题' },
 ]
 
-const reasons = computed(() => (isCommentMode.value ? commentReasons : materialReasons))
+const reasons = computed(() =>
+  isCommentMode.value || isDynamicMode.value ? commentReasons : materialReasons,
+)
 
 watch(
-  () => [props.material, props.comment] as const,
-  ([material, comment]) => {
-    if (!material && !comment) return
-    reasonType.value = comment ? 'abuse' : 'mismatch'
+  () => [props.material, props.comment, props.dynamic] as const,
+  ([material, comment, dynamic]) => {
+    if (!material && !comment && !dynamic) return
+    reasonType.value = comment || dynamic ? 'abuse' : 'mismatch'
     detail.value = ''
     error.value = ''
   },
 )
 
 async function submitReport() {
-  if (!props.material && !props.comment) return
+  if (!props.material && !props.comment && !props.dynamic) return
   submitting.value = true
   error.value = ''
   try {
     const endpoint = props.comment
       ? `/api/comments/${props.comment.id}/report`
-      : `/api/materials/${props.material!.id}/report`
+      : props.dynamic
+        ? `/api/dynamics/${props.dynamic.id}/report`
+        : `/api/materials/${props.material!.id}/report`
     await apiRequest(endpoint, {
       method: 'POST',
       body: JSON.stringify({ reason_type: reasonType.value, detail: detail.value }),
@@ -72,7 +78,7 @@ async function submitReport() {
 <template>
   <MDialog
     :open="isOpen"
-    :title="isCommentMode ? '举报评论' : '举报资料'"
+    :title="isCommentMode ? '举报评论' : isDynamicMode ? '举报动态' : '举报资料'"
     icon="flag"
     @update:open="emit('close')"
   >
@@ -81,6 +87,12 @@ async function submitReport() {
         <p class="typescale-label-md text-on-surface-variant">@{{ comment.user_nickname }} 的评论</p>
         <p class="mt-1 line-clamp-3 whitespace-pre-wrap break-words typescale-body-md text-on-surface">
           {{ comment.content }}
+        </p>
+      </div>
+      <div v-else-if="dynamic" class="rounded-lg bg-surface-container-low p-4">
+        <p class="typescale-label-md text-on-surface-variant">@{{ dynamic.user_nickname }} 的动态</p>
+        <p class="mt-1 line-clamp-3 whitespace-pre-wrap break-words typescale-body-md text-on-surface">
+          {{ dynamic.content }}
         </p>
       </div>
       <div v-else-if="material" class="rounded-lg bg-surface-container-low p-4">

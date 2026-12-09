@@ -79,7 +79,7 @@ func (h *AdminHandler) Dashboard(c *gin.Context) {
 	}
 	_ = h.db.WithContext(ctx).Model(&model.Material{}).
 		Select("bucket_id, COUNT(*) AS count").
-		Where("status = ?", model.MaterialStatusActive).
+		Where("status IN ?", []string{model.MaterialStatusActive, model.MaterialStatusHidden}).
 		Group("bucket_id").
 		Scan(&bucketCountRows).Error
 	bucketMatCount := make(map[string]int64, len(bucketCountRows))
@@ -133,17 +133,27 @@ func (h *AdminHandler) Dashboard(c *gin.Context) {
 		Select("status, COUNT(*) AS count").
 		Group("status").
 		Scan(&matStatusRows).Error
-	var activeMaterials, pendingMaterials, deletedMaterials int64
+	var activeMaterials, pendingMaterials, hiddenMaterials, deletedMaterials int64
 	for _, r := range matStatusRows {
 		switch r.Status {
 		case model.MaterialStatusActive:
 			activeMaterials = r.Count
 		case model.MaterialStatusPending:
 			pendingMaterials = r.Count
+		case model.MaterialStatusHidden:
+			hiddenMaterials = r.Count
 		case model.MaterialStatusDeleted:
 			deletedMaterials = r.Count
 		}
 	}
+
+	var outdatedMaterials, outdatedFeedbackMaterials int64
+	_ = h.db.WithContext(ctx).Model(&model.Material{}).
+		Where("status = ? AND is_outdated = ?", model.MaterialStatusActive, true).
+		Count(&outdatedMaterials).Error
+	_ = h.db.WithContext(ctx).Model(&model.Material{}).
+		Where("status = ? AND outdated_feedback_count > 0", model.MaterialStatusActive).
+		Count(&outdatedFeedbackMaterials).Error
 
 	var featuredMaterials int64
 	_ = h.db.WithContext(ctx).Model(&model.Material{}).
@@ -168,17 +178,31 @@ func (h *AdminHandler) Dashboard(c *gin.Context) {
 	_ = h.db.WithContext(ctx).Model(&model.User{}).Where("is_banned = ?", true).Count(&bannedUsers).Error
 	_ = h.db.WithContext(ctx).Model(&model.User{}).Where("role = ?", model.RoleAdmin).Count(&adminUsers).Error
 
-	var totalComments, totalCollections int64
+	var totalComments, hiddenComments, totalCollections, hiddenCollections int64
 	_ = h.db.WithContext(ctx).Model(&model.Comment{}).Where("status = ?", model.CommentStatusActive).Count(&totalComments).Error
-	_ = h.db.WithContext(ctx).Model(&model.Collection{}).Count(&totalCollections).Error
+	_ = h.db.WithContext(ctx).Model(&model.Comment{}).Where("status = ?", model.CommentStatusHidden).Count(&hiddenComments).Error
+	_ = h.db.WithContext(ctx).Model(&model.Collection{}).Where("status = ? OR status = ''", model.CollectionStatusActive).Count(&totalCollections).Error
+	_ = h.db.WithContext(ctx).Model(&model.Collection{}).Where("status = ?", model.CollectionStatusHidden).Count(&hiddenCollections).Error
 
-	var pendingMaterialReports, pendingCommentReports, resolvedReports, pendingAppeals int64
+	var totalDynamics, hiddenDynamics, hiddenDynamicComments int64
+	if h.db.Migrator().HasTable(&model.DynamicPost{}) {
+		_ = h.db.WithContext(ctx).Model(&model.DynamicPost{}).Where("status = ?", model.DynamicStatusActive).Count(&totalDynamics).Error
+		_ = h.db.WithContext(ctx).Model(&model.DynamicPost{}).Where("status = ?", model.DynamicStatusHidden).Count(&hiddenDynamics).Error
+	}
+	if h.db.Migrator().HasTable(&model.DynamicComment{}) {
+		_ = h.db.WithContext(ctx).Model(&model.DynamicComment{}).Where("status = ?", model.DynamicStatusHidden).Count(&hiddenDynamicComments).Error
+	}
+
+	var pendingMaterialReports, pendingCommentReports, pendingDynamicReports, resolvedReports, pendingAppeals int64
 	_ = h.db.WithContext(ctx).Model(&model.Report{}).
 		Where("status = ? AND (target_type = ? OR target_type = '')", model.ReportStatusPending, model.ReportTargetMaterial).
 		Count(&pendingMaterialReports).Error
 	_ = h.db.WithContext(ctx).Model(&model.Report{}).
 		Where("status = ? AND target_type = ?", model.ReportStatusPending, model.ReportTargetComment).
 		Count(&pendingCommentReports).Error
+	_ = h.db.WithContext(ctx).Model(&model.Report{}).
+		Where("status = ? AND target_type = ?", model.ReportStatusPending, model.ReportTargetDynamic).
+		Count(&pendingDynamicReports).Error
 	_ = h.db.WithContext(ctx).Model(&model.Report{}).
 		Where("status != ?", model.ReportStatusPending).
 		Count(&resolvedReports).Error
@@ -368,30 +392,40 @@ func (h *AdminHandler) Dashboard(c *gin.Context) {
 			"buckets":               bucketStats,
 		},
 		"summary": gin.H{
-			"active_materials":         activeMaterials,
-			"pending_materials":        pendingMaterials,
-			"deleted_materials":        deletedMaterials,
-			"featured_materials":       featuredMaterials,
-			"total_downloads":          matAgg.Downloads,
-			"total_likes":              matAgg.Likes,
-			"total_favorites":          matAgg.Favorites,
-			"total_shares":             matAgg.Shares,
-			"total_users":              totalUsers,
-			"verified_users":           verifiedUsers,
-			"featured_authors":         featuredAuthors,
-			"banned_users":             bannedUsers,
-			"admin_users":              adminUsers,
-			"total_comments":           totalComments,
-			"total_collections":        totalCollections,
-			"pending_reports":          pendingMaterialReports + pendingCommentReports,
-			"pending_material_reports": pendingMaterialReports,
-			"pending_comment_reports":  pendingCommentReports,
-			"resolved_reports":         resolvedReports,
-			"pending_appeals":          pendingAppeals,
-			"new_materials_7d":         int64(len(recentMatTimes)),
-			"new_users_7d":             int64(len(recentUserTimes)),
-			"new_comments_7d":          int64(len(recentCommentTimes)),
-			"new_reports_7d":           newReports7d,
+			"active_materials":           activeMaterials,
+			"pending_materials":          pendingMaterials,
+			"hidden_materials":           hiddenMaterials,
+			"deleted_materials":          deletedMaterials,
+			"featured_materials":         featuredMaterials,
+			"outdated_materials":         outdatedMaterials,
+			"outdated_feedback_materials": outdatedFeedbackMaterials,
+			"total_downloads":            matAgg.Downloads,
+			"total_likes":                matAgg.Likes,
+			"total_favorites":            matAgg.Favorites,
+			"total_shares":               matAgg.Shares,
+			"total_users":                totalUsers,
+			"verified_users":             verifiedUsers,
+			"featured_authors":           featuredAuthors,
+			"banned_users":               bannedUsers,
+			"admin_users":                adminUsers,
+			"total_comments":             totalComments,
+			"hidden_comments":            hiddenComments,
+			"total_collections":          totalCollections,
+			"hidden_collections":         hiddenCollections,
+			"total_dynamics":             totalDynamics,
+			"hidden_dynamics":            hiddenDynamics,
+			"hidden_dynamic_comments":    hiddenDynamicComments,
+			"total_hidden_contents":      hiddenMaterials + hiddenComments + hiddenDynamics + hiddenDynamicComments + hiddenCollections,
+			"pending_reports":            pendingMaterialReports + pendingCommentReports + pendingDynamicReports,
+			"pending_material_reports":   pendingMaterialReports,
+			"pending_comment_reports":    pendingCommentReports,
+			"pending_dynamic_reports":    pendingDynamicReports,
+			"resolved_reports":           resolvedReports,
+			"pending_appeals":            pendingAppeals,
+			"new_materials_7d":           int64(len(recentMatTimes)),
+			"new_users_7d":               int64(len(recentUserTimes)),
+			"new_comments_7d":            int64(len(recentCommentTimes)),
+			"new_reports_7d":             newReports7d,
 		},
 		"daily_trend":        trend,
 		"file_ext_breakdown": extBreakdown,
@@ -403,17 +437,19 @@ func (h *AdminHandler) Dashboard(c *gin.Context) {
 func (h *AdminHandler) ListMaterials(c *gin.Context) {
 	status := strings.TrimSpace(c.Query("status"))
 	featured := strings.TrimSpace(c.Query("featured"))
+	outdated := strings.TrimSpace(c.Query("outdated"))
 	q := strings.TrimSpace(c.Query("q"))
 
 	params := parseListParams(c, map[string]string{
-		"created_at":     "materials.created_at",
-		"title":          "materials.title",
-		"file_size":      "materials.file_size",
-		"download_count": "materials.download_count",
-		"like_count":     "materials.like_count",
-		"favorite_count": "materials.favorite_count",
-		"featured_at":    "materials.featured_at",
-		"recommend":      "(materials.like_count * 3 + materials.favorite_count * 3 + materials.download_count)",
+		"created_at":              "materials.created_at",
+		"title":                   "materials.title",
+		"file_size":               "materials.file_size",
+		"download_count":          "materials.download_count",
+		"like_count":              "materials.like_count",
+		"favorite_count":          "materials.favorite_count",
+		"featured_at":             "materials.featured_at",
+		"outdated_feedback_count": "materials.outdated_feedback_count",
+		"recommend":               "(materials.like_count * 3 + materials.favorite_count * 3 + materials.download_count)",
 	}, "created_at")
 
 	query := h.db.Model(&model.Material{}).Preload("Major").Preload("Uploader").Preload("Uploader.Major")
@@ -426,6 +462,14 @@ func (h *AdminHandler) ListMaterials(c *gin.Context) {
 		query = query.Where("is_featured = ?", true)
 	} else if featured == "0" || strings.EqualFold(featured, "false") {
 		query = query.Where("is_featured = ?", false)
+	}
+	switch strings.ToLower(outdated) {
+	case "1", "true", "only":
+		query = query.Where("is_outdated = ?", true)
+	case "0", "false", "exclude":
+		query = query.Where("is_outdated = ?", false)
+	case "has_feedback":
+		query = query.Where("outdated_feedback_count > 0")
 	}
 	if q != "" {
 		like := "%" + escapeLike(q) + "%"
@@ -472,10 +516,16 @@ func (h *AdminHandler) ListMaterials(c *gin.Context) {
 			"like_count":          dto.LikeCount,
 			"favorite_count":      dto.FavoriteCount,
 			"comment_count":       dto.CommentCount,
-			"share_count":         dto.ShareCount,
-			"is_featured":         dto.IsFeatured,
-			"featured_at":         dto.FeaturedAt,
-			"created_at":          dto.CreatedAt,
+			"share_count":             dto.ShareCount,
+			"is_featured":             dto.IsFeatured,
+			"featured_at":             dto.FeaturedAt,
+			"is_outdated":             dto.IsOutdated,
+			"outdated_reason":         dto.OutdatedReason,
+			"outdated_at":             dto.OutdatedAt,
+			"outdated_feedback_count": dto.OutdatedFeedbackCount,
+			"hidden_reason":           dto.HiddenReason,
+			"hidden_at":               dto.HiddenAt,
+			"created_at":              dto.CreatedAt,
 		})
 	}
 	c.JSON(http.StatusOK, gin.H{
@@ -613,6 +663,9 @@ func (h *AdminHandler) ListReports(c *gin.Context) {
 		Preload("Material").Preload("Material.Major").Preload("Material.Uploader").
 		Preload("Comment").Preload("Comment.User").
 		Preload("Reporter")
+	if h.db.Migrator().HasTable(&model.DynamicPost{}) {
+		query = query.Preload("Dynamic").Preload("Dynamic.User")
+	}
 	if status != "" {
 		query = query.Where("status = ?", status)
 	}
@@ -621,6 +674,8 @@ func (h *AdminHandler) ListReports(c *gin.Context) {
 		query = query.Where("(target_type = ? OR target_type = '')", model.ReportTargetMaterial)
 	case model.ReportTargetComment:
 		query = query.Where("target_type = ?", model.ReportTargetComment)
+	case model.ReportTargetDynamic:
+		query = query.Where("target_type = ?", model.ReportTargetDynamic)
 	}
 	switch appealStatus {
 	case "has_appeal":
@@ -677,6 +732,17 @@ func (h *AdminHandler) ListReports(c *gin.Context) {
 		} else if effTarget == model.ReportTargetComment {
 			commentContent = r.TargetSnippet
 		}
+		var dynamicContent, dynamicStatus, dynamicAuthorName, dynamicAuthorBadge, dynamicAuthorBadgeKind, dynamicAuthorRole string
+		if r.Dynamic != nil {
+			dynamicContent = r.Dynamic.Content
+			dynamicStatus = r.Dynamic.Status
+			dynamicAuthorName = r.Dynamic.User.Nickname
+			dynamicAuthorBadge = r.Dynamic.User.BadgeLabel()
+			dynamicAuthorBadgeKind = r.Dynamic.User.BadgeKind()
+			dynamicAuthorRole = r.Dynamic.User.Role
+		} else if effTarget == model.ReportTargetDynamic {
+			dynamicContent = r.TargetSnippet
+		}
 		items = append(items, gin.H{
 			"id":                        r.ID,
 			"target_type":               effTarget,
@@ -695,6 +761,13 @@ func (h *AdminHandler) ListReports(c *gin.Context) {
 			"comment_author_badge":      commentAuthorBadge,
 			"comment_author_badge_kind": commentAuthorBadgeKind,
 			"comment_author_role":       commentAuthorRole,
+			"dynamic_id":                r.DynamicID,
+			"dynamic_content":           dynamicContent,
+			"dynamic_status":            dynamicStatus,
+			"dynamic_author_name":       dynamicAuthorName,
+			"dynamic_author_badge":      dynamicAuthorBadge,
+			"dynamic_author_badge_kind": dynamicAuthorBadgeKind,
+			"dynamic_author_role":       dynamicAuthorRole,
 			"uploader_name":             r.Material.Uploader.Nickname,
 			"uploader_badge":            r.Material.Uploader.BadgeLabel(),
 			"uploader_badge_kind":       r.Material.Uploader.BadgeKind(),
@@ -726,13 +799,13 @@ func (h *AdminHandler) ListReports(c *gin.Context) {
 }
 
 type resolveReportReq struct {
-	Action    string `json:"action" binding:"required"` // delete_material | delete_comment | delete_target | dismiss
+	Action    string `json:"action" binding:"required"` // delete_material | delete_comment | delete_dynamic | delete_target | hide_target | dismiss
 	AdminNote string `json:"admin_note"`
 }
 
 func isValidResolveAction(action string) bool {
 	switch action {
-	case "delete_material", "delete_comment", "delete_target", "dismiss":
+	case "delete_material", "delete_comment", "delete_dynamic", "delete_target", "hide_target", "dismiss":
 		return true
 	default:
 		return false
@@ -745,18 +818,26 @@ func (h *AdminHandler) resolveSingleReport(ctx context.Context, rep *model.Repor
 		effTarget = model.ReportTargetMaterial
 	}
 	if action == "delete_target" {
-		if effTarget == model.ReportTargetComment {
+		switch effTarget {
+		case model.ReportTargetComment:
 			action = "delete_comment"
-		} else {
+		case model.ReportTargetDynamic:
+			action = "delete_dynamic"
+		default:
 			action = "delete_material"
 		}
+	}
+
+	var adminName string
+	if adminID > 0 {
+		_ = h.db.WithContext(ctx).Model(&model.User{}).Where("id = ?", adminID).Pluck("nickname", &adminName).Error
 	}
 
 	now := time.Now()
 	switch action {
 	case "delete_material":
-		if effTarget == model.ReportTargetComment {
-			return "", errors.New("评论举报请使用删除评论操作")
+		if effTarget != model.ReportTargetMaterial {
+			return "", errors.New("该举报目标不是资料")
 		}
 		if note == "" {
 			note = "经核实违规，已删除资料"
@@ -796,6 +877,75 @@ func (h *AdminHandler) resolveSingleReport(ctx context.Context, rep *model.Repor
 			return "", err
 		}
 		return "已删除被举报评论并完成处理", nil
+	case "delete_dynamic":
+		if effTarget != model.ReportTargetDynamic || rep.DynamicID == nil {
+			return "", errors.New("该举报目标不是动态")
+		}
+		if note == "" {
+			note = "经核实违规，已删除动态"
+		}
+		err := h.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+			var dyn model.DynamicPost
+			if err := tx.First(&dyn, *rep.DynamicID).Error; err != nil {
+				if errors.Is(err, gorm.ErrRecordNotFound) {
+					updates := map[string]any{
+						"status":     model.ReportStatusResolvedDeleted,
+						"handled_by": adminID,
+						"handled_at": &now,
+						"admin_note": note,
+					}
+					if rep.AppealStatus == model.AppealStatusPending {
+						updates["appeal_status"] = model.AppealStatusRejected
+						updates["appeal_note"] = note
+					}
+					return tx.Model(rep).Updates(updates).Error
+				}
+				return err
+			}
+			return softDeleteDynamicTx(tx, &dyn, adminID, adminName, note)
+		})
+		if err != nil {
+			return "", err
+		}
+		return "已删除被举报动态并完成处理", nil
+	case "hide_target":
+		if note == "" {
+			note = "经核实存在争议或待整改，已临时隐藏处理"
+		}
+		var targetID uint
+		switch effTarget {
+		case model.ReportTargetComment:
+			if rep.CommentID == nil {
+				return "", errors.New("缺少被举报评论 ID")
+			}
+			targetID = *rep.CommentID
+		case model.ReportTargetDynamic:
+			if rep.DynamicID == nil {
+				return "", errors.New("缺少被举报动态 ID")
+			}
+			targetID = *rep.DynamicID
+		default:
+			targetID = rep.MaterialID
+		}
+		if err := h.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+			if _, err := hideTargetTx(tx, effTarget, targetID, adminID, adminName, model.ModerationSourceReportAction, note); err != nil {
+				return err
+			}
+			updates := map[string]any{
+				"status":     model.ReportStatusResolvedHidden,
+				"handled_by": adminID,
+				"handled_at": &now,
+				"admin_note": note,
+			}
+			if rep.AppealStatus == model.AppealStatusPending {
+				updates["appeal_status"] = model.AppealStatusRejected
+				updates["appeal_note"] = note
+			}
+			return tx.Model(rep).Updates(updates).Error
+		}); err != nil {
+			return "", err
+		}
+		return "已临时隐藏被举报内容并完成处理", nil
 	case "dismiss":
 		if note == "" {
 			note = "经核实暂未违规，已驳回举报"
@@ -931,7 +1081,7 @@ func (h *AdminHandler) ResolveAppeal(c *gin.Context) {
 	if note == "" {
 		note = "申诉审核通过"
 	}
-	var restoredComment bool
+	var restoredTarget bool
 	err = h.db.WithContext(c.Request.Context()).Transaction(func(tx *gorm.DB) error {
 		repUpdates := map[string]any{
 			"appeal_status": model.AppealStatusApproved,
@@ -942,6 +1092,29 @@ func (h *AdminHandler) ResolveAppeal(c *gin.Context) {
 			repUpdates["handled_by"] = admin.ID
 			repUpdates["handled_at"] = &now
 			repUpdates["admin_note"] = note
+		} else if rep.Status == model.ReportStatusResolvedHidden {
+			var tid uint
+			switch effTarget {
+			case model.ReportTargetComment:
+				if rep.CommentID != nil {
+					tid = *rep.CommentID
+				}
+			case model.ReportTargetDynamic:
+				if rep.DynamicID != nil {
+					tid = *rep.DynamicID
+				}
+			default:
+				tid = rep.MaterialID
+			}
+			if tid > 0 {
+				restored, rErr := restoreTargetTx(tx, effTarget, tid, admin.ID, admin.Nickname, note, effTarget == model.ReportTargetComment)
+				if rErr == nil && restored {
+					repUpdates["status"] = model.ReportStatusDismissed
+					repUpdates["handled_by"] = admin.ID
+					repUpdates["handled_at"] = &now
+					restoredTarget = true
+				}
+			}
 		} else if effTarget == model.ReportTargetComment && rep.CommentID != nil {
 			var comment model.Comment
 			if err := tx.First(&comment, *rep.CommentID).Error; err == nil {
@@ -968,7 +1141,7 @@ func (h *AdminHandler) ResolveAppeal(c *gin.Context) {
 						repUpdates["status"] = model.ReportStatusDismissed
 						repUpdates["handled_by"] = admin.ID
 						repUpdates["handled_at"] = &now
-						restoredComment = true
+						restoredTarget = true
 					}
 				}
 			}
@@ -980,10 +1153,10 @@ func (h *AdminHandler) ResolveAppeal(c *gin.Context) {
 		return
 	}
 	msg := "已通过申诉"
-	if restoredComment {
-		msg = "已通过申诉并恢复原评论显示"
+	if restoredTarget {
+		msg = "已通过申诉并恢复原内容显示"
 	}
-	c.JSON(http.StatusOK, gin.H{"message": msg, "restored": restoredComment})
+	c.JSON(http.StatusOK, gin.H{"message": msg, "restored": restoredTarget})
 }
 
 func (h *AdminHandler) ListUsers(c *gin.Context) {
@@ -1297,7 +1470,7 @@ func (h *AdminHandler) RecalculateBucket(c *gin.Context) {
 	id := strings.TrimSpace(c.Param("id"))
 	var total int64
 	if err := h.db.Model(&model.Material{}).
-		Where("bucket_id = ? AND status = ?", id, model.MaterialStatusActive).
+		Where("bucket_id = ? AND status IN ?", id, []string{model.MaterialStatusActive, model.MaterialStatusHidden}).
 		Select("COALESCE(SUM(file_size), 0)").
 		Scan(&total).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "统计已用容量失败"})
@@ -1810,7 +1983,7 @@ func (h *AdminHandler) ApproveHiddenComment(c *gin.Context) {
 	admin := middleware.CurrentUser(c)
 	now := time.Now()
 	if err := h.db.WithContext(c.Request.Context()).Transaction(func(tx *gorm.DB) error {
-		if _, err := moderation.RestoreHiddenCommentTx(tx, &comment); err != nil {
+		if _, err := moderation.RestoreCommentTx(tx, &comment, &admin.ID, admin.Nickname, "管理员审核放行，已恢复显示并设为免自动隐藏", true); err != nil {
 			return err
 		}
 		return tx.Model(&model.Report{}).

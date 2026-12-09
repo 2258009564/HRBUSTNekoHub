@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { apiRequest, resolveApiUrl } from '../api/client'
 import DeleteMaterialDialog from '../components/DeleteMaterialDialog.vue'
 import LinkCourseDialog from '../components/LinkCourseDialog.vue'
+import OutdatedDialog from '../components/OutdatedDialog.vue'
 import ReportDialog from '../components/ReportDialog.vue'
 import ShareDialog from '../components/ShareDialog.vue'
 import {
@@ -50,6 +51,8 @@ let courseChipsResizeObserver: ResizeObserver | null = null
 const activeCollection = ref<CollectionPublic | null>(null)
 const cardGridRef = ref<HTMLElement | null>(null)
 const reporting = ref<Material | null>(null)
+const outdatedTarget = ref<Material | null>(null)
+const outdatedMode = ref<'manage' | 'feedback'>('feedback')
 const deleting = ref<Material | null>(null)
 const downloadingId = ref<number | null>(null)
 const linkCourseOpen = ref(false)
@@ -88,6 +91,10 @@ const collectionId = computed(() => {
 const activeTag = computed(() => (typeof route.query.tag === 'string' ? route.query.tag : ''))
 const activeSemester = computed(() => (typeof route.query.semester === 'string' ? route.query.semester : ''))
 const featuredOnly = computed(() => route.query.featured === '1' || route.query.featured === 'true')
+const outdatedFilter = computed(() => {
+  const v = typeof route.query.outdated === 'string' ? route.query.outdated.trim() : ''
+  return v === 'only' || v === 'exclude' ? v : ''
+})
 const sortBy = computed(() => {
   const s = typeof route.query.sort === 'string' ? route.query.sort : 'latest'
   return s === 'hot' || s === 'likes' ? s : 'latest'
@@ -109,7 +116,8 @@ const hasActiveFilters = computed(
         keyword.value.trim() ||
         activeTag.value ||
         activeSemester.value ||
-        featuredOnly.value,
+        featuredOnly.value ||
+        outdatedFilter.value,
     ),
 )
 
@@ -260,6 +268,7 @@ async function loadMaterials() {
   if (activeTag.value) params.set('tag', activeTag.value)
   if (activeSemester.value) params.set('semester', activeSemester.value)
   if (featuredOnly.value) params.set('featured', '1')
+  if (outdatedFilter.value) params.set('outdated', outdatedFilter.value)
   if (sortBy.value !== 'latest') params.set('sort', sortBy.value)
   if (keyword.value.trim()) params.set('q', keyword.value.trim())
 
@@ -318,6 +327,22 @@ async function handleDownload(item: Material) {
 
 function isOwner(item: Material): boolean {
   return !!auth.user && item.uploader_id === auth.user.id
+}
+
+function canManageOutdated(item: Material): boolean {
+  return isOwner(item) || auth.isAdmin
+}
+
+function openOutdatedDialog(item: Material) {
+  outdatedTarget.value = item
+  outdatedMode.value = canManageOutdated(item) ? 'manage' : 'feedback'
+}
+
+function handleOutdatedUpdated(payload: Partial<Material> & { id: number }) {
+  materials.value = materials.value.map((m) => (m.id === payload.id ? { ...m, ...payload } : m))
+  if (catalog.previewMaterial?.id === payload.id) {
+    catalog.previewMaterial = { ...catalog.previewMaterial, ...payload }
+  }
 }
 
 function handleReport(item: Material) {
@@ -808,6 +833,12 @@ onUnmounted(() => {
               icon="workspace_premium"
             />
             <MTag
+              v-if="item.is_outdated"
+              label="已过时"
+              tone="warning"
+              icon="history"
+            />
+            <MTag
               :label="(item.file_ext || 'file').toUpperCase()"
               tone="primary"
             />
@@ -816,6 +847,12 @@ onUnmounted(() => {
             {{ item.title }}
           </h2>
         </div>
+        <p
+          v-if="item.is_outdated && item.outdated_reason"
+          class="rounded-lg bg-warning-container/40 px-2.5 py-1.5 typescale-body-sm text-on-surface-variant"
+        >
+          <span class="font-medium text-on-surface">过时提示：</span>{{ item.outdated_reason }}
+        </p>
 
         <p
           v-if="item.description"
@@ -954,6 +991,38 @@ onUnmounted(() => {
                   @click="openMaterialShare(item)"
                 />
               </MTooltip>
+              <MTooltip
+                v-if="canManageOutdated(item)"
+                :text="
+                  item.outdated_feedback_count
+                    ? `管理过时标记（${item.outdated_feedback_count} 条反馈待核实）`
+                    : item.is_outdated
+                      ? '管理过时标记（当前已标记过时）'
+                      : '标记或管理过时状态'
+                "
+                placement="top"
+              >
+                <MIconButton
+                  icon="history"
+                  size="xs"
+                  :variant="item.is_outdated || item.outdated_feedback_count ? 'tonal' : 'standard'"
+                  aria-label="管理资料过时状态"
+                  @click="openOutdatedDialog(item)"
+                />
+              </MTooltip>
+              <MTooltip
+                v-else-if="auth.canUpload"
+                :text="item.outdated_feedback_by_me ? '已提交过时反馈' : '反馈该资料可能已过时'"
+                placement="top"
+              >
+                <MIconButton
+                  icon="history"
+                  size="xs"
+                  :variant="item.outdated_feedback_by_me ? 'tonal' : 'standard'"
+                  aria-label="反馈资料可能已过时"
+                  @click="openOutdatedDialog(item)"
+                />
+              </MTooltip>
               <MTooltip v-if="isOwner(item)" text="删除资料" placement="top">
                 <MIconButton
                   icon="delete_outline"
@@ -1015,6 +1084,13 @@ onUnmounted(() => {
     <DeleteMaterialDialog
       :material="deleting"
       @close="deleting = null"
+    />
+
+    <OutdatedDialog
+      :material="outdatedTarget"
+      :mode="outdatedMode"
+      @close="outdatedTarget = null"
+      @updated="handleOutdatedUpdated"
     />
 
     <ShareDialog

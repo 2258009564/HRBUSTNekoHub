@@ -11,14 +11,44 @@ const (
 
 	MaterialStatusPending = "pending"
 	MaterialStatusActive  = "active"
+	MaterialStatusHidden  = "hidden"
 	MaterialStatusDeleted = "deleted"
+
+	CollectionStatusActive = "active"
+	CollectionStatusHidden = "hidden"
+
+	DynamicStatusActive  = "active"
+	DynamicStatusHidden  = "hidden"
+	DynamicStatusDeleted = "deleted"
 
 	ReportStatusPending         = "pending"
 	ReportStatusResolvedDeleted = "resolved_deleted"
+	ReportStatusResolvedHidden  = "resolved_hidden"
 	ReportStatusDismissed       = "dismissed"
 
 	ReportTargetMaterial = "material"
 	ReportTargetComment  = "comment"
+	ReportTargetDynamic  = "dynamic"
+
+	OutdatedFeedbackPending   = "pending"
+	OutdatedFeedbackAccepted  = "accepted"
+	OutdatedFeedbackDismissed = "dismissed"
+
+	ModerationTargetMaterial       = "material"
+	ModerationTargetComment        = "comment"
+	ModerationTargetDynamic        = "dynamic"
+	ModerationTargetDynamicComment = "dynamic_comment"
+	ModerationTargetCollection     = "collection"
+
+	ModerationActionHide    = "hide"
+	ModerationActionRestore = "restore"
+	ModerationActionDelete  = "delete"
+
+	ModerationSourceAdminManual  = "admin_manual"
+	ModerationSourceReportAction = "report_action"
+	ModerationSourceAutoAPI      = "auto_api"
+	ModerationSourceReportThresh = "report_threshold"
+	ModerationSourceReportAI     = "report_ai"
 
 	AppealStatusNone     = ""
 	AppealStatusPending  = "pending"
@@ -224,11 +254,34 @@ type Material struct {
 	IsFeatured          bool       `gorm:"index;not null;default:false" json:"is_featured"`
 	FeaturedAt          *time.Time `gorm:"index" json:"featured_at,omitempty"`
 	FeaturedBy          *uint      `json:"featured_by,omitempty"`
-	PendingShareScope   string     `gorm:"size:16;not null;default:''" json:"-"`
-	PendingSharedMajors string     `gorm:"size:512;not null;default:''" json:"-"`
-	Status              string     `gorm:"index;size:16;not null;default:pending" json:"status"`
-	CreatedAt           time.Time  `gorm:"index" json:"created_at"`
-	UpdatedAt           time.Time  `json:"updated_at"`
+	PendingShareScope     string     `gorm:"size:16;not null;default:''" json:"-"`
+	PendingSharedMajors   string     `gorm:"size:512;not null;default:''" json:"-"`
+	Status                string     `gorm:"index;size:16;not null;default:pending" json:"status"`
+	IsOutdated            bool       `gorm:"index;not null;default:false" json:"is_outdated"`
+	OutdatedReason        string     `gorm:"size:255;not null;default:''" json:"outdated_reason,omitempty"`
+	OutdatedAt            *time.Time `json:"outdated_at,omitempty"`
+	OutdatedBy            *uint      `json:"outdated_by,omitempty"`
+	OutdatedFeedbackCount int64      `gorm:"not null;default:0" json:"outdated_feedback_count"`
+	HiddenReason          string     `gorm:"size:255;not null;default:''" json:"hidden_reason,omitempty"`
+	HiddenAt              *time.Time `json:"hidden_at,omitempty"`
+	HiddenBy              *uint      `json:"hidden_by,omitempty"`
+	CreatedAt             time.Time  `gorm:"index" json:"created_at"`
+	UpdatedAt             time.Time  `json:"updated_at"`
+}
+
+// MaterialOutdatedFeedback records a registered user's outdated report/feedback on a material.
+type MaterialOutdatedFeedback struct {
+	ID         uint       `gorm:"primaryKey" json:"id"`
+	MaterialID uint       `gorm:"uniqueIndex:idx_outdated_fb_mat_user;index;not null" json:"material_id"`
+	Material   Material   `gorm:"foreignKey:MaterialID" json:"-"`
+	UserID     uint       `gorm:"uniqueIndex:idx_outdated_fb_mat_user;index;not null" json:"user_id"`
+	User       User       `gorm:"foreignKey:UserID" json:"-"`
+	Reason     string     `gorm:"size:255;not null;default:''" json:"reason"`
+	Status     string     `gorm:"index;size:16;not null;default:pending" json:"status"`
+	HandledBy  *uint      `json:"handled_by,omitempty"`
+	HandledAt  *time.Time `json:"handled_at,omitempty"`
+	CreatedAt  time.Time  `json:"created_at"`
+	UpdatedAt  time.Time  `json:"updated_at"`
 }
 
 // MaterialLike records a user's like on a material.
@@ -268,6 +321,7 @@ type Comment struct {
 	ModerationSource string     `gorm:"size:32;not null;default:''" json:"moderation_source,omitempty"`
 	ModerationReason string     `gorm:"size:255;not null;default:''" json:"moderation_reason,omitempty"`
 	AutoHiddenAt     *time.Time `json:"auto_hidden_at,omitempty"`
+	HiddenBy         *uint      `json:"hidden_by,omitempty"`
 	CreatedAt        time.Time  `gorm:"index" json:"created_at"`
 	UpdatedAt        time.Time  `json:"updated_at"`
 }
@@ -288,14 +342,16 @@ type CommentFavorite struct {
 	CreatedAt time.Time
 }
 
-// Report represents a user report against a material or a comment.
+// Report represents a user report against a material, comment, or dynamic post.
 type Report struct {
-	ID             uint       `gorm:"primaryKey" json:"id"`
-	TargetType     string     `gorm:"index;size:16;not null;default:material" json:"target_type"`
-	MaterialID     uint       `gorm:"index;not null" json:"material_id"`
-	Material       Material   `gorm:"foreignKey:MaterialID" json:"material,omitempty"`
-	CommentID      *uint      `gorm:"index" json:"comment_id,omitempty"`
-	Comment        *Comment   `gorm:"foreignKey:CommentID" json:"-"`
+	ID             uint         `gorm:"primaryKey" json:"id"`
+	TargetType     string       `gorm:"index;size:16;not null;default:material" json:"target_type"`
+	MaterialID     uint         `gorm:"index;not null;default:0" json:"material_id"`
+	Material       Material     `gorm:"foreignKey:MaterialID" json:"material,omitempty"`
+	CommentID      *uint        `gorm:"index" json:"comment_id,omitempty"`
+	Comment        *Comment     `gorm:"foreignKey:CommentID" json:"-"`
+	DynamicID      *uint        `gorm:"index" json:"dynamic_id,omitempty"`
+	Dynamic        *DynamicPost `gorm:"foreignKey:DynamicID" json:"-"`
 	TargetAuthorID uint       `gorm:"index;not null;default:0" json:"target_author_id"`
 	TargetTitle    string     `gorm:"size:255" json:"target_title"`
 	TargetSnippet  string     `gorm:"type:text" json:"target_snippet"`
@@ -343,13 +399,17 @@ type AIPricingSetting struct {
 
 // Collection represents a user-created study material collection/series.
 type Collection struct {
-	ID          uint      `gorm:"primaryKey" json:"id"`
-	UserID      uint      `gorm:"index;not null" json:"user_id"`
-	User        User      `gorm:"foreignKey:UserID" json:"-"`
-	Title       string    `gorm:"size:80;not null" json:"title"`
-	Description string    `gorm:"type:text" json:"description"`
-	CreatedAt   time.Time `gorm:"index" json:"created_at"`
-	UpdatedAt   time.Time `json:"updated_at"`
+	ID           uint       `gorm:"primaryKey" json:"id"`
+	UserID       uint       `gorm:"index;not null" json:"user_id"`
+	User         User       `gorm:"foreignKey:UserID" json:"-"`
+	Title        string     `gorm:"size:80;not null" json:"title"`
+	Description  string     `gorm:"type:text" json:"description"`
+	Status       string     `gorm:"index;size:16;not null;default:active" json:"status"`
+	HiddenReason string     `gorm:"size:255;not null;default:''" json:"hidden_reason,omitempty"`
+	HiddenAt     *time.Time `json:"hidden_at,omitempty"`
+	HiddenBy     *uint      `json:"hidden_by,omitempty"`
+	CreatedAt    time.Time  `gorm:"index" json:"created_at"`
+	UpdatedAt    time.Time  `json:"updated_at"`
 }
 
 // CollectionItem links a material to a user's collection.
@@ -371,4 +431,71 @@ type UserFollow struct {
 	FollowingID uint      `gorm:"uniqueIndex:idx_user_follow;index;not null" json:"following_id"`
 	Following   User      `gorm:"foreignKey:FollowingID" json:"-"`
 	CreatedAt   time.Time `json:"created_at"`
+}
+
+// DynamicPost represents a community campus dynamic / study moment post.
+type DynamicPost struct {
+	ID               uint       `gorm:"primaryKey" json:"id"`
+	UserID           uint       `gorm:"index;not null" json:"user_id"`
+	User             User       `gorm:"foreignKey:UserID" json:"-"`
+	Content          string     `gorm:"type:text;not null" json:"content"`
+	MajorID          *uint      `gorm:"index" json:"major_id,omitempty"`
+	Major            *Major     `gorm:"foreignKey:MajorID" json:"-"`
+	CourseName       string     `gorm:"index;size:128;not null;default:''" json:"course_name,omitempty"`
+	MaterialID       *uint      `gorm:"index" json:"material_id,omitempty"`
+	Material         *Material  `gorm:"foreignKey:MaterialID" json:"-"`
+	Tags             string     `gorm:"size:255;not null;default:''" json:"-"`
+	LikeCount        int64      `gorm:"not null;default:0" json:"like_count"`
+	CommentCount     int64      `gorm:"not null;default:0" json:"comment_count"`
+	ShareCount       int64      `gorm:"not null;default:0" json:"share_count"`
+	Status           string     `gorm:"index;size:16;not null;default:active" json:"status"`
+	ModerationSource string     `gorm:"size:32;not null;default:''" json:"moderation_source,omitempty"`
+	HiddenReason     string     `gorm:"size:255;not null;default:''" json:"hidden_reason,omitempty"`
+	HiddenAt         *time.Time `json:"hidden_at,omitempty"`
+	HiddenBy         *uint      `json:"hidden_by,omitempty"`
+	CreatedAt        time.Time  `gorm:"index" json:"created_at"`
+	UpdatedAt        time.Time  `json:"updated_at"`
+}
+
+// DynamicLike records a user's like on a dynamic post.
+type DynamicLike struct {
+	ID        uint      `gorm:"primaryKey"`
+	UserID    uint      `gorm:"uniqueIndex:idx_dyn_like_user_dyn;not null"`
+	DynamicID uint      `gorm:"uniqueIndex:idx_dyn_like_user_dyn;index;not null"`
+	CreatedAt time.Time
+}
+
+// DynamicComment represents a comment or reply on a dynamic post.
+type DynamicComment struct {
+	ID               uint        `gorm:"primaryKey" json:"id"`
+	DynamicID        uint        `gorm:"index;not null" json:"dynamic_id"`
+	Dynamic          DynamicPost `gorm:"foreignKey:DynamicID" json:"-"`
+	UserID           uint        `gorm:"index;not null" json:"user_id"`
+	User             User        `gorm:"foreignKey:UserID" json:"-"`
+	ParentID         *uint       `gorm:"index" json:"parent_id,omitempty"`
+	ReplyToUserID    *uint       `json:"reply_to_user_id,omitempty"`
+	ReplyToUser      *User       `gorm:"foreignKey:ReplyToUserID" json:"-"`
+	Content          string      `gorm:"type:text;not null" json:"content"`
+	Status           string      `gorm:"index;size:16;not null;default:active" json:"status"`
+	AutoHideImmune   bool        `gorm:"not null;default:false" json:"auto_hide_immune"`
+	ModerationSource string      `gorm:"size:32;not null;default:''" json:"moderation_source,omitempty"`
+	ModerationReason string      `gorm:"size:255;not null;default:''" json:"moderation_reason,omitempty"`
+	AutoHiddenAt     *time.Time  `json:"auto_hidden_at,omitempty"`
+	HiddenBy         *uint       `json:"hidden_by,omitempty"`
+	CreatedAt        time.Time   `gorm:"index" json:"created_at"`
+	UpdatedAt        time.Time   `json:"updated_at"`
+}
+
+// ModerationLog records hide, restore, and delete operations for auditability.
+type ModerationLog struct {
+	ID             uint      `gorm:"primaryKey" json:"id"`
+	TargetType     string    `gorm:"index;size:24;not null" json:"target_type"`
+	TargetID       uint      `gorm:"index;not null" json:"target_id"`
+	TargetSnapshot string    `gorm:"size:255;not null;default:''" json:"target_snapshot"`
+	Action         string    `gorm:"index;size:24;not null" json:"action"`
+	OperatorID     *uint     `gorm:"index" json:"operator_id,omitempty"`
+	OperatorName   string    `gorm:"size:64;not null;default:''" json:"operator_name"`
+	Source         string    `gorm:"size:32;not null;default:''" json:"source"`
+	Reason         string    `gorm:"size:255;not null;default:''" json:"reason"`
+	CreatedAt      time.Time `gorm:"index" json:"created_at"`
 }

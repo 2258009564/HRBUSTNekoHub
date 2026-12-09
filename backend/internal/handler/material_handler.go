@@ -35,6 +35,12 @@ var previewContentTypes = map[string]string{
 	"jpeg": "image/jpeg",
 	"md":   "text/plain; charset=utf-8",
 	"txt":  "text/plain; charset=utf-8",
+	"doc":  "application/msword",
+	"docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+	"ppt":  "application/vnd.ms-powerpoint",
+	"pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+	"xls":  "application/vnd.ms-excel",
+	"xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
 }
 
 func isValidSHA256(hash string) bool {
@@ -99,19 +105,21 @@ func escapeLike(q string) string {
 }
 
 type MaterialHandler struct {
-	db      *gorm.DB
-	cfg     *config.Config
-	s3Pool  *s3util.Pool
-	limiter *downloadLimiter
-	modSvc  *moderation.Service
+	db             *gorm.DB
+	cfg            *config.Config
+	s3Pool         *s3util.Pool
+	limiter        *downloadLimiter
+	previewLimiter *downloadLimiter
+	modSvc         *moderation.Service
 }
 
 func NewMaterialHandler(db *gorm.DB, cfg *config.Config, pool *s3util.Pool) *MaterialHandler {
 	return &MaterialHandler{
-		db:      db,
-		cfg:     cfg,
-		s3Pool:  pool,
-		limiter: newDownloadLimiter(time.Now),
+		db:             db,
+		cfg:            cfg,
+		s3Pool:         pool,
+		limiter:        newDownloadLimiter(time.Now),
+		previewLimiter: newDownloadLimiter(time.Now),
 	}
 }
 
@@ -237,12 +245,20 @@ type materialPublicDTO struct {
 	FavoriteCount     int64                   `json:"favorite_count"`
 	CommentCount      int64                   `json:"comment_count"`
 	ShareCount        int64                   `json:"share_count"`
-	IsFeatured        bool                    `json:"is_featured"`
-	FeaturedAt        *time.Time              `json:"featured_at,omitempty"`
-	LikedByMe         bool                    `json:"liked_by_me"`
-	FavoritedByMe     bool                    `json:"favorited_by_me"`
-	Status            string                  `json:"status"`
-	CreatedAt         time.Time               `json:"created_at"`
+	IsFeatured            bool       `json:"is_featured"`
+	FeaturedAt            *time.Time `json:"featured_at,omitempty"`
+	IsOutdated            bool       `json:"is_outdated"`
+	OutdatedReason        string     `json:"outdated_reason,omitempty"`
+	OutdatedAt            *time.Time `json:"outdated_at,omitempty"`
+	OutdatedBy            *uint      `json:"outdated_by,omitempty"`
+	OutdatedFeedbackCount int64      `json:"outdated_feedback_count"`
+	OutdatedFeedbackByMe  bool       `json:"outdated_feedback_by_me"`
+	HiddenReason          string     `json:"hidden_reason,omitempty"`
+	HiddenAt              *time.Time `json:"hidden_at,omitempty"`
+	LikedByMe             bool       `json:"liked_by_me"`
+	FavoritedByMe         bool       `json:"favorited_by_me"`
+	Status                string     `json:"status"`
+	CreatedAt             time.Time  `json:"created_at"`
 }
 
 func toMaterialPublicDTO(m *model.Material) materialPublicDTO {
@@ -282,10 +298,17 @@ func toMaterialPublicDTO(m *model.Material) materialPublicDTO {
 		FavoriteCount:     m.FavoriteCount,
 		CommentCount:      m.CommentCount,
 		ShareCount:        m.ShareCount,
-		IsFeatured:        m.IsFeatured,
-		FeaturedAt:        m.FeaturedAt,
-		Status:            m.Status,
-		CreatedAt:         m.CreatedAt,
+		IsFeatured:            m.IsFeatured,
+		FeaturedAt:            m.FeaturedAt,
+		IsOutdated:            m.IsOutdated,
+		OutdatedReason:        m.OutdatedReason,
+		OutdatedAt:            m.OutdatedAt,
+		OutdatedBy:            m.OutdatedBy,
+		OutdatedFeedbackCount: m.OutdatedFeedbackCount,
+		HiddenReason:          m.HiddenReason,
+		HiddenAt:              m.HiddenAt,
+		Status:                m.Status,
+		CreatedAt:             m.CreatedAt,
 	}
 }
 
@@ -305,7 +328,7 @@ func (h *MaterialHandler) attachCollections(items []materialPublicDTO) {
 	if err := h.db.Table("collection_items ci").
 		Select("ci.material_id AS material_id, c.id AS collection_id, c.title AS title").
 		Joins("JOIN collections c ON c.id = ci.collection_id").
-		Where("ci.material_id IN ?", ids).
+		Where("ci.material_id IN ? AND (c.status = ? OR c.status = '')", ids, model.CollectionStatusActive).
 		Order("ci.created_at ASC, c.id ASC").
 		Scan(&rows).Error; err != nil {
 		return
@@ -357,9 +380,19 @@ func (h *MaterialHandler) attachUserStates(c *gin.Context, items []materialPubli
 		favSet[f.MaterialID] = true
 	}
 
+	outdatedFbSet := make(map[uint]bool)
+	if h.db.Migrator().HasTable(&model.MaterialOutdatedFeedback{}) {
+		var fbs []model.MaterialOutdatedFeedback
+		_ = h.db.Where("user_id = ? AND material_id IN ? AND status = ?", user.ID, ids, model.OutdatedFeedbackPending).Find(&fbs).Error
+		for _, fb := range fbs {
+			outdatedFbSet[fb.MaterialID] = true
+		}
+	}
+
 	for i := range items {
 		items[i].LikedByMe = likedSet[items[i].ID]
 		items[i].FavoritedByMe = favSet[items[i].ID]
+		items[i].OutdatedFeedbackByMe = outdatedFbSet[items[i].ID]
 	}
 }
 
@@ -385,6 +418,7 @@ func (h *MaterialHandler) List(c *gin.Context) {
 	tag := strings.TrimSpace(c.Query("tag"))
 	semester := strings.TrimSpace(c.Query("semester"))
 	featured := strings.TrimSpace(c.Query("featured"))
+	outdated := strings.TrimSpace(c.Query("outdated"))
 	sortBy := strings.TrimSpace(c.Query("sort"))
 	q := strings.TrimSpace(c.Query("q"))
 
@@ -395,7 +429,8 @@ func (h *MaterialHandler) List(c *gin.Context) {
 	if collectionIDStr != "" {
 		if cid, err := strconv.ParseUint(collectionIDStr, 10, 64); err == nil && cid > 0 {
 			query = query.Joins("JOIN collection_items ci ON ci.material_id = materials.id").
-				Where("ci.collection_id = ?", cid)
+				Joins("JOIN collections col_filter ON col_filter.id = ci.collection_id").
+				Where("ci.collection_id = ? AND (col_filter.status = ? OR col_filter.status = '')", cid, model.CollectionStatusActive)
 		}
 	}
 
@@ -434,6 +469,12 @@ func (h *MaterialHandler) List(c *gin.Context) {
 	}
 	if featured == "1" || strings.EqualFold(featured, "true") {
 		query = query.Where("materials.is_featured = ?", true)
+	}
+	switch strings.ToLower(outdated) {
+	case "1", "true", "only":
+		query = query.Where("materials.is_outdated = ?", true)
+	case "0", "false", "exclude":
+		query = query.Where("materials.is_outdated = ?", false)
 	}
 	if q != "" {
 		like := "%" + escapeLike(q) + "%"
@@ -842,14 +883,17 @@ func softDeleteMaterial(ctx context.Context, db *gorm.DB, pool *s3util.Pool, mat
 
 	now := time.Now()
 	return db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		wasActive := mat.Status == model.MaterialStatusActive
+		wasOccupied := mat.Status == model.MaterialStatusActive || mat.Status == model.MaterialStatusHidden
 		res := tx.Model(&model.Material{}).
 			Where("id = ? AND status != ?", mat.ID, model.MaterialStatusDeleted).
 			Updates(map[string]any{
-				"status":      model.MaterialStatusDeleted,
-				"is_featured": false,
-				"featured_at": nil,
-				"featured_by": nil,
+				"status":        model.MaterialStatusDeleted,
+				"is_featured":   false,
+				"featured_at":   nil,
+				"featured_by":   nil,
+				"hidden_reason": "",
+				"hidden_at":     nil,
+				"hidden_by":     nil,
 			})
 		if res.Error != nil {
 			return res.Error
@@ -857,7 +901,7 @@ func softDeleteMaterial(ctx context.Context, db *gorm.DB, pool *s3util.Pool, mat
 		if res.RowsAffected == 0 {
 			return nil
 		}
-		if wasActive && mat.BucketID != "" && mat.FileSize > 0 {
+		if wasOccupied && mat.BucketID != "" && mat.FileSize > 0 {
 			if err := tx.Model(&model.StorageBucket{}).
 				Where("id = ?", mat.BucketID).
 				Update("used_bytes", gorm.Expr("CASE WHEN used_bytes > ? THEN used_bytes - ? ELSE 0 END", mat.FileSize, mat.FileSize)).Error; err != nil {
@@ -879,7 +923,7 @@ func softDeleteMaterial(ctx context.Context, db *gorm.DB, pool *s3util.Pool, mat
 			}).Error; err != nil {
 			return err
 		}
-		return tx.Model(&model.Report{}).
+		if err := tx.Model(&model.Report{}).
 			Where("material_id = ? AND target_type = ? AND status = ?", mat.ID, model.ReportTargetComment, model.ReportStatusPending).
 			Updates(map[string]any{
 				"status":        model.ReportStatusResolvedDeleted,
@@ -888,7 +932,18 @@ func softDeleteMaterial(ctx context.Context, db *gorm.DB, pool *s3util.Pool, mat
 				"admin_note":    "所属资料已被删除，评论举报同步关闭",
 				"appeal_status": gorm.Expr("CASE WHEN appeal_status = ? THEN ? ELSE appeal_status END", model.AppealStatusPending, model.AppealStatusRejected),
 				"appeal_note":   gorm.Expr("CASE WHEN appeal_status = ? THEN ? ELSE appeal_note END", model.AppealStatusPending, "所属资料已被删除，申诉同步关闭"),
-			}).Error
+			}).Error; err != nil {
+			return err
+		}
+		var opName string
+		if handledBy > 0 {
+			_ = tx.Model(&model.User{}).Where("id = ?", handledBy).Pluck("nickname", &opName).Error
+		}
+		var opPtr *uint
+		if handledBy > 0 {
+			opPtr = &handledBy
+		}
+		return moderation.RecordModerationLogTx(tx, model.ModerationTargetMaterial, mat.ID, mat.Title, model.ModerationActionDelete, opPtr, opName, model.ModerationSourceAdminManual, reportNote)
 	})
 }
 
@@ -1036,8 +1091,8 @@ func (h *MaterialHandler) Preview(c *gin.Context) {
 	}
 
 	user := middleware.CurrentUser(c)
-	if user != nil && h.limiter != nil {
-		if ok, reason := h.limiter.allow(user.ID, id); !ok {
+	if user != nil && h.previewLimiter != nil {
+		if ok, reason := h.previewLimiter.allow(user.ID, id); !ok {
 			c.JSON(http.StatusTooManyRequests, gin.H{"error": reason})
 			return
 		}
