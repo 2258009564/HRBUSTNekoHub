@@ -981,6 +981,7 @@ onUnmounted(() => {
                 size="xs"
                 icon="dynamic_feed"
                 aria-label="校园动态"
+                :class="inBetterHRBUSTAndroid ? '!h-7 !w-7' : ''"
                 @click="router.push('/dynamics')"
               />
             </MTooltip>
