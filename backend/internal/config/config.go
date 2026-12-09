@@ -61,6 +61,8 @@ type Config struct {
 
 	BetterHRBUSTPublicKey   string
 	BetterHRBUSTExpectedAud string
+
+	MCPEnabled bool
 }
 
 // Load reads configuration from environment variables with sensible defaults.
@@ -134,6 +136,7 @@ func Load() (*Config, error) {
 		ModerationThinkDisabled:  modDisableThink,
 		BetterHRBUSTPublicKey:    strings.TrimSpace(os.Getenv("BETTERHRBUST_SSO_PUBLIC_KEY")),
 		BetterHRBUSTExpectedAud:  strings.TrimSpace(getEnv("BETTERHRBUST_SSO_AUDIENCE", "hrbust-nekohub")),
+		MCPEnabled:               getEnvBool("MCP_ENABLED", true),
 	}
 
 	seeds, err := parseBucketSeeds()

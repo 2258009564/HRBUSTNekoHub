@@ -5,6 +5,10 @@ description: 当用户要求把本机或指定目录的学习资料按内容分�
 
 # 在 HRBUSTNekoHub 发布学习资料
 
+> **接入提示**：站点现已提供远程 MCP（`/api/mcp`）与完整 Agent 接入指南（`/agent.txt`，支持登录、搜索、下载、预览与上传）。
+> 若当前 Agent 环境支持 MCP，请优先连接 `/api/mcp` 并使用 MCP 工具（`auth_login`、`list_majors`、`list_courses`、`list_major_collections`、`create_major_collection`、`get_upload_limits`、`check_duplicate_material`、`presign_upload`、`confirm_upload`、`list_my_materials`、`update_my_material`、`delete_my_material`）完成上传闭环；
+> 当无法使用 MCP 或 `/api/mcp` 返回不可用时，请直接降级使用本文下方「提交接口」中的普通网页 REST 接口。
+
 ## 确定来源与发布范围
 
 1. 使用用户指定的本地文件或目录。未指定目录时，在当前学习项目及可访问的用户文档、桌面、下载等常用目录内按课程或专业专题关键词定位候选资料。先看目录和文件名，再读取相关候选。跳过系统目录、隐藏目录、账号资料目录、网络盘、其他用户目录与符号链接。若 Agent 无法访问本机文件，请用户提供目录访问权限或附上资料。
