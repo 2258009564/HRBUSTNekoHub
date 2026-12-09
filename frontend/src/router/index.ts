@@ -26,6 +26,12 @@ const router = createRouter({
       meta: { title: '个人空间' },
     },
     {
+      path: '/users/:id',
+      name: 'user-space',
+      component: () => import('../views/UserSpaceView.vue'),
+      meta: { title: '用户空间' },
+    },
+    {
       path: '/profile',
       name: 'profile',
       component: () => import('../views/ProfileView.vue'),

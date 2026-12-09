@@ -19,6 +19,7 @@ import {
   MSegmentedButton,
   MSelect,
   MStatusPill,
+  MSwitch,
   MTag,
   MTextarea,
   MTextField,
@@ -48,13 +49,14 @@ const catalog = useCatalogStore()
 const snackbar = useSnackbar()
 
 const myStats = ref<UserStats | null>(null)
-type ProfileSection = 'overview' | 'verify' | 'profile' | 'appeals' | 'security' | 'about'
+type ProfileSection = 'overview' | 'verify' | 'profile' | 'privacy' | 'appeals' | 'security' | 'about'
 
 function parseInitialSection(): ProfileSection {
   const s = route.query.tab
   if (
     s === 'verify' ||
     s === 'profile' ||
+    s === 'privacy' ||
     s === 'appeals' ||
     s === 'security' ||
     s === 'about' ||
@@ -121,6 +123,7 @@ const navSections = computed(() => [
     badge: auth.user && !auth.user.is_verified ? '待认证' : undefined,
   },
   { id: 'profile' as const, label: '个人资料设置', icon: 'edit' },
+  { id: 'privacy' as const, label: '空间隐私设置', icon: 'shield_person' },
   {
     id: 'appeals' as const,
     label: '被举报申诉',
@@ -138,6 +141,49 @@ const editMajorId = ref<number | null>(null)
 const editGrade = ref<number>(1)
 const savingProfile = ref(false)
 const profileError = ref('')
+
+// 空间隐私设置状态
+const allowSpaceView = ref(auth.user?.allow_space_view ?? true)
+const showLikes = ref(auth.user?.show_likes ?? false)
+const showFavorites = ref(auth.user?.show_favorites ?? false)
+const savingPrivacy = ref(false)
+
+watch(
+  () => auth.user,
+  (u) => {
+    if (!u) return
+    allowSpaceView.value = u.allow_space_view ?? true
+    showLikes.value = u.show_likes ?? false
+    showFavorites.value = u.show_favorites ?? false
+  },
+  { immediate: true },
+)
+
+async function saveSpacePrivacy(patch: {
+  allow_space_view?: boolean
+  show_likes?: boolean
+  show_favorites?: boolean
+}) {
+  if (savingPrivacy.value) return
+  savingPrivacy.value = true
+  try {
+    const res = await apiRequest<{ message: string; user: User }>('/api/auth/space-privacy', {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    })
+    auth.user = res.user
+    snackbar.show(res.message || '空间隐私设置已保存')
+  } catch (e) {
+    if (auth.user) {
+      allowSpaceView.value = auth.user.allow_space_view ?? true
+      showLikes.value = auth.user.show_likes ?? false
+      showFavorites.value = auth.user.show_favorites ?? false
+    }
+    snackbar.error((e as Error).message || '保存空间隐私设置失败')
+  } finally {
+    savingPrivacy.value = false
+  }
+}
 
 // 头像上传与裁剪状态
 const avatarInput = ref<HTMLInputElement | null>(null)
@@ -893,6 +939,93 @@ onMounted(async () => {
               </MButton>
             </div>
           </form>
+        </MCard>
+
+        <!-- 3.5 空间隐私设置 -->
+        <MCard v-else-if="activeSection === 'privacy'" variant="outlined" padding="lg" class="space-y-5">
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 class="typescale-title-lg font-medium text-on-surface">个人空间隐私设置</h2>
+              <p class="mt-0.5 typescale-body-sm text-on-surface-variant">
+                控制其他用户能否访问你的对外个人主页，以及是否公开点赞与收藏记录
+              </p>
+            </div>
+            <MButton
+              v-if="auth.user"
+              variant="tonal"
+              size="s"
+              icon="open_in_new"
+              @click="router.push(`/users/${auth.user.id}`)"
+            >
+              预览对外主页
+            </MButton>
+          </div>
+
+          <div class="divide-y divide-outline-variant/40 rounded-2xl border border-outline-variant/50 bg-surface-container-low/40">
+            <div class="flex items-center justify-between gap-4 px-5 py-4">
+              <div class="min-w-0 space-y-1">
+                <p class="typescale-title-sm font-medium text-on-surface">允许他人查看我的个人主页</p>
+                <p class="typescale-body-sm text-on-surface-variant">
+                  关闭后，其他用户点击你的头像或昵称时将被拦截，完全无法进入你的对外个人主页
+                </p>
+              </div>
+              <MSwitch
+                :model-value="allowSpaceView"
+                :disabled="savingPrivacy"
+                label="允许他人查看我的个人主页"
+                @update:model-value="
+                  (v) => {
+                    allowSpaceView = v
+                    saveSpacePrivacy({ allow_space_view: v })
+                  }
+                "
+              />
+            </div>
+
+            <div class="flex items-center justify-between gap-4 px-5 py-4">
+              <div class="min-w-0 space-y-1">
+                <p class="typescale-title-sm font-medium text-on-surface">公开我的点赞记录（资料与评论）</p>
+                <p class="typescale-body-sm text-on-surface-variant">
+                  默认仅自己可见；开启后，访问你主页的用户可查看你点赞过的资料与评论
+                </p>
+              </div>
+              <MSwitch
+                :model-value="showLikes"
+                :disabled="savingPrivacy"
+                label="公开我的点赞记录"
+                @update:model-value="
+                  (v) => {
+                    showLikes = v
+                    saveSpacePrivacy({ show_likes: v })
+                  }
+                "
+              />
+            </div>
+
+            <div class="flex items-center justify-between gap-4 px-5 py-4">
+              <div class="min-w-0 space-y-1">
+                <p class="typescale-title-sm font-medium text-on-surface">公开我的收藏记录（资料与评论）</p>
+                <p class="typescale-body-sm text-on-surface-variant">
+                  默认仅自己可见；开启后，访问你主页的用户可查看你收藏过的资料与评论
+                </p>
+              </div>
+              <MSwitch
+                :model-value="showFavorites"
+                :disabled="savingPrivacy"
+                label="公开我的收藏记录"
+                @update:model-value="
+                  (v) => {
+                    showFavorites = v
+                    saveSpacePrivacy({ show_favorites: v })
+                  }
+                "
+              />
+            </div>
+          </div>
+
+          <MBanner v-if="!allowSpaceView" tone="warning" title="对外主页访问已关闭">
+            当前除你自己外，任何用户都无法访问你的个人主页；你仍可在「个人空间」中管理自己的上传与合集。
+          </MBanner>
         </MCard>
 
         <!-- 4. 被举报申诉（资料 + 评论） -->

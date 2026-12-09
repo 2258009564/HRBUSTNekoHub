@@ -42,6 +42,7 @@ func main() {
 		&model.AIPricingSetting{},
 		&model.Collection{},
 		&model.CollectionItem{},
+		&model.UserFollow{},
 	); err != nil {
 		log.Fatalf("auto migrate failed: %v", err)
 	}

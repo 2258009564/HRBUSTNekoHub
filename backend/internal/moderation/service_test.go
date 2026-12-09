@@ -181,3 +181,73 @@ func TestUsageLoggingAndReportReview(t *testing.T) {
 		t.Fatalf("unexpected usage log: %+v", usage)
 	}
 }
+
+func TestEvaluateBeforeCreateTimeoutRequiresResend(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(400 * time.Millisecond)
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []map[string]any{
+				{"message": map[string]any{"content": `{"flagged":false,"reason":""}`}},
+			},
+		})
+	}))
+	defer srv.Close()
+
+	svc := NewService(nil, Config{
+		Enabled: true,
+		BaseURL: srv.URL + "/v1",
+		APIKey:  "test-key",
+		Model:   "xing4.1-preview",
+		Timeout: 100 * time.Millisecond,
+	})
+
+	out := svc.EvaluateBeforeCreate(context.Background(), "正常评论")
+	if out.Decision != DecisionRetry {
+		t.Fatalf("expected DecisionRetry on moderation timeout, got %+v", out)
+	}
+	if out.Reason == "" {
+		t.Fatalf("expected a retry reason")
+	}
+}
+
+func TestDisableThinkingRequestField(t *testing.T) {
+	var gotBody map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewDecoder(r.Body).Decode(&gotBody)
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []map[string]any{
+				{"message": map[string]any{"content": `{"flagged":false,"reason":""}`}},
+			},
+		})
+	}))
+	defer srv.Close()
+
+	newSvc := func(disable bool) *Service {
+		return NewService(nil, Config{
+			Enabled:         true,
+			BaseURL:         srv.URL + "/v1",
+			APIKey:          "test-key",
+			Model:           "xing4.1-preview",
+			Timeout:         2 * time.Second,
+			DisableThinking: disable,
+		})
+	}
+
+	if _, err := newSvc(true).Evaluate(context.Background(), "正常评论"); err != nil {
+		t.Fatalf("Evaluate failed: %v", err)
+	}
+	thinking, ok := gotBody["thinking"].(map[string]any)
+	if !ok || thinking["type"] != "disabled" {
+		t.Fatalf("expected thinking.type=disabled in request body, got %+v", gotBody["thinking"])
+	}
+
+	gotBody = nil
+	if _, err := newSvc(false).Evaluate(context.Background(), "正常评论"); err != nil {
+		t.Fatalf("Evaluate failed: %v", err)
+	}
+	if _, exists := gotBody["thinking"]; exists {
+		t.Fatalf("expected thinking field omitted when disabled, got %+v", gotBody["thinking"])
+	}
+}

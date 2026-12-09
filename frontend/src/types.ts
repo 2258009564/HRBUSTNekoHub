@@ -32,6 +32,9 @@ export interface User {
   privacy_agreed_at?: string | null
   privacy_policy_required_version?: string
   needs_privacy_consent?: boolean
+  allow_space_view?: boolean
+  show_likes?: boolean
+  show_favorites?: boolean
   created_at: string
 }
 
@@ -178,8 +181,12 @@ export interface FavoriteCommentItem {
   id: number
   material_id: number
   material_title: string
+  user_id?: number
   user_nickname: string
+  user_avatar_url?: string
   user_badge: string
+  user_badge_kind?: BadgeKind
+  user_role?: 'user' | 'admin'
   content: string
   status?: 'active' | 'hidden' | 'deleted'
   moderation_reason?: string
@@ -226,4 +233,53 @@ export interface UserStats {
     label: string
     hint: string
   }
+}
+
+export interface PublicUserProfile {
+  id: number
+  nickname: string
+  major_id?: number | null
+  college?: string
+  major_name?: string
+  grade?: number
+  role: 'user' | 'admin'
+  is_verified: boolean
+  is_featured_author?: boolean
+  is_banned: boolean
+  badge?: BadgeKind
+  badge_label: string
+  avatar_url?: string
+  created_at: string
+}
+
+export interface SpacePrivacySettings {
+  allow_space_view: boolean
+  show_likes: boolean
+  show_favorites: boolean
+}
+
+export interface PublicUserSpaceData {
+  user: PublicUserProfile
+  stats: {
+    upload_count: number
+    collection_count: number
+    follower_count: number
+    following_count: number
+    total_downloads: number
+    total_likes: number
+    badge: {
+      level: string
+      label: string
+      hint: string
+    }
+  }
+  privacy: SpacePrivacySettings
+  is_self: boolean
+  is_following: boolean
+}
+
+export interface UserFollowItem extends PublicUserProfile {
+  followed_at: string
+  is_following: boolean
+  is_self?: boolean
 }

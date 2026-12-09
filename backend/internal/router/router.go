@@ -29,13 +29,15 @@ func New(db *gorm.DB, cfg *config.Config, m *mailer.Mailer, pool *s3util.Pool) *
 	verifySvc := verification.NewService(db, cfg.StudentIDHashSalt, mailSender)
 	verifySvc.ConfigureSSO(cfg.BetterHRBUSTPublicKey, cfg.BetterHRBUSTExpectedAud)
 	modSvc := moderation.NewService(db, moderation.Config{
-		Enabled: cfg.ModerationAPIEnabled,
-		BaseURL: cfg.ModerationAPIBaseURL,
-		APIKey:  cfg.ModerationAPIKey,
-		Model:   cfg.ModerationAPIModel,
+		Enabled:         cfg.ModerationAPIEnabled,
+		BaseURL:         cfg.ModerationAPIBaseURL,
+		APIKey:          cfg.ModerationAPIKey,
+		Model:           cfg.ModerationAPIModel,
+		DisableThinking: cfg.ModerationThinkDisabled,
 	})
 	if modSvc.IsEnabled() {
-		log.Printf("AI moderation enabled (model=%s, base_url=%s)", cfg.ModerationAPIModel, cfg.ModerationAPIBaseURL)
+		log.Printf("AI moderation enabled (model=%s, base_url=%s, disable_thinking=%v)",
+			cfg.ModerationAPIModel, cfg.ModerationAPIBaseURL, cfg.ModerationThinkDisabled)
 	} else {
 		log.Printf("AI moderation disabled (MODERATION_API_ENABLED=%v, base_url_set=%v, api_key_set=%v)",
 			cfg.ModerationAPIEnabled, cfg.ModerationAPIBaseURL != "", cfg.ModerationAPIKey != "")
@@ -46,6 +48,7 @@ func New(db *gorm.DB, cfg *config.Config, m *mailer.Mailer, pool *s3util.Pool) *
 	catalogH := handler.NewCatalogHandler(db)
 	matH := handler.NewMaterialHandler(db, cfg, pool).WithModeration(modSvc)
 	colH := handler.NewCollectionHandler(db, matH)
+	userSpaceH := handler.NewUserSpaceHandler(db, matH)
 	cmtH := handler.NewCommentHandler(db).WithModeration(modSvc, cfg.CommentAutoHideThreshold)
 	appealH := handler.NewAppealHandler(db)
 	adminH := handler.NewAdminHandler(db, pool, verifySvc)
@@ -70,6 +73,13 @@ func New(db *gorm.DB, cfg *config.Config, m *mailer.Mailer, pool *s3util.Pool) *
 			publicWithUser.GET("/materials/:id/comments", cmtH.ListByMaterial)
 			publicWithUser.GET("/comments/:id/replies", cmtH.ListReplies)
 			publicWithUser.POST("/comments/:id/share", cmtH.Share)
+			publicWithUser.GET("/users/:id/space", userSpaceH.GetSpace)
+			publicWithUser.GET("/users/:id/materials", userSpaceH.ListMaterials)
+			publicWithUser.GET("/users/:id/collections", userSpaceH.ListCollections)
+			publicWithUser.GET("/users/:id/likes", userSpaceH.ListLikes)
+			publicWithUser.GET("/users/:id/favorites", userSpaceH.ListFavorites)
+			publicWithUser.GET("/users/:id/following", userSpaceH.ListFollowing)
+			publicWithUser.GET("/users/:id/followers", userSpaceH.ListFollowers)
 		}
 
 		// Auth
@@ -89,6 +99,7 @@ func New(db *gorm.DB, cfg *config.Config, m *mailer.Mailer, pool *s3util.Pool) *
 			authed.GET("/auth/me", authH.Me)
 			authed.POST("/auth/privacy/agree", authH.AgreePrivacy)
 			authed.PATCH("/auth/profile", authH.UpdateProfile)
+			authed.PATCH("/auth/space-privacy", authH.UpdateSpacePrivacy)
 			authed.POST("/auth/password/change", authH.ChangePassword)
 			authed.POST("/auth/avatar/presign", authH.PresignAvatarUpload)
 			authed.POST("/auth/avatar/confirm", authH.ConfirmAvatarUpload)
@@ -116,6 +127,7 @@ func New(db *gorm.DB, cfg *config.Config, m *mailer.Mailer, pool *s3util.Pool) *
 			authed.POST("/materials/:id/like", matH.ToggleLike)
 			authed.POST("/materials/:id/favorite", matH.ToggleFavorite)
 			authed.POST("/materials/:id/report", matH.Report)
+			authed.POST("/users/:id/follow", userSpaceH.ToggleFollow)
 			authed.POST("/comments/:id/like", cmtH.ToggleLike)
 			authed.POST("/comments/:id/favorite", cmtH.ToggleFavorite)
 			authed.POST("/comments/:id/report", cmtH.Report)

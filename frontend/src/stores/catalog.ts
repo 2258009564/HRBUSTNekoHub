@@ -1,7 +1,22 @@
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
 import { apiRequest } from '../api/client'
-import type { CommentItem, Major, Material } from '../types'
+import type { BadgeKind, CommentItem, Major, Material } from '../types'
+
+export interface ViewingSpaceState {
+  userId: number
+  nickname: string
+  avatarUrl?: string
+  badge?: BadgeKind
+  badgeLabel: string
+  role?: 'user' | 'admin'
+  majorName?: string
+  isSelf: boolean
+  isFollowing: boolean
+  followBusy: boolean
+  onToggleFollow?: () => void
+  onShareSpace?: () => void
+}
 
 /**
  * 共享专业目录与侧栏/上传浮层状态：
@@ -40,6 +55,7 @@ export const useCatalogStore = defineStore('catalog', () => {
   })
   const shareCommentTarget = ref<CommentItem | null>(null)
   const shareCommentSeq = ref(0)
+  const viewingSpace = ref<ViewingSpaceState | null>(null)
 
   let pendingLoad: Promise<void> | null = null
 
@@ -179,6 +195,7 @@ export const useCatalogStore = defineStore('catalog', () => {
     lastCommentDelta,
     shareCommentTarget,
     shareCommentSeq,
+    viewingSpace,
     loadMajors,
     addMajor,
     toggleCollege,

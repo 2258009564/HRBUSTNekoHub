@@ -5,10 +5,12 @@ import (
 	"fmt"
 	"hrbust-nekohub/internal/middleware"
 	"hrbust-nekohub/internal/model"
+	"hrbust-nekohub/internal/moderation"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
@@ -324,5 +326,67 @@ func TestVerifiedCommentPermissionAndAutoHideImmuneFlow(t *testing.T) {
 	db.First(&cmt, cmt.ID)
 	if cmt.Status != model.CommentStatusActive {
 		t.Fatalf("expected immune comment to stay active on re-report, got %s", cmt.Status)
+	}
+}
+
+func TestCommentCreateRequiresResendWhenModerationTimesOut(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AutoMigrate(&model.User{}, &model.Major{}, &model.Material{}, &model.Comment{}); err != nil {
+		t.Fatal(err)
+	}
+	major := model.Major{College: "计算机学院", Code: "080901", Name: "计算机科学与技术"}
+	db.Create(&major)
+	user := model.User{Email: "u@test.com", PasswordHash: "x", Nickname: "作者", Role: model.RoleUser}
+	db.Create(&user)
+	mat := model.Material{
+		Title: "测试资料", MajorID: major.ID, CourseName: "高数", Grade: 1,
+		FileName: "a.pdf", FileSize: 100, FileExt: "pdf", BucketID: "r2", StorageKey: "k",
+		UploaderID: user.ID, Status: model.MaterialStatusActive,
+	}
+	db.Create(&mat)
+
+	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(400 * time.Millisecond)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"{\"flagged\":false,\"reason\":\"\"}"}}]}`))
+	}))
+	defer slow.Close()
+
+	svc := moderation.NewService(nil, moderation.Config{
+		Enabled: true,
+		BaseURL: slow.URL + "/v1",
+		APIKey:  "test-key",
+		Model:   "xing4.1-preview",
+		Timeout: 80 * time.Millisecond,
+	})
+
+	h := NewCommentHandler(db).WithModeration(svc, 3)
+	r := gin.New()
+	r.Use(func(c *gin.Context) {
+		c.Set(middleware.ContextUserKey, &user)
+		c.Next()
+	})
+	r.POST("/materials/:id/comments", h.Create)
+
+	req := httptest.NewRequest(http.MethodPost, fmt.Sprintf("/materials/%d/comments", mat.ID),
+		bytes.NewBufferString(`{"content":"正常评论，应该被审核"}`))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+
+	if w.Code != http.StatusServiceUnavailable {
+		t.Fatalf("status = %d, want 503 (body=%s)", w.Code, w.Body.String())
+	}
+	if !strings.Contains(w.Body.String(), "重新发送") {
+		t.Fatalf("expected resend hint in error, got %s", w.Body.String())
+	}
+
+	var count int64
+	db.Model(&model.Comment{}).Where("material_id = ?", mat.ID).Count(&count)
+	if count != 0 {
+		t.Fatalf("expected no comment persisted on moderation timeout, got %d", count)
 	}
 }

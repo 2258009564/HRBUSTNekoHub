@@ -21,6 +21,7 @@ import {
   MSegmentedButton,
   MSelect,
   MSnackbarHost,
+  MStatusPill,
   MThemeToggle,
   MTooltip,
   MTopAppBar,
@@ -41,6 +42,7 @@ const route = useRoute()
 const showSidebar = computed(() => route.name === 'home')
 const isProfile = computed(() => route.name === 'profile')
 const isSpace = computed(() => route.name === 'space')
+const isUserSpace = computed(() => route.name === 'user-space')
 const isPreview = computed(() => Boolean(catalog.previewMaterial))
 const previewTitle = computed(() => catalog.previewMaterial?.file_name || '文件预览')
 const previewExtLabel = computed(() =>
@@ -278,6 +280,10 @@ function handleBackFromHeader() {
     catalog.closePreview(true)
     return
   }
+  if (isUserSpace.value && window.history.length > 1) {
+    router.back()
+    return
+  }
   router.push('/')
 }
 
@@ -431,19 +437,27 @@ onUnmounted(() => {
         <MTopAppBar full-width translucent :sticky="false">
         <template #leading>
           <Transition name="topbar-swap" mode="out-in">
-            <!-- 设置 / 个人空间 / 文件预览顶栏左侧：返回按钮 + 页面标题 -->
-            <div v-if="isProfile || isSpace || isPreview" key="subpage-or-preview" class="flex min-w-0 items-center gap-2">
+            <!-- 设置 / 个人空间 / 他人主页 / 文件预览顶栏左侧：返回按钮 + 页面标题 -->
+            <div v-if="isProfile || isSpace || isUserSpace || isPreview" key="subpage-or-preview" class="flex min-w-0 items-center gap-2">
               <MButton
                 variant="tonal"
                 size="s"
                 icon="arrow_back"
                 @click="handleBackFromHeader"
               >
-                <span class="hidden sm:inline">{{ isPreview ? '返回' : '返回资料目录' }}</span>
+                <span class="hidden sm:inline">{{ isPreview || isUserSpace ? '返回' : '返回资料目录' }}</span>
                 <span class="sm:hidden">返回</span>
               </MButton>
               <h1 class="truncate typescale-title-md font-medium text-on-surface sm:typescale-title-lg">
-                {{ isPreview ? previewTitle : isSpace ? '个人空间' : '设置' }}
+                {{
+                  isPreview
+                    ? previewTitle
+                    : isSpace
+                      ? '个人空间'
+                      : isUserSpace
+                        ? (catalog.viewingSpace ? `${catalog.viewingSpace.nickname} 的空间` : '用户空间')
+                        : '设置'
+                }}
               </h1>
               <MTooltip
                 v-if="isPreview && catalog.previewMaterial"
@@ -621,6 +635,36 @@ onUnmounted(() => {
           </Transition>
         </template>
 
+        <!-- 对外个人空间顶栏中间区：固定用户信息胶囊（不随下方标签切换） -->
+        <template v-else-if="isUserSpace" #title>
+          <div
+            v-if="catalog.viewingSpace"
+            class="mx-auto hidden min-w-0 items-center gap-2 rounded-full border border-outline-variant/50 bg-surface-container/80 px-3 py-1 lg:inline-flex"
+          >
+            <MAvatar
+              :src="resolveApiUrl(catalog.viewingSpace.avatarUrl)"
+              :name="catalog.viewingSpace.nickname"
+              size="s"
+              class="!h-6 !w-6 !typescale-label-sm"
+            />
+            <span class="max-w-36 truncate typescale-label-lg font-medium text-on-surface">
+              {{ catalog.viewingSpace.nickname }}
+            </span>
+            <MStatusPill
+              icon-only
+              :badge="catalog.viewingSpace.badge"
+              :label="catalog.viewingSpace.badgeLabel"
+              :role="catalog.viewingSpace.role"
+            />
+            <span
+              v-if="catalog.viewingSpace.majorName"
+              class="max-w-40 truncate rounded-full bg-secondary-container/70 px-2 py-0.5 typescale-label-sm text-on-secondary-container"
+            >
+              {{ catalog.viewingSpace.majorName }}
+            </span>
+          </div>
+        </template>
+
         <!-- 移动端首页顶栏第二行：标题计数 + 搜索框 + 筛选按钮 -->
         <template v-if="showSidebar" #subbar>
           <Transition name="topbar-subbar">
@@ -727,8 +771,44 @@ onUnmounted(() => {
               </MTooltip>
             </div>
 
-            <!-- 设置页隐藏上传按钮 -->
-            <div v-else-if="!isProfile" key="upload-action" class="flex items-center">
+            <!-- 对外个人空间顶栏右侧：分享主页 / 关注 / 空间管理 -->
+            <div v-else-if="isUserSpace && catalog.viewingSpace" key="user-space-actions" class="flex items-center gap-1.5 sm:gap-2">
+              <MTooltip text="分享主页" placement="bottom">
+                <MIconButton
+                  variant="tonal"
+                  size="xs"
+                  icon="share"
+                  aria-label="分享主页"
+                  @click="catalog.viewingSpace.onShareSpace?.()"
+                />
+              </MTooltip>
+
+              <template v-if="catalog.viewingSpace.isSelf">
+                <MButton
+                  variant="tonal"
+                  size="s"
+                  icon="shield_person"
+                  @click="router.push({ path: '/profile', query: { tab: 'privacy' } })"
+                >
+                  <span class="hidden sm:inline">隐私设置</span>
+                  <span class="sm:hidden">隐私</span>
+                </MButton>
+              </template>
+              <template v-else>
+                <MButton
+                  :variant="catalog.viewingSpace.isFollowing ? 'tonal' : 'filled'"
+                  size="s"
+                  :icon="catalog.viewingSpace.isFollowing ? 'check' : 'person_add'"
+                  :loading="catalog.viewingSpace.followBusy"
+                  @click="catalog.viewingSpace.onToggleFollow?.()"
+                >
+                  {{ catalog.viewingSpace.isFollowing ? '已关注' : '关注' }}
+                </MButton>
+              </template>
+            </div>
+
+            <!-- 设置页或未加载完成的他人主页隐藏上传按钮 -->
+            <div v-else-if="!isProfile && !isUserSpace" key="upload-action" class="flex items-center">
               <span class="hidden sm:inline-flex">
                 <MButton
                   variant="filled"

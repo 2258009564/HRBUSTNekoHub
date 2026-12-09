@@ -8,7 +8,7 @@ const props = defineProps<{
   title: string
   subtitle?: string
   url: string
-  shareApiPath: string
+  shareApiPath?: string
 }>()
 
 const emit = defineEmits<{
@@ -27,7 +27,7 @@ const shareCopyText = computed(() => {
 const canNativeShare = computed(() => typeof navigator !== 'undefined' && typeof navigator.share === 'function')
 
 async function recordShare() {
-  if (sharing.value) return
+  if (!props.shareApiPath || sharing.value) return
   sharing.value = true
   try {
     const res = await apiRequest<{ share_count: number }>(props.shareApiPath, { method: 'POST' })

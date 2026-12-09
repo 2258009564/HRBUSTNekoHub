@@ -26,7 +26,7 @@ import {
 } from '../m3'
 import { useAuthStore } from '../stores/auth'
 import { useCatalogStore } from '../stores/catalog'
-import type { CollectionSummary, FavoriteCommentItem, Material, UserStats } from '../types'
+import type { CollectionSummary, FavoriteCommentItem, Material, UserFollowItem, UserStats } from '../types'
 import { downloadMaterialDirect } from '../utils/download'
 import { canPreviewExt, formatBytes, formatDateTime, gradeLabel } from '../utils/format'
 
@@ -36,22 +36,26 @@ const auth = useAuthStore()
 const catalog = useCatalogStore()
 const snackbar = useSnackbar()
 
-type SpaceSection = 'uploads' | 'collections' | 'likes' | 'favorites'
+type SpaceSection = 'uploads' | 'collections' | 'likes' | 'favorites' | 'follows'
 
 function parseInitialSection(): SpaceSection {
   const s = route.query.tab
-  if (s === 'collections' || s === 'likes' || s === 'favorites' || s === 'uploads') return s
+  if (s === 'collections' || s === 'likes' || s === 'favorites' || s === 'follows' || s === 'uploads') return s
   return 'uploads'
 }
 
 const activeSection = ref<SpaceSection>(parseInitialSection())
 const likesSubTab = ref<'materials' | 'comments'>('materials')
+const followsSubTab = ref<'following' | 'followers'>('following')
 
 const myMaterials = ref<Material[]>([])
 const myCollections = ref<CollectionSummary[]>([])
 const myLikedMaterials = ref<Material[]>([])
 const myLikedComments = ref<FavoriteCommentItem[]>([])
 const myFavorites = ref<Material[]>([])
+const myFollowing = ref<UserFollowItem[]>([])
+const myFollowers = ref<UserFollowItem[]>([])
+const followToggleBusyId = ref<number | null>(null)
 const myStats = ref<UserStats | null>(null)
 
 const loading = ref(false)
@@ -118,11 +122,12 @@ const navSections = computed(() => [
     icon: 'favorite',
     count: myLikedMaterials.value.length + myLikedComments.value.length,
   },
+  { id: 'favorites' as const, label: '我的收藏', icon: 'bookmark', count: myFavorites.value.length },
   {
-    id: 'favorites' as const,
-    label: '我的收藏',
-    icon: 'bookmark',
-    count: myFavorites.value.length,
+    id: 'follows' as const,
+    label: '关注与粉丝',
+    icon: 'group',
+    count: myFollowing.value.length + myFollowers.value.length,
   },
 ])
 
@@ -215,19 +220,37 @@ watch(activeSection, (next) => {
 watch(
   () => route.query.tab,
   (tab) => {
-    if (tab === 'collections' || tab === 'likes' || tab === 'favorites' || tab === 'uploads') {
+    if (tab === 'collections' || tab === 'likes' || tab === 'favorites' || tab === 'follows' || tab === 'uploads') {
       activeSection.value = tab
     }
   },
 )
 
+async function handleToggleFollowInMySpace(u: UserFollowItem) {
+  if (followToggleBusyId.value === u.id) return
+  followToggleBusyId.value = u.id
+  try {
+    const res = await apiRequest<{ following: boolean }>(`/api/users/${u.id}/follow`, {
+      method: 'POST',
+    })
+    snackbar.show(res.following ? `已关注 ${u.nickname}` : `已取消关注 ${u.nickname}`)
+    await loadSpaceData()
+  } catch (e) {
+    snackbar.error((e as Error).message || '操作失败')
+  } finally {
+    followToggleBusyId.value = null
+  }
+}
+
 async function loadSpaceData() {
-  if (!auth.isLoggedIn) {
+  if (!auth.isLoggedIn || !auth.user) {
     myMaterials.value = []
     myCollections.value = []
     myLikedMaterials.value = []
     myLikedComments.value = []
     myFavorites.value = []
+    myFollowing.value = []
+    myFollowers.value = []
     myStats.value = null
     loading.value = false
     loadError.value = ''
@@ -237,7 +260,8 @@ async function loadSpaceData() {
   loading.value = true
   loadError.value = ''
   try {
-    const [matsRes, colsRes, likedMatsRes, likedCmtsRes, favMatsRes, statsRes] =
+    const uid = auth.user.id
+    const [matsRes, colsRes, likedMatsRes, likedCmtsRes, favMatsRes, statsRes, followingRes, followersRes] =
       await Promise.all([
         apiRequest<{ items: Material[] }>('/api/my/materials'),
         apiRequest<{ items: CollectionSummary[] }>('/api/my/collections'),
@@ -245,6 +269,8 @@ async function loadSpaceData() {
         apiRequest<{ items: FavoriteCommentItem[] }>('/api/my/liked-comments'),
         apiRequest<{ items: Material[] }>('/api/my/favorites'),
         apiRequest<UserStats>('/api/my/stats'),
+        apiRequest<{ items: UserFollowItem[] }>(`/api/users/${uid}/following`),
+        apiRequest<{ items: UserFollowItem[] }>(`/api/users/${uid}/followers`),
       ])
     myMaterials.value = matsRes.items
     myCollections.value = colsRes.items
@@ -252,6 +278,8 @@ async function loadSpaceData() {
     myLikedComments.value = likedCmtsRes.items
     myFavorites.value = favMatsRes.items
     myStats.value = statsRes
+    myFollowing.value = followingRes.items
+    myFollowers.value = followersRes.items
 
     const validIds = new Set(matsRes.items.map((m) => m.id))
     selectedUploadIds.value = selectedUploadIds.value.filter((id) => validIds.has(id))
@@ -633,6 +661,27 @@ onMounted(() => {
               <p class="typescale-label-sm text-on-surface-variant">收藏记录</p>
             </div>
           </div>
+
+          <div class="mt-3 flex flex-wrap gap-2">
+            <MButton
+              variant="tonal"
+              size="xs"
+              icon="open_in_new"
+              class="flex-1"
+              @click="router.push(`/users/${auth.user.id}`)"
+            >
+              公开主页
+            </MButton>
+            <MButton
+              variant="text"
+              size="xs"
+              icon="shield_person"
+              class="flex-1"
+              @click="router.push({ path: '/profile', query: { tab: 'privacy' } })"
+            >
+              隐私设置
+            </MButton>
+          </div>
         </MCard>
 
         <nav aria-label="空间内容分类">
@@ -994,7 +1043,14 @@ onMounted(() => {
 
                 <template #supporting>
                   {{ item.major_name }} · {{ gradeLabel(item.grade) }} · {{ item.course_name }} ·
-                  {{ formatBytes(item.file_size) }} · 上传者：{{ item.uploader_nickname }}
+                  {{ formatBytes(item.file_size) }} · 上传者：
+                  <button
+                    type="button"
+                    class="cursor-pointer font-medium text-primary hover:underline"
+                    @click="router.push(`/users/${item.uploader_id}`)"
+                  >
+                    {{ item.uploader_nickname }}
+                  </button>
                 </template>
 
                 <template #trailing>
@@ -1058,7 +1114,17 @@ onMounted(() => {
                 <span class="truncate">{{ cmt.content }}</span>
 
                 <template #supporting>
-                  来自《{{ cmt.material_title }}》 · {{ cmt.user_nickname }} · {{ cmt.like_count }} 赞 ·
+                  来自《{{ cmt.material_title }}》 ·
+                  <button
+                    v-if="cmt.user_id"
+                    type="button"
+                    class="cursor-pointer font-medium text-primary hover:underline"
+                    @click="router.push(`/users/${cmt.user_id}`)"
+                  >
+                    {{ cmt.user_nickname }}
+                  </button>
+                  <template v-else>{{ cmt.user_nickname }}</template>
+                  · {{ cmt.like_count }} 赞 ·
                   {{ formatDateTime(cmt.created_at) }}
                 </template>
 
@@ -1078,7 +1144,7 @@ onMounted(() => {
         </MCard>
 
         <!-- 4. 我的收藏（资料） -->
-        <MCard v-else variant="outlined" padding="none">
+        <MCard v-else-if="activeSection === 'favorites'" variant="outlined" padding="none">
           <div class="flex flex-wrap items-center justify-between gap-3 border-b border-outline-variant/50 px-5 py-3.5">
             <h2 class="typescale-title-md font-medium text-on-surface">
               我的收藏（{{ myFavorites.length }}）
@@ -1108,7 +1174,14 @@ onMounted(() => {
 
               <template #supporting>
                 {{ item.major_name }} · {{ gradeLabel(item.grade) }} · {{ item.course_name }} ·
-                {{ formatBytes(item.file_size) }} · 上传者：{{ item.uploader_nickname }}
+                {{ formatBytes(item.file_size) }} · 上传者：
+                <button
+                  type="button"
+                  class="cursor-pointer font-medium text-primary hover:underline"
+                  @click="router.push(`/users/${item.uploader_id}`)"
+                >
+                  {{ item.uploader_nickname }}
+                </button>
               </template>
 
               <template #trailing>
@@ -1147,6 +1220,91 @@ onMounted(() => {
                     @click="handleUnfavoriteMaterial(item)"
                   >
                     取消收藏
+                  </MButton>
+                </div>
+              </template>
+            </MListItem>
+          </MList>
+        </MCard>
+
+        <!-- 5. 关注与粉丝 -->
+        <MCard v-else variant="outlined" padding="none">
+          <div class="flex flex-wrap items-center justify-between gap-3 border-b border-outline-variant/50 px-5 py-3.5">
+            <h2 class="typescale-title-md font-medium text-on-surface">关注与粉丝</h2>
+            <MSegmentedButton
+              v-model="followsSubTab"
+              :items="[
+                { value: 'following', label: `我的关注 (${myFollowing.length})` },
+                { value: 'followers', label: `我的粉丝 (${myFollowers.length})` },
+              ]"
+              density="compact"
+            />
+          </div>
+
+          <MEmptyState
+            v-if="(followsSubTab === 'following' ? myFollowing : myFollowers).length === 0"
+            icon="group"
+            :title="followsSubTab === 'following' ? '暂未关注任何人' : '暂无粉丝'"
+            :description="followsSubTab === 'following' ? '在资料列表或评论区点击用户头像/昵称即可进入主页并关注' : '分享优质学习资料，吸引更多同学关注你'"
+          />
+
+          <MList v-else divided>
+            <MListItem
+              v-for="u in (followsSubTab === 'following' ? myFollowing : myFollowers)"
+              :key="u.id"
+              :lines="2"
+            >
+              <template #leading>
+                <button
+                  type="button"
+                  class="cursor-pointer rounded-full transition-opacity hover:opacity-85"
+                  @click="router.push(`/users/${u.id}`)"
+                >
+                  <MAvatar :src="resolveApiUrl(u.avatar_url)" :name="u.nickname" size="m" />
+                </button>
+              </template>
+
+              <div class="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  class="cursor-pointer truncate font-medium text-on-surface hover:text-primary hover:underline"
+                  @click="router.push(`/users/${u.id}`)"
+                >
+                  {{ u.nickname }}
+                </button>
+                <MStatusPill
+                  icon-only
+                  :badge="u.badge"
+                  :label="u.badge_label"
+                  :role="u.role"
+                />
+              </div>
+
+              <template #supporting>
+                <span v-if="u.major_name">{{ u.major_name }}</span>
+                <span v-else>未设置专业</span>
+                <template v-if="u.grade"> · {{ gradeLabel(u.grade) }}</template>
+                · 关注于 {{ formatDateTime(u.followed_at).slice(0, 10) }}
+              </template>
+
+              <template #trailing>
+                <div class="flex shrink-0 items-center gap-1.5">
+                  <MButton
+                    variant="text"
+                    size="xs"
+                    icon="person"
+                    @click="router.push(`/users/${u.id}`)"
+                  >
+                    查看主页
+                  </MButton>
+                  <MButton
+                    :variant="u.is_following ? 'tonal' : 'filled'"
+                    size="xs"
+                    :icon="u.is_following ? 'check' : 'person_add'"
+                    :loading="followToggleBusyId === u.id"
+                    @click="handleToggleFollowInMySpace(u)"
+                  >
+                    {{ u.is_following ? '已关注' : '关注' }}
                   </MButton>
                 </div>
               </template>

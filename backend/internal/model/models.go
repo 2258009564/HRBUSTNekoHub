@@ -74,8 +74,11 @@ type User struct {
 	AvatarUpdatedAt      *time.Time `json:"-"`
 	PrivacyPolicyVersion string     `gorm:"size:32;not null;default:''" json:"privacy_policy_version"`
 	PrivacyAgreedAt      *time.Time `json:"privacy_agreed_at,omitempty"`
+	AllowSpaceView       bool       `gorm:"not null;default:true" json:"allow_space_view"`
+	ShowLikes            bool       `gorm:"not null;default:false" json:"show_likes"`
+	ShowFavorites        bool       `gorm:"not null;default:false" json:"show_favorites"`
 	CreatedAt            time.Time  `json:"created_at"`
-	UpdatedAt          time.Time  `json:"updated_at"`
+	UpdatedAt            time.Time  `json:"updated_at"`
 }
 
 // AvatarURL returns the public avatar endpoint path with a cache-busting version query, or empty string if unset.
@@ -358,4 +361,14 @@ type CollectionItem struct {
 	Material     Material   `gorm:"foreignKey:MaterialID" json:"-"`
 	SortOrder    int        `gorm:"not null;default:0" json:"sort_order"`
 	CreatedAt    time.Time  `json:"created_at"`
+}
+
+// UserFollow records a follower -> following relationship between users.
+type UserFollow struct {
+	ID          uint      `gorm:"primaryKey" json:"id"`
+	FollowerID  uint      `gorm:"uniqueIndex:idx_user_follow;index;not null" json:"follower_id"`
+	Follower    User      `gorm:"foreignKey:FollowerID" json:"-"`
+	FollowingID uint      `gorm:"uniqueIndex:idx_user_follow;index;not null" json:"following_id"`
+	Following   User      `gorm:"foreignKey:FollowingID" json:"-"`
+	CreatedAt   time.Time `json:"created_at"`
 }

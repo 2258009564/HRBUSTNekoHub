@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"hrbust-nekohub/internal/model"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"strings"
 	"time"
@@ -21,6 +23,9 @@ type Config struct {
 	APIKey  string
 	Model   string
 	Timeout time.Duration
+	// DisableThinking forces reasoning models to skip chain-of-thought.
+	// Providers that do not support the "thinking" field must keep this false.
+	DisableThinking bool
 }
 
 type Service struct {
@@ -47,10 +52,15 @@ func (s *Service) IsEnabled() bool {
 	return s != nil && s.cfg.Enabled && strings.TrimSpace(s.cfg.BaseURL) != "" && strings.TrimSpace(s.cfg.APIKey) != ""
 }
 
+type thinkingSpec struct {
+	Type string `json:"type"`
+}
+
 type chatCompletionReq struct {
 	Model       string        `json:"model"`
 	Temperature float64       `json:"temperature"`
 	Messages    []chatMessage `json:"messages"`
+	Thinking    *thinkingSpec `json:"thinking,omitempty"`
 }
 
 type chatMessage struct {
@@ -96,6 +106,9 @@ const (
 	DecisionAllow  Decision = "allow"
 	DecisionHide   Decision = "hide"
 	DecisionReject Decision = "reject"
+	// DecisionRetry means moderation could not finish in time. The caller must
+	// not persist the content and should ask the author to send it again.
+	DecisionRetry Decision = "retry"
 )
 
 type Outcome struct {
@@ -169,6 +182,9 @@ func (s *Service) callChatCompletion(ctx context.Context, systemPrompt, userCont
 			{Role: "system", Content: systemPrompt},
 			{Role: "user", Content: userContent},
 		},
+	}
+	if s.cfg.DisableThinking {
+		reqBody.Thinking = &thinkingSpec{Type: "disabled"}
 	}
 	payload, err := json.Marshal(reqBody)
 	if err != nil {
@@ -255,7 +271,8 @@ func parseVerdictJSON(raw string) (Verdict, error) {
 // EvaluateBeforeCreate synchronously checks a comment before persisting it:
 // - DecisionReject: AI explicitly flagged violation or provider rejected due to content policy -> block sending.
 // - DecisionHide: AI returned unparseable/unexpected format -> save as hidden (author-only visible) for review.
-// - DecisionAllow: safe or service unavailable (fail-open on network/5xx).
+// - DecisionRetry: moderation timed out -> do not persist, ask the author to resend.
+// - DecisionAllow: safe, or service unavailable for non-timeout reasons (fail-open on network/5xx).
 func (s *Service) EvaluateBeforeCreate(ctx context.Context, content string) Outcome {
 	if !s.IsEnabled() {
 		return Outcome{Decision: DecisionAllow}
@@ -271,6 +288,10 @@ func (s *Service) EvaluateBeforeCreate(ctx context.Context, content string) Outc
 		}
 		if isUnparseableResponse(err) {
 			return Outcome{Decision: DecisionHide, Reason: "AI 审核返回格式异常，已自动隐藏等待复核"}
+		}
+		if isTimeoutFailure(err) {
+			log.Printf("comment AI moderation timed out, comment not created: %v", err)
+			return Outcome{Decision: DecisionRetry, Reason: "审核服务响应超时"}
 		}
 		log.Printf("comment AI moderation skipped/failed (fail-open): %v", err)
 		return Outcome{Decision: DecisionAllow}
@@ -302,6 +323,20 @@ func (e *unparseableError) Error() string {
 func isUnparseableResponse(err error) bool {
 	_, ok := err.(*unparseableError)
 	return ok
+}
+
+// isTimeoutFailure reports whether the moderation call ran out of time. Only
+// this class of failure blocks publishing; other transport errors stay fail-open
+// so a full provider outage does not freeze the whole comment section.
+func isTimeoutFailure(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return true
+	}
+	var netErr net.Error
+	return errors.As(err, &netErr) && netErr.Timeout()
 }
 
 func isContentPolicyRejection(err error, target **httpStatusError) bool {

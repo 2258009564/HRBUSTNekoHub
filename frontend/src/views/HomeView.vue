@@ -640,7 +640,15 @@ onUnmounted(() => {
           />
         </div>
         <p class="typescale-body-sm text-on-surface-variant">
-          由 {{ activeCollection.creator_nickname }} 整理<template v-if="activeCollection.description"> · {{ activeCollection.description }}</template>
+          由
+          <button
+            type="button"
+            class="cursor-pointer font-medium text-primary hover:underline"
+            @click="router.push(`/users/${activeCollection.user_id}`)"
+          >
+            {{ activeCollection.creator_nickname }}
+          </button>
+          整理<template v-if="activeCollection.description"> · {{ activeCollection.description }}</template>
         </p>
       </div>
       <MButton variant="tonal" size="s" icon="close" @click="selectCollection(null)">
@@ -878,13 +886,20 @@ onUnmounted(() => {
         <div class="mt-auto pt-4 space-y-2.5">
           <div class="flex items-center justify-between gap-2">
             <div class="flex min-w-0 flex-1 flex-wrap items-center gap-1.5 typescale-body-sm text-on-surface-variant">
-              <MAvatar
-                :src="resolveApiUrl(item.uploader_avatar_url)"
-                :name="item.uploader_nickname"
-                size="s"
-                class="!h-6 !w-6 !typescale-label-sm"
-              />
-              <span class="truncate">{{ item.uploader_nickname }}</span>
+              <button
+                type="button"
+                class="group/user inline-flex min-w-0 cursor-pointer items-center gap-1.5 rounded-full py-0.5 pr-1 text-left transition-colors hover:text-primary"
+                title="查看该用户的个人主页"
+                @click="router.push(`/users/${item.uploader_id}`)"
+              >
+                <MAvatar
+                  :src="resolveApiUrl(item.uploader_avatar_url)"
+                  :name="item.uploader_nickname"
+                  size="s"
+                  class="!h-6 !w-6 !typescale-label-sm"
+                />
+                <span class="truncate group-hover/user:underline">{{ item.uploader_nickname }}</span>
+              </button>
               <span class="inline-flex shrink-0 items-center gap-1">
                 <MStatusPill
                   icon-only

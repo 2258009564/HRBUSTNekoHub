@@ -678,6 +678,47 @@ func (h *AuthHandler) UpdateProfile(c *gin.Context) {
 	})
 }
 
+type updateSpacePrivacyReq struct {
+	AllowSpaceView *bool `json:"allow_space_view"`
+	ShowLikes      *bool `json:"show_likes"`
+	ShowFavorites  *bool `json:"show_favorites"`
+}
+
+func (h *AuthHandler) UpdateSpacePrivacy(c *gin.Context) {
+	var req updateSpacePrivacyReq
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "无效的隐私设置参数"})
+		return
+	}
+
+	user := middleware.CurrentUser(c)
+	updates := map[string]any{}
+	if req.AllowSpaceView != nil {
+		updates["allow_space_view"] = *req.AllowSpaceView
+		user.AllowSpaceView = *req.AllowSpaceView
+	}
+	if req.ShowLikes != nil {
+		updates["show_likes"] = *req.ShowLikes
+		user.ShowLikes = *req.ShowLikes
+	}
+	if req.ShowFavorites != nil {
+		updates["show_favorites"] = *req.ShowFavorites
+		user.ShowFavorites = *req.ShowFavorites
+	}
+
+	if len(updates) > 0 {
+		if err := h.db.Model(user).Updates(updates).Error; err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "保存空间隐私设置失败"})
+			return
+		}
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"message": "空间隐私设置已保存",
+		"user":    userDTO(user),
+	})
+}
+
 type presignAvatarReq struct {
 	FileName    string `json:"file_name" binding:"required"`
 	FileSize    int64  `json:"file_size" binding:"required"`
@@ -909,6 +950,9 @@ func userDTO(u *model.User) gin.H {
 		"privacy_agreed_at":               u.PrivacyAgreedAt,
 		"privacy_policy_required_version": model.CurrentPrivacyPolicyVersion,
 		"needs_privacy_consent":           u.PrivacyPolicyVersion != model.CurrentPrivacyPolicyVersion,
+		"allow_space_view":                u.AllowSpaceView,
+		"show_likes":                      u.ShowLikes,
+		"show_favorites":                  u.ShowFavorites,
 		"created_at":                      u.CreatedAt,
 	}
 }

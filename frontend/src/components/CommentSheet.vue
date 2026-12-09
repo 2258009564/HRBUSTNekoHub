@@ -49,6 +49,12 @@ const replyTarget = ref<{ rootId: number; parentId: number; nickname: string } |
 const draft = ref('')
 const submitting = ref(false)
 
+function goToUserSpace(userId?: number) {
+  if (!userId) return
+  emit('update:open', false)
+  router.push(`/users/${userId}`)
+}
+
 const composerRef = ref<HTMLElement | null>(null)
 const textareaRef = ref<HTMLTextAreaElement | null>(null)
 const sendWrapRef = ref<HTMLElement | null>(null)
@@ -480,10 +486,23 @@ function visibleReplies(root: CommentItem): CommentItem[] {
           ]"
         >
           <div class="flex items-start gap-2.5">
-            <MAvatar :src="resolveApiUrl(item.user_avatar_url)" :name="item.user_nickname" size="s" />
+            <button
+              type="button"
+              class="shrink-0 cursor-pointer rounded-full transition-opacity hover:opacity-85"
+              title="查看用户主页"
+              @click="goToUserSpace(item.user_id)"
+            >
+              <MAvatar :src="resolveApiUrl(item.user_avatar_url)" :name="item.user_nickname" size="s" />
+            </button>
             <div class="min-w-0 flex-1">
               <div class="flex flex-wrap items-center gap-1.5">
-                <span class="min-w-0 truncate typescale-label-lg text-on-surface">{{ item.user_nickname }}</span>
+                <button
+                  type="button"
+                  class="min-w-0 cursor-pointer truncate typescale-label-lg text-on-surface hover:text-primary hover:underline"
+                  @click="goToUserSpace(item.user_id)"
+                >
+                  {{ item.user_nickname }}
+                </button>
                 <MStatusPill
                   v-if="hasVerificationBadge(item.user_role, item.user_badge_kind, item.user_badge)"
                   icon-only
@@ -564,14 +583,27 @@ function visibleReplies(root: CommentItem): CommentItem[] {
                   ]"
                 >
                   <div class="flex flex-wrap items-center gap-1 typescale-label-md">
-                    <MAvatar
+                    <button
                       v-if="reply.user_avatar_url"
-                      :src="resolveApiUrl(reply.user_avatar_url)"
-                      :name="reply.user_nickname"
-                      size="s"
-                      class="!h-5 !w-5 !typescale-label-sm"
-                    />
-                    <span class="min-w-0 truncate text-on-surface">{{ reply.user_nickname }}</span>
+                      type="button"
+                      class="shrink-0 cursor-pointer rounded-full transition-opacity hover:opacity-85"
+                      title="查看用户主页"
+                      @click="goToUserSpace(reply.user_id)"
+                    >
+                      <MAvatar
+                        :src="resolveApiUrl(reply.user_avatar_url)"
+                        :name="reply.user_nickname"
+                        size="s"
+                        class="!h-5 !w-5 !typescale-label-sm"
+                      />
+                    </button>
+                    <button
+                      type="button"
+                      class="min-w-0 cursor-pointer truncate text-on-surface hover:text-primary hover:underline"
+                      @click="goToUserSpace(reply.user_id)"
+                    >
+                      {{ reply.user_nickname }}
+                    </button>
                     <MStatusPill
                       v-if="hasVerificationBadge(reply.user_role, reply.user_badge_kind, reply.user_badge)"
                       icon-only
@@ -583,7 +615,15 @@ function visibleReplies(root: CommentItem): CommentItem[] {
                     <MTag v-if="reply.status === 'hidden'" label="仅自己可见 · 审核中" tone="warning" />
                     <template v-if="reply.reply_to_nickname">
                       <span class="text-on-surface-variant">回复</span>
-                      <span class="text-primary">@{{ reply.reply_to_nickname }}</span>
+                      <button
+                        v-if="reply.reply_to_user_id"
+                        type="button"
+                        class="cursor-pointer text-primary hover:underline"
+                        @click="goToUserSpace(reply.reply_to_user_id)"
+                      >
+                        @{{ reply.reply_to_nickname }}
+                      </button>
+                      <span v-else class="text-primary">@{{ reply.reply_to_nickname }}</span>
                     </template>
                   </div>
                   <p class="mt-1 whitespace-pre-wrap break-words typescale-body-sm text-on-surface">

@@ -346,6 +346,11 @@ func (h *CommentHandler) Create(c *gin.Context) {
 				"error": fmt.Sprintf("评论未通过安全审核（%s），无法发送", outcome.Reason),
 			})
 			return
+		case moderation.DecisionRetry:
+			c.JSON(http.StatusServiceUnavailable, gin.H{
+				"error": "评论审核服务响应超时，本次未发布，请稍后重新发送",
+			})
+			return
 		case moderation.DecisionHide:
 			now := time.Now()
 			comment.Status = model.CommentStatusHidden
@@ -717,15 +722,19 @@ func (h *CommentHandler) ListMyFavorites(c *gin.Context) {
 	for i := range rows {
 		r := rows[i]
 		items = append(items, gin.H{
-			"id":             r.ID,
-			"material_id":    r.MaterialID,
-			"material_title": r.Material.Title,
-			"user_nickname":  r.User.Nickname,
-			"user_badge":     r.User.BadgeLabel(),
-			"content":        r.Content,
-			"like_count":     r.LikeCount,
-			"favorite_count": r.FavoriteCount,
-			"created_at":     r.CreatedAt,
+			"id":              r.ID,
+			"material_id":     r.MaterialID,
+			"material_title":  r.Material.Title,
+			"user_id":         r.UserID,
+			"user_nickname":   r.User.Nickname,
+			"user_avatar_url": r.User.AvatarURL(),
+			"user_badge":      r.User.BadgeLabel(),
+			"user_badge_kind": r.User.BadgeKind(),
+			"user_role":       r.User.Role,
+			"content":         r.Content,
+			"like_count":      r.LikeCount,
+			"favorite_count":  r.FavoriteCount,
+			"created_at":      r.CreatedAt,
 		})
 	}
 	c.JSON(http.StatusOK, gin.H{"items": items})
@@ -749,15 +758,19 @@ func (h *CommentHandler) ListMyLikes(c *gin.Context) {
 	for i := range rows {
 		r := rows[i]
 		items = append(items, gin.H{
-			"id":             r.ID,
-			"material_id":    r.MaterialID,
-			"material_title": r.Material.Title,
-			"user_nickname":  r.User.Nickname,
-			"user_badge":     r.User.BadgeLabel(),
-			"content":        r.Content,
-			"like_count":     r.LikeCount,
-			"favorite_count": r.FavoriteCount,
-			"created_at":     r.CreatedAt,
+			"id":              r.ID,
+			"material_id":     r.MaterialID,
+			"material_title":  r.Material.Title,
+			"user_id":         r.UserID,
+			"user_nickname":   r.User.Nickname,
+			"user_avatar_url": r.User.AvatarURL(),
+			"user_badge":      r.User.BadgeLabel(),
+			"user_badge_kind": r.User.BadgeKind(),
+			"user_role":       r.User.Role,
+			"content":         r.Content,
+			"like_count":      r.LikeCount,
+			"favorite_count":  r.FavoriteCount,
+			"created_at":      r.CreatedAt,
 		})
 	}
 	c.JSON(http.StatusOK, gin.H{"items": items})

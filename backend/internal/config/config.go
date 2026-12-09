@@ -57,6 +57,7 @@ type Config struct {
 	ModerationAPIBaseURL     string
 	ModerationAPIKey         string
 	ModerationAPIModel       string
+	ModerationThinkDisabled  bool
 
 	BetterHRBUSTPublicKey   string
 	BetterHRBUSTExpectedAud string
@@ -85,6 +86,7 @@ func Load() (*Config, error) {
 	modAPIKey := strings.TrimSpace(os.Getenv("MODERATION_API_KEY"))
 	modModel := strings.TrimSpace(getEnv("MODERATION_API_MODEL", "gpt-4o-mini"))
 	modEnabled := getEnvBool("MODERATION_API_ENABLED", modBaseURL != "" && modAPIKey != "")
+	modDisableThink := getEnvBool("MODERATION_API_DISABLE_THINKING", true)
 
 	originsRaw := getEnv("CORS_ALLOW_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173,http://localhost:5174,http://127.0.0.1:5174")
 	var origins []string
@@ -129,6 +131,7 @@ func Load() (*Config, error) {
 		ModerationAPIBaseURL:     modBaseURL,
 		ModerationAPIKey:         modAPIKey,
 		ModerationAPIModel:       modModel,
+		ModerationThinkDisabled:  modDisableThink,
 		BetterHRBUSTPublicKey:    strings.TrimSpace(os.Getenv("BETTERHRBUST_SSO_PUBLIC_KEY")),
 		BetterHRBUSTExpectedAud:  strings.TrimSpace(getEnv("BETTERHRBUST_SSO_AUDIENCE", "hrbust-nekohub")),
 	}
