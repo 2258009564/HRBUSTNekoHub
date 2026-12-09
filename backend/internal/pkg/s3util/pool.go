@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"hrbust-nekohub/internal/model"
+	"net/http"
 	"net/url"
 	"time"
 
@@ -77,13 +78,23 @@ func buildClient(ctx context.Context, b *model.StorageBucket) (*s3.Client, error
 
 // PresignUpload generates a short-lived PUT URL for direct browser-to-R2/S3 upload.
 func (p *Pool) PresignUpload(ctx context.Context, bucketID, key, contentType string, ttl time.Duration) (string, error) {
+	url, _, err := p.presignUpload(ctx, bucketID, key, contentType, 0, ttl)
+	return url, err
+}
+
+// PresignAgentUpload binds the PUT URL to a fixed-length, create-only upload.
+func (p *Pool) PresignAgentUpload(ctx context.Context, bucketID, key, contentType string, size int64, ttl time.Duration) (string, http.Header, error) {
+	return p.presignUpload(ctx, bucketID, key, contentType, size, ttl)
+}
+
+func (p *Pool) presignUpload(ctx context.Context, bucketID, key, contentType string, size int64, ttl time.Duration) (string, http.Header, error) {
 	b, err := p.getBucket(ctx, bucketID)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	client, err := buildClient(ctx, b)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	presigner := s3.NewPresignClient(client)
 	input := &s3.PutObjectInput{
@@ -93,11 +104,16 @@ func (p *Pool) PresignUpload(ctx context.Context, bucketID, key, contentType str
 	if contentType != "" {
 		input.ContentType = aws.String(contentType)
 	}
+	if size > 0 {
+		input.ContentLength = aws.Int64(size)
+		input.IfNoneMatch = aws.String("*")
+	}
 	res, err := presigner.PresignPutObject(ctx, input, s3.WithPresignExpires(ttl))
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
-	return res.URL, nil
+	res.SignedHeader.Del("Host")
+	return res.URL, res.SignedHeader, nil
 }
 
 // PresignPreview generates a short-lived GET URL with inline Content-Disposition for browser preview.

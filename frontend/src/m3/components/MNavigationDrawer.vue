@@ -85,9 +85,9 @@ onUnmounted(() => {
           <nav
             ref="panel"
             :aria-label="ariaLabel"
-            class="relative z-10 flex h-full w-80 max-w-[85dvw] flex-col gap-1 overflow-y-auto overscroll-contain rounded-r-xl bg-surface-container-low p-3 pt-[max(0.75rem,var(--bth-android-top-inset,env(safe-area-inset-top)))] pb-[max(0.75rem,var(--bth-android-bottom-inset,env(safe-area-inset-bottom)))] shadow-lg"
+            class="relative z-10 flex h-full w-80 max-w-[85dvw] flex-col gap-1 overflow-y-auto overscroll-contain rounded-r-xl bg-surface-container-low p-3 pt-[var(--bth-android-top-inset,max(0.75rem,env(safe-area-inset-top)))] pb-[max(0.75rem,var(--bth-android-bottom-inset,env(safe-area-inset-bottom)))] shadow-lg"
           >
-            <div class="flex h-14 shrink-0 items-center justify-between px-2 pb-1">
+            <div class="flex min-h-16 shrink-0 items-center justify-between gap-2 pr-2 pb-1 pl-[calc(0.5rem+var(--bth-android-leading-avoid,0px))]">
               <slot name="header">
                 <span class="typescale-title-md text-on-surface">{{ title }}</span>
               </slot>

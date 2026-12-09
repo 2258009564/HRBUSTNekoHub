@@ -162,6 +162,14 @@ func (u User) BadgeKind() string {
 	}
 }
 
+// AgentUploadKey stores one revocable upload credential per account.
+type AgentUploadKey struct {
+	UserID    uint      `gorm:"primaryKey;autoIncrement:false"`
+	User      User      `gorm:"constraint:OnDelete:CASCADE;"`
+	TokenHash string    `gorm:"uniqueIndex;size:64;not null" json:"-"`
+	ExpiresAt time.Time `gorm:"not null"`
+}
+
 // EmailCode stores short-lived email verification codes (hashed).
 // For campus edu_verify purpose, Email stores a salted hash target key ("edu:<student_id_hash>")
 // so plaintext student IDs and campus emails are never persisted.
@@ -235,7 +243,7 @@ type Material struct {
 	Major               Major      `gorm:"foreignKey:MajorID" json:"major,omitempty"`
 	CourseID            *uint      `gorm:"index" json:"course_id,omitempty"`
 	CourseName          string     `gorm:"index;size:128;not null" json:"course_name"`
-	Grade               int        `gorm:"index;not null;default:1" json:"grade"` // 1~4, 0=通用
+	Grade               int        `gorm:"index;not null;default:0" json:"grade"` // 1~4, 0=通用
 	FileName            string     `gorm:"size:255;not null" json:"file_name"`
 	FileSize            int64      `gorm:"not null" json:"file_size"`
 	FileExt             string     `gorm:"size:32;not null" json:"file_ext"`

@@ -57,3 +57,14 @@ export function getQuickLoginToken(): string {
     return ''
   }
 }
+
+export function requestBridgeRefresh(): void {
+  if (typeof window === 'undefined') return
+  if (window.BetterHRBUSTDesktopBridge && !window.BetterHRBUSTAndroidBridge) {
+    try {
+      window.location.href = 'betterhrbust://bridge/refresh'
+    } catch {
+      // ignore navigation refusal
+    }
+  }
+}
