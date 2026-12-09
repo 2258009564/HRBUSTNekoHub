@@ -81,12 +81,14 @@ const shareOpen = ref(false)
 const materials = ref<Material[]>([])
 const materialsLoaded = ref(false)
 const materialsLoading = ref(false)
+const uploadsPrivateError = ref(false)
 const uploadSearch = ref('')
 const uploadCollectionFilter = ref<string>('all')
 
 const collections = ref<CollectionSummary[]>([])
 const collectionsLoaded = ref(false)
 const collectionsLoading = ref(false)
+const collectionsPrivateError = ref(false)
 
 const likedMaterials = ref<Material[]>([])
 const likedComments = ref<FavoriteCommentItem[]>([])
@@ -104,6 +106,8 @@ const followingList = ref<UserFollowItem[]>([])
 const followersList = ref<UserFollowItem[]>([])
 const followsLoaded = ref(false)
 const followsLoading = ref(false)
+const followingPrivateError = ref(false)
+const followersPrivateError = ref(false)
 const listFollowBusyId = ref<number | null>(null)
 const downloadingId = ref<number | null>(null)
 
@@ -141,15 +145,8 @@ const navSections = computed<NavSectionItem[]>(() => {
   const items: NavSectionItem[] = [
     { id: 'uploads', label: '上传资料', icon: 'upload_file', count: s.stats.upload_count },
     { id: 'collections', label: 'TA 的合集', icon: 'collections_bookmark', count: s.stats.collection_count },
+    { id: 'dynamics', label: 'TA 的动态', icon: 'dynamic_feed', count: s.stats.dynamic_count ?? 0 },
   ]
-  if (s.privacy.show_dynamics || s.is_self) {
-    items.push({
-      id: 'dynamics',
-      label: 'TA 的动态',
-      icon: 'dynamic_feed',
-      count: s.stats.dynamic_count ?? 0,
-    })
-  }
   if (s.privacy.show_likes || s.is_self) {
     items.push({
       id: 'likes',
@@ -232,8 +229,10 @@ function syncTopbarState() {
 function resetTabCaches() {
   materials.value = []
   materialsLoaded.value = false
+  uploadsPrivateError.value = false
   collections.value = []
   collectionsLoaded.value = false
+  collectionsPrivateError.value = false
   likedMaterials.value = []
   likedComments.value = []
   likesLoaded.value = false
@@ -245,6 +244,8 @@ function resetTabCaches() {
   followingList.value = []
   followersList.value = []
   followsLoaded.value = false
+  followingPrivateError.value = false
+  followersPrivateError.value = false
   uploadSearch.value = ''
   uploadCollectionFilter.value = 'all'
   dynamics.value = []
@@ -291,22 +292,35 @@ async function ensureTabLoaded(tab: SpaceTab) {
 
   if (tab === 'uploads') {
     if (!materialsLoaded.value) {
+      const canUploads = spaceData.value.privacy.show_uploads || spaceData.value.is_self
+      const canCollections = spaceData.value.privacy.show_collections || spaceData.value.is_self
+      if (!canUploads) {
+        uploadsPrivateError.value = true
+        materialsLoaded.value = true
+        return
+      }
       materialsLoading.value = true
+      uploadsPrivateError.value = false
       try {
         const [matRes, colRes] = await Promise.all([
           apiRequest<{ items: Material[] }>(`/api/users/${uid}/materials`),
-          collectionsLoaded.value
+          collectionsLoaded.value || !canCollections
             ? Promise.resolve({ items: collections.value })
             : apiRequest<{ items: CollectionSummary[] }>(`/api/users/${uid}/collections`),
         ])
         materials.value = matRes.items
         materialsLoaded.value = true
-        if (!collectionsLoaded.value) {
+        if (!collectionsLoaded.value && canCollections) {
           collections.value = colRes.items
           collectionsLoaded.value = true
         }
       } catch (e) {
-        snackbar.error((e as Error).message || '获取上传资料失败')
+        if (e instanceof ApiError && e.status === 403) {
+          uploadsPrivateError.value = true
+          materialsLoaded.value = true
+        } else {
+          snackbar.error((e as Error).message || '获取上传资料失败')
+        }
       } finally {
         materialsLoading.value = false
       }
@@ -316,13 +330,24 @@ async function ensureTabLoaded(tab: SpaceTab) {
 
   if (tab === 'collections') {
     if (!collectionsLoaded.value) {
+      if (!spaceData.value.privacy.show_collections && !spaceData.value.is_self) {
+        collectionsPrivateError.value = true
+        collectionsLoaded.value = true
+        return
+      }
       collectionsLoading.value = true
+      collectionsPrivateError.value = false
       try {
         const res = await apiRequest<{ items: CollectionSummary[] }>(`/api/users/${uid}/collections`)
         collections.value = res.items
         collectionsLoaded.value = true
       } catch (e) {
-        snackbar.error((e as Error).message || '获取合集列表失败')
+        if (e instanceof ApiError && e.status === 403) {
+          collectionsPrivateError.value = true
+          collectionsLoaded.value = true
+        } else {
+          snackbar.error((e as Error).message || '获取合集列表失败')
+        }
       } finally {
         collectionsLoading.value = false
       }
@@ -418,11 +443,35 @@ async function ensureTabLoaded(tab: SpaceTab) {
 
   if (tab === 'follows') {
     if (!followsLoaded.value) {
+      const canFollowing = spaceData.value.privacy.show_following || spaceData.value.is_self
+      const canFollowers = spaceData.value.privacy.show_followers || spaceData.value.is_self
+      followingPrivateError.value = !canFollowing
+      followersPrivateError.value = !canFollowers
+      if (!canFollowing && !canFollowers) {
+        followsLoaded.value = true
+        return
+      }
       followsLoading.value = true
       try {
         const [followingRes, followersRes] = await Promise.all([
-          apiRequest<{ items: UserFollowItem[] }>(`/api/users/${uid}/following`),
-          apiRequest<{ items: UserFollowItem[] }>(`/api/users/${uid}/followers`),
+          canFollowing
+            ? apiRequest<{ items: UserFollowItem[] }>(`/api/users/${uid}/following`).catch((e) => {
+                if (e instanceof ApiError && e.status === 403) {
+                  followingPrivateError.value = true
+                  return { items: [] as UserFollowItem[] }
+                }
+                throw e
+              })
+            : Promise.resolve({ items: [] as UserFollowItem[] }),
+          canFollowers
+            ? apiRequest<{ items: UserFollowItem[] }>(`/api/users/${uid}/followers`).catch((e) => {
+                if (e instanceof ApiError && e.status === 403) {
+                  followersPrivateError.value = true
+                  return { items: [] as UserFollowItem[] }
+                }
+                throw e
+              })
+            : Promise.resolve({ items: [] as UserFollowItem[] }),
         ])
         followingList.value = followingRes.items
         followersList.value = followersRes.items
@@ -615,20 +664,21 @@ onUnmounted(() => {
       <!-- 左侧固定名片 + 空间导航栏 -->
       <aside aria-label="用户主页名片与导航" class="space-y-4 md:sticky md:top-20">
         <MCard variant="elevated" padding="md">
-          <div class="flex items-center gap-3.5">
+          <div class="flex items-start gap-3.5">
             <MAvatar
               :src="resolveApiUrl(spaceData.user.avatar_url)"
               :name="spaceData.user.nickname"
               size="l"
               class="shrink-0"
             />
-            <div class="min-w-0 flex-1 space-y-1">
-              <div class="flex items-center gap-1.5">
-                <h2 class="truncate typescale-title-md font-semibold text-on-surface">
+            <div class="min-w-0 flex-1 space-y-1.5">
+              <div class="flex max-w-full items-start gap-1.5">
+                <h2 class="min-w-0 break-words typescale-title-md font-semibold leading-snug text-on-surface">
                   {{ spaceData.user.nickname }}
                 </h2>
                 <MStatusPill
                   icon-only
+                  class="mt-0.5 shrink-0"
                   :badge="spaceData.user.badge"
                   :label="spaceData.user.badge_label"
                   :role="spaceData.user.role"
@@ -647,6 +697,13 @@ onUnmounted(() => {
                   tone="neutral"
                 />
                 <MTag
+                  v-if="spaceData.user.role === 'admin'"
+                  label="管理员"
+                  tone="primary"
+                  icon="verified_user"
+                />
+                <MTag
+                  v-else
                   :label="spaceData.stats.badge.label"
                   tone="primary"
                   icon="workspace_premium"
@@ -655,7 +712,10 @@ onUnmounted(() => {
             </div>
           </div>
 
-          <p class="mt-3 typescale-body-sm text-on-surface-variant">
+          <p
+            v-if="spaceData.user.role !== 'admin' && spaceData.stats.badge.hint"
+            class="mt-3 typescale-body-sm text-on-surface-variant"
+          >
             {{ spaceData.stats.badge.hint }}
           </p>
           <p class="mt-1 typescale-label-sm text-on-surface-variant/80">
@@ -828,6 +888,13 @@ onUnmounted(() => {
           </div>
 
           <MEmptyState
+            v-else-if="uploadsPrivateError"
+            icon="lock"
+            title="对方未公开上传资料列表"
+            :description="`该用户已上传 ${spaceData.stats.upload_count} 份资料，但关闭了列表详情对外展示。`"
+          />
+
+          <MEmptyState
             v-else-if="filteredUploads.length === 0"
             icon="folder_open"
             title="暂无公开上传资料"
@@ -924,6 +991,13 @@ onUnmounted(() => {
           <div v-if="collectionsLoading" class="flex justify-center py-16">
             <MLoadingIndicator contained :size="40" label="正在加载合集..." />
           </div>
+
+          <MEmptyState
+            v-else-if="collectionsPrivateError"
+            icon="lock"
+            title="对方未公开合集列表"
+            :description="`该用户已创建 ${spaceData.stats.collection_count} 个合集，但关闭了合集详情对外展示。`"
+          />
 
           <MEmptyState
             v-else-if="collections.length === 0"
@@ -1293,8 +1367,8 @@ onUnmounted(() => {
             <MSegmentedButton
               v-model="followsSubTab"
               :items="[
-                { value: 'following', label: `TA 关注的 (${followingList.length})` },
-                { value: 'followers', label: `关注 TA 的 (${followersList.length})` },
+                { value: 'following', label: `TA 关注的 (${spaceData.stats.following_count})` },
+                { value: 'followers', label: `关注 TA 的 (${spaceData.stats.follower_count})` },
               ]"
               density="compact"
             />
@@ -1306,7 +1380,18 @@ onUnmounted(() => {
 
           <template v-else>
             <MEmptyState
-              v-if="(followsSubTab === 'following' ? followingList : followersList).length === 0"
+              v-if="followsSubTab === 'following' ? followingPrivateError : followersPrivateError"
+              icon="lock"
+              :title="followsSubTab === 'following' ? '对方未公开关注列表' : '对方未公开粉丝列表'"
+              :description="
+                followsSubTab === 'following'
+                  ? `该用户当前关注 ${spaceData.stats.following_count} 人，但关闭了关注列表对外展示。`
+                  : `该用户当前有 ${spaceData.stats.follower_count} 位粉丝，但关闭了粉丝列表对外展示。`
+              "
+            />
+
+            <MEmptyState
+              v-else-if="(followsSubTab === 'following' ? followingList : followersList).length === 0"
               icon="group"
               :title="followsSubTab === 'following' ? '暂未关注任何人' : '暂无粉丝'"
               :description="followsSubTab === 'following' ? '该用户还没有关注其他同学' : '成为 TA 的第一个粉丝吧'"

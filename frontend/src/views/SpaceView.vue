@@ -694,16 +694,26 @@ onMounted(() => {
       <!-- 左侧：空间摘要 + 分区导航 -->
       <aside aria-label="个人空间导航" class="space-y-4 md:sticky md:top-20">
         <MCard variant="elevated" padding="md">
-          <div class="flex items-center gap-3.5">
+          <div class="flex items-start gap-3.5">
             <MAvatar
               :src="resolveApiUrl(auth.user.avatar_url)"
               :name="auth.user.nickname"
               size="l"
+              class="shrink-0"
             />
-            <div class="min-w-0 flex-1 space-y-1">
-              <h2 class="truncate typescale-title-md font-semibold text-on-surface">
-                {{ auth.user.nickname }}的空间
-              </h2>
+            <div class="min-w-0 flex-1 space-y-1.5">
+              <div class="flex max-w-full items-start gap-1.5">
+                <h2 class="min-w-0 break-words typescale-title-md font-semibold leading-snug text-on-surface">
+                  {{ auth.user.nickname }}的空间
+                </h2>
+                <MStatusPill
+                  icon-only
+                  class="mt-0.5 shrink-0"
+                  :badge="auth.user.badge"
+                  :label="auth.user.badge_label"
+                  :role="auth.user.role"
+                />
+              </div>
               <div class="flex flex-wrap items-center gap-1.5">
                 <MTag
                   v-if="auth.user.major_name"
@@ -711,7 +721,13 @@ onMounted(() => {
                   tone="secondary"
                   icon="school"
                 />
-                <MTag v-if="myStats" :label="myStats.badge.label" tone="primary" />
+                <MTag
+                  v-if="auth.isAdmin"
+                  label="管理员"
+                  tone="primary"
+                  icon="verified_user"
+                />
+                <MTag v-else-if="myStats" :label="myStats.badge.label" tone="primary" />
               </div>
             </div>
           </div>

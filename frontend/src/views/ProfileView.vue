@@ -176,9 +176,13 @@ const profileError = ref('')
 
 // 空间隐私设置状态
 const allowSpaceView = ref(auth.user?.allow_space_view ?? true)
+const showUploads = ref(auth.user?.show_uploads ?? true)
+const showCollections = ref(auth.user?.show_collections ?? true)
 const showLikes = ref(auth.user?.show_likes ?? false)
 const showFavorites = ref(auth.user?.show_favorites ?? false)
 const showDynamics = ref(auth.user?.show_dynamics ?? true)
+const showFollowing = ref(auth.user?.show_following ?? true)
+const showFollowers = ref(auth.user?.show_followers ?? true)
 const savingPrivacy = ref(false)
 
 watch(
@@ -186,18 +190,26 @@ watch(
   (u) => {
     if (!u) return
     allowSpaceView.value = u.allow_space_view ?? true
+    showUploads.value = u.show_uploads ?? true
+    showCollections.value = u.show_collections ?? true
     showLikes.value = u.show_likes ?? false
     showFavorites.value = u.show_favorites ?? false
     showDynamics.value = u.show_dynamics ?? true
+    showFollowing.value = u.show_following ?? true
+    showFollowers.value = u.show_followers ?? true
   },
   { immediate: true },
 )
 
 async function saveSpacePrivacy(patch: {
   allow_space_view?: boolean
+  show_uploads?: boolean
+  show_collections?: boolean
   show_likes?: boolean
   show_favorites?: boolean
   show_dynamics?: boolean
+  show_following?: boolean
+  show_followers?: boolean
 }) {
   if (savingPrivacy.value) return
   savingPrivacy.value = true
@@ -211,9 +223,13 @@ async function saveSpacePrivacy(patch: {
   } catch (e) {
     if (auth.user) {
       allowSpaceView.value = auth.user.allow_space_view ?? true
+      showUploads.value = auth.user.show_uploads ?? true
+      showCollections.value = auth.user.show_collections ?? true
       showLikes.value = auth.user.show_likes ?? false
       showFavorites.value = auth.user.show_favorites ?? false
       showDynamics.value = auth.user.show_dynamics ?? true
+      showFollowing.value = auth.user.show_following ?? true
+      showFollowers.value = auth.user.show_followers ?? true
     }
     snackbar.error((e as Error).message || '保存空间隐私设置失败')
   } finally {
@@ -860,9 +876,11 @@ onMounted(async () => {
               <div>
                 <div class="flex items-center gap-2">
                   <h3 class="typescale-title-md text-on-surface">个人贡献与激励徽章</h3>
-                  <MTag :label="myStats.badge.label" tone="primary" />
+                  <MTag :label="auth.isAdmin ? '管理员' : myStats.badge.label" tone="primary" />
                 </div>
-                <p class="mt-1 typescale-body-sm text-on-surface-variant">{{ myStats.badge.hint }}</p>
+                <p v-if="!auth.isAdmin && myStats.badge.hint" class="mt-1 typescale-body-sm text-on-surface-variant">
+                  {{ myStats.badge.hint }}
+                </p>
               </div>
             </div>
 
@@ -962,8 +980,8 @@ onMounted(async () => {
               autocomplete="name"
               required
               :minlength="2"
-              :maxlength="24"
-              placeholder="2 到 24 个字符"
+              :maxlength="20"
+              placeholder="2 到 20 个字符"
             />
 
             <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -1128,6 +1146,90 @@ onMounted(async () => {
                   (v) => {
                     showDynamics = v
                     saveSpacePrivacy({ show_dynamics: v })
+                  }
+                "
+              />
+            </div>
+
+            <div class="flex items-center justify-between gap-3 px-4 py-3.5 sm:gap-4 sm:px-5 sm:py-4">
+              <div class="min-w-0 flex-1 space-y-1">
+                <p class="typescale-title-sm font-medium text-on-surface">公开我的上传资料列表</p>
+                <p class="typescale-body-sm text-on-surface-variant">
+                  默认开启；关闭后，其他用户在你的个人主页仅可看到上传数量，无法查看资料列表
+                </p>
+              </div>
+              <MSwitch
+                class="shrink-0"
+                :model-value="showUploads"
+                :disabled="savingPrivacy"
+                aria-label="公开我的上传资料列表"
+                @update:model-value="
+                  (v) => {
+                    showUploads = v
+                    saveSpacePrivacy({ show_uploads: v })
+                  }
+                "
+              />
+            </div>
+
+            <div class="flex items-center justify-between gap-3 px-4 py-3.5 sm:gap-4 sm:px-5 sm:py-4">
+              <div class="min-w-0 flex-1 space-y-1">
+                <p class="typescale-title-sm font-medium text-on-surface">公开我的合集列表</p>
+                <p class="typescale-body-sm text-on-surface-variant">
+                  默认开启；关闭后，其他用户在你的个人主页仅可看到合集数量，无法查看合集详情
+                </p>
+              </div>
+              <MSwitch
+                class="shrink-0"
+                :model-value="showCollections"
+                :disabled="savingPrivacy"
+                aria-label="公开我的合集列表"
+                @update:model-value="
+                  (v) => {
+                    showCollections = v
+                    saveSpacePrivacy({ show_collections: v })
+                  }
+                "
+              />
+            </div>
+
+            <div class="flex items-center justify-between gap-3 px-4 py-3.5 sm:gap-4 sm:px-5 sm:py-4">
+              <div class="min-w-0 flex-1 space-y-1">
+                <p class="typescale-title-sm font-medium text-on-surface">公开我的关注列表</p>
+                <p class="typescale-body-sm text-on-surface-variant">
+                  默认开启；关闭后，其他用户仅可看到你的关注人数，无法查看关注详情
+                </p>
+              </div>
+              <MSwitch
+                class="shrink-0"
+                :model-value="showFollowing"
+                :disabled="savingPrivacy"
+                aria-label="公开我的关注列表"
+                @update:model-value="
+                  (v) => {
+                    showFollowing = v
+                    saveSpacePrivacy({ show_following: v })
+                  }
+                "
+              />
+            </div>
+
+            <div class="flex items-center justify-between gap-3 px-4 py-3.5 sm:gap-4 sm:px-5 sm:py-4">
+              <div class="min-w-0 flex-1 space-y-1">
+                <p class="typescale-title-sm font-medium text-on-surface">公开我的粉丝列表</p>
+                <p class="typescale-body-sm text-on-surface-variant">
+                  默认开启；关闭后，其他用户仅可看到你的粉丝人数，无法查看粉丝详情
+                </p>
+              </div>
+              <MSwitch
+                class="shrink-0"
+                :model-value="showFollowers"
+                :disabled="savingPrivacy"
+                aria-label="公开我的粉丝列表"
+                @update:model-value="
+                  (v) => {
+                    showFollowers = v
+                    saveSpacePrivacy({ show_followers: v })
                   }
                 "
               />

@@ -33,9 +33,13 @@ export interface User {
   privacy_policy_required_version?: string
   needs_privacy_consent?: boolean
   allow_space_view?: boolean
+  show_uploads?: boolean
+  show_collections?: boolean
   show_likes?: boolean
   show_favorites?: boolean
   show_dynamics?: boolean
+  show_following?: boolean
+  show_followers?: boolean
   created_at: string
 }
 
@@ -294,9 +298,13 @@ export interface PublicUserProfile {
 
 export interface SpacePrivacySettings {
   allow_space_view: boolean
+  show_uploads: boolean
+  show_collections: boolean
   show_likes: boolean
   show_favorites: boolean
   show_dynamics: boolean
+  show_following: boolean
+  show_followers: boolean
 }
 
 export interface PublicUserSpaceData {

@@ -112,9 +112,13 @@ type User struct {
 	PrivacyPolicyVersion string     `gorm:"size:32;not null;default:''" json:"privacy_policy_version"`
 	PrivacyAgreedAt      *time.Time `json:"privacy_agreed_at,omitempty"`
 	AllowSpaceView       bool       `gorm:"not null;default:true" json:"allow_space_view"`
+	ShowUploads          bool       `gorm:"not null;default:true" json:"show_uploads"`
+	ShowCollections      bool       `gorm:"not null;default:true" json:"show_collections"`
 	ShowLikes            bool       `gorm:"not null;default:false" json:"show_likes"`
 	ShowFavorites        bool       `gorm:"not null;default:false" json:"show_favorites"`
 	ShowDynamics         bool       `gorm:"not null;default:true" json:"show_dynamics"`
+	ShowFollowing        bool       `gorm:"not null;default:true" json:"show_following"`
+	ShowFollowers        bool       `gorm:"not null;default:true" json:"show_followers"`
 	CreatedAt            time.Time  `json:"created_at"`
 	UpdatedAt            time.Time  `json:"updated_at"`
 }

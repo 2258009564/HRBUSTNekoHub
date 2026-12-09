@@ -102,7 +102,7 @@ func (h *UserSpaceHandler) GetSpace(c *gin.Context) {
 
 	isSelf := viewer != nil && viewer.ID == target.ID
 	var dynamicCount int64
-	if (target.ShowDynamics || isSelf) && h.db.Migrator().HasTable(&model.DynamicPost{}) {
+	if h.db.Migrator().HasTable(&model.DynamicPost{}) {
 		_ = h.db.Model(&model.DynamicPost{}).
 			Where("user_id = ? AND status = ?", target.ID, model.DynamicStatusActive).
 			Count(&dynamicCount).Error
@@ -137,9 +137,13 @@ func (h *UserSpaceHandler) GetSpace(c *gin.Context) {
 		},
 		"privacy": gin.H{
 			"allow_space_view": target.AllowSpaceView,
+			"show_uploads":     target.ShowUploads,
+			"show_collections": target.ShowCollections,
 			"show_likes":       target.ShowLikes,
 			"show_favorites":   target.ShowFavorites,
 			"show_dynamics":    target.ShowDynamics,
+			"show_following":   target.ShowFollowing,
+			"show_followers":   target.ShowFollowers,
 		},
 		"is_self":      isSelf,
 		"is_following": isFollowing,
@@ -147,8 +151,16 @@ func (h *UserSpaceHandler) GetSpace(c *gin.Context) {
 }
 
 func (h *UserSpaceHandler) ListMaterials(c *gin.Context) {
-	target, _, ok := h.loadAccessibleSpaceUser(c)
+	target, viewer, ok := h.loadAccessibleSpaceUser(c)
 	if !ok {
+		return
+	}
+	isSelf := viewer != nil && viewer.ID == target.ID
+	if !target.ShowUploads && !isSelf {
+		c.JSON(http.StatusForbidden, gin.H{
+			"error":           "该用户已关闭上传资料列表对外展示",
+			"section_private": true,
+		})
 		return
 	}
 
@@ -190,8 +202,16 @@ func (h *UserSpaceHandler) ListMaterials(c *gin.Context) {
 }
 
 func (h *UserSpaceHandler) ListCollections(c *gin.Context) {
-	target, _, ok := h.loadAccessibleSpaceUser(c)
+	target, viewer, ok := h.loadAccessibleSpaceUser(c)
 	if !ok {
+		return
+	}
+	isSelf := viewer != nil && viewer.ID == target.ID
+	if !target.ShowCollections && !isSelf {
+		c.JSON(http.StatusForbidden, gin.H{
+			"error":           "该用户已关闭合集列表对外展示",
+			"section_private": true,
+		})
 		return
 	}
 
@@ -485,6 +505,14 @@ func (h *UserSpaceHandler) ListFollowing(c *gin.Context) {
 	if !ok {
 		return
 	}
+	isSelf := viewer != nil && viewer.ID == target.ID
+	if !target.ShowFollowing && !isSelf {
+		c.JSON(http.StatusForbidden, gin.H{
+			"error":           "该用户已关闭关注列表对外展示",
+			"section_private": true,
+		})
+		return
+	}
 
 	var follows []model.UserFollow
 	if err := h.db.Preload("Following").Preload("Following.Major").
@@ -511,6 +539,14 @@ func (h *UserSpaceHandler) ListFollowing(c *gin.Context) {
 func (h *UserSpaceHandler) ListFollowers(c *gin.Context) {
 	target, viewer, ok := h.loadAccessibleSpaceUser(c)
 	if !ok {
+		return
+	}
+	isSelf := viewer != nil && viewer.ID == target.ID
+	if !target.ShowFollowers && !isSelf {
+		c.JSON(http.StatusForbidden, gin.H{
+			"error":           "该用户已关闭粉丝列表对外展示",
+			"section_private": true,
+		})
 		return
 	}
 

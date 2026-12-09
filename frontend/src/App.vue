@@ -58,14 +58,9 @@ const isDynamicDetail = computed(() => route.name === 'dynamics-detail')
 const isDynamics = computed(() => isDynamicsList.value || isDynamicDetail.value)
 const isDynamicPublish = computed(() => route.name === 'dynamics-new')
 const hasTopbarCenter = computed(
-  () =>
-    (showSidebar.value && !isPreview.value) ||
-    isDynamics.value ||
-    (isUserSpace.value && Boolean(catalog.viewingSpace)),
+  () => (showSidebar.value && !isPreview.value) || isDynamics.value,
 )
-const topbarTitleVisibility = computed<'always' | 'sm' | 'lg'>(() =>
-  isUserSpace.value ? 'lg' : 'sm',
-)
+const topbarTitleVisibility = computed<'always' | 'sm' | 'lg'>(() => 'sm')
 const inBetterHRBUSTAndroid = ref(isBetterHRBUSTAndroid())
 
 const PROFILE_SECTION_TITLES: Record<string, string> = {
@@ -1002,34 +997,6 @@ onUnmounted(() => {
               </span>
             </button>
           </div>
-
-          <!-- 对外个人空间顶栏中间区：固定用户信息胶囊（不随下方标签切换） -->
-          <div
-            v-else-if="isUserSpace && catalog.viewingSpace"
-            class="mx-auto hidden min-w-0 items-center gap-2 rounded-full border border-outline-variant/50 bg-surface-container/80 px-3 py-1 lg:inline-flex"
-          >
-            <MAvatar
-              :src="resolveApiUrl(catalog.viewingSpace.avatarUrl)"
-              :name="catalog.viewingSpace.nickname"
-              size="s"
-              class="!h-6 !w-6 !typescale-label-sm"
-            />
-            <span class="max-w-36 truncate typescale-label-lg font-medium text-on-surface">
-              {{ catalog.viewingSpace.nickname }}
-            </span>
-            <MStatusPill
-              icon-only
-              :badge="catalog.viewingSpace.badge"
-              :label="catalog.viewingSpace.badgeLabel"
-              :role="catalog.viewingSpace.role"
-            />
-            <span
-              v-if="catalog.viewingSpace.majorName"
-              class="max-w-40 truncate rounded-full bg-secondary-container/70 px-2 py-0.5 typescale-label-sm text-on-secondary-container"
-            >
-              {{ catalog.viewingSpace.majorName }}
-            </span>
-          </div>
         </template>
 
         <!-- 移动端首页顶栏第二行：标题计数 + 搜索框 + 筛选按钮 -->
@@ -1172,42 +1139,6 @@ onUnmounted(() => {
               </MTooltip>
             </div>
 
-            <!-- 对外个人空间顶栏右侧：分享主页 / 关注 / 空间管理 -->
-            <div v-else-if="isUserSpace && catalog.viewingSpace" key="user-space-actions" class="flex items-center gap-1.5 sm:gap-2">
-              <MTooltip text="分享主页" placement="bottom">
-                <MIconButton
-                  variant="tonal"
-                  size="xs"
-                  icon="share"
-                  aria-label="分享主页"
-                  @click="catalog.viewingSpace.onShareSpace?.()"
-                />
-              </MTooltip>
-
-              <template v-if="catalog.viewingSpace.isSelf">
-                <MButton
-                  variant="tonal"
-                  size="s"
-                  icon="shield_person"
-                  @click="router.push({ path: '/profile', query: { tab: 'privacy' } })"
-                >
-                  <span class="hidden sm:inline">隐私设置</span>
-                  <span class="sm:hidden">隐私</span>
-                </MButton>
-              </template>
-              <template v-else>
-                <MButton
-                  :variant="catalog.viewingSpace.isFollowing ? 'tonal' : 'filled'"
-                  size="s"
-                  :icon="catalog.viewingSpace.isFollowing ? 'check' : 'person_add'"
-                  :loading="catalog.viewingSpace.followBusy"
-                  @click="catalog.viewingSpace.onToggleFollow?.()"
-                >
-                  {{ catalog.viewingSpace.isFollowing ? '已关注' : '关注' }}
-                </MButton>
-              </template>
-            </div>
-
             <!-- 校园动态页顶栏右侧：我的动态 + 发布动态 -->
             <div v-else-if="isDynamics && !(isDynamicDetail && false)" key="dynamics-actions" class="flex items-center gap-1.5 sm:gap-2">
               <template v-if="auth.isLoggedIn">
@@ -1282,8 +1213,8 @@ onUnmounted(() => {
             </div>
           </Transition>
 
-          <!-- 个人空间入口（点赞 / 收藏 / 合集 / 上传管理；动态页隐藏） -->
-          <template v-if="!isSpace && !isDynamics && !isDynamicPublish">
+          <!-- 个人空间入口（点赞 / 收藏 / 合集 / 上传管理；动态页与他人空间隐藏） -->
+          <template v-if="!isSpace && !isUserSpace && !isDynamics && !isDynamicPublish">
             <span class="hidden sm:inline-flex">
               <MButton
                 variant="tonal"

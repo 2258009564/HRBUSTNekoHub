@@ -134,8 +134,8 @@ func validatePasswordPair(password, confirm string) string {
 
 func validateNickname(raw string) (string, string) {
 	nickname := strings.TrimSpace(raw)
-	if len([]rune(nickname)) < 2 || len([]rune(nickname)) > 24 {
-		return "", "昵称长度需在 2 到 24 个字符之间"
+	if len([]rune(nickname)) < 2 || len([]rune(nickname)) > 20 {
+		return "", "昵称长度需在 2 到 20 个字符之间"
 	}
 	return nickname, ""
 }
@@ -721,7 +721,7 @@ func computeIncentiveBadge(uploads, downloads, likes int64) incentiveBadge {
 	case score >= 30 || uploads >= 2:
 		return incentiveBadge{Level: "helper", Label: "热心学长", Hint: "积极分享学习笔记，帮助同学们少走弯路"}
 	default:
-		return incentiveBadge{Level: "newcomer", Label: "萌新学者", Hint: "上传资料或收获点赞即可解锁更高荣誉徽章"}
+		return incentiveBadge{Level: "newcomer", Label: "萌新学者", Hint: ""}
 	}
 }
 
@@ -804,10 +804,14 @@ func (h *AuthHandler) UpdateProfile(c *gin.Context) {
 }
 
 type updateSpacePrivacyReq struct {
-	AllowSpaceView *bool `json:"allow_space_view"`
-	ShowLikes      *bool `json:"show_likes"`
-	ShowFavorites  *bool `json:"show_favorites"`
-	ShowDynamics   *bool `json:"show_dynamics"`
+	AllowSpaceView  *bool `json:"allow_space_view"`
+	ShowUploads     *bool `json:"show_uploads"`
+	ShowCollections *bool `json:"show_collections"`
+	ShowLikes       *bool `json:"show_likes"`
+	ShowFavorites   *bool `json:"show_favorites"`
+	ShowDynamics    *bool `json:"show_dynamics"`
+	ShowFollowing   *bool `json:"show_following"`
+	ShowFollowers   *bool `json:"show_followers"`
 }
 
 func (h *AuthHandler) UpdateSpacePrivacy(c *gin.Context) {
@@ -823,6 +827,14 @@ func (h *AuthHandler) UpdateSpacePrivacy(c *gin.Context) {
 		updates["allow_space_view"] = *req.AllowSpaceView
 		user.AllowSpaceView = *req.AllowSpaceView
 	}
+	if req.ShowUploads != nil {
+		updates["show_uploads"] = *req.ShowUploads
+		user.ShowUploads = *req.ShowUploads
+	}
+	if req.ShowCollections != nil {
+		updates["show_collections"] = *req.ShowCollections
+		user.ShowCollections = *req.ShowCollections
+	}
 	if req.ShowLikes != nil {
 		updates["show_likes"] = *req.ShowLikes
 		user.ShowLikes = *req.ShowLikes
@@ -834,6 +846,14 @@ func (h *AuthHandler) UpdateSpacePrivacy(c *gin.Context) {
 	if req.ShowDynamics != nil {
 		updates["show_dynamics"] = *req.ShowDynamics
 		user.ShowDynamics = *req.ShowDynamics
+	}
+	if req.ShowFollowing != nil {
+		updates["show_following"] = *req.ShowFollowing
+		user.ShowFollowing = *req.ShowFollowing
+	}
+	if req.ShowFollowers != nil {
+		updates["show_followers"] = *req.ShowFollowers
+		user.ShowFollowers = *req.ShowFollowers
 	}
 
 	if len(updates) > 0 {
@@ -1081,9 +1101,13 @@ func userDTO(u *model.User) gin.H {
 		"privacy_policy_required_version": model.CurrentPrivacyPolicyVersion,
 		"needs_privacy_consent":           u.PrivacyPolicyVersion != model.CurrentPrivacyPolicyVersion,
 		"allow_space_view":                u.AllowSpaceView,
+		"show_uploads":                    u.ShowUploads,
+		"show_collections":                u.ShowCollections,
 		"show_likes":                      u.ShowLikes,
 		"show_favorites":                  u.ShowFavorites,
 		"show_dynamics":                   u.ShowDynamics,
+		"show_following":                  u.ShowFollowing,
+		"show_followers":                  u.ShowFollowers,
 		"created_at":                      u.CreatedAt,
 	}
 }

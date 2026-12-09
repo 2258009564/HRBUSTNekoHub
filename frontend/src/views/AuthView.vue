@@ -443,7 +443,9 @@ async function submitResetPassword() {
           autocomplete="name"
           enterkeyhint="next"
           required
-          placeholder="如：理工某同学（资料卡片上展示）"
+          :minlength="2"
+          :maxlength="20"
+          placeholder="如：理工某同学（2 到 20 个字符）"
         />
 
         <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
