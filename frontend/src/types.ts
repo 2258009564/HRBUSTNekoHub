@@ -35,6 +35,7 @@ export interface User {
   allow_space_view?: boolean
   show_likes?: boolean
   show_favorites?: boolean
+  show_dynamics?: boolean
   created_at: string
 }
 
@@ -295,6 +296,7 @@ export interface SpacePrivacySettings {
   allow_space_view: boolean
   show_likes: boolean
   show_favorites: boolean
+  show_dynamics: boolean
 }
 
 export interface PublicUserSpaceData {
@@ -374,6 +376,8 @@ export interface DynamicCommentItem {
   user_badge_kind?: BadgeKind
   user_role?: 'user' | 'admin'
   is_author: boolean
+  is_uploader?: boolean
+  root_id?: number | null
   parent_id?: number | null
   reply_to_user_id?: number | null
   reply_to_nickname?: string
@@ -381,7 +385,13 @@ export interface DynamicCommentItem {
   status: 'active' | 'hidden' | 'deleted'
   moderation_source?: string
   moderation_reason?: string
+  hidden_by?: number | null
+  like_count: number
+  reply_count: number
+  share_count: number
+  liked_by_me?: boolean
   created_at: string
+  preview_replies?: DynamicCommentItem[]
 }
 
 export interface DynamicPage {

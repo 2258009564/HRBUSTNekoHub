@@ -11,8 +11,9 @@ const props = withDefaults(
     sticky?: boolean
     fullWidth?: boolean
     translucent?: boolean
+    titleVisibility?: 'always' | 'sm' | 'lg'
   }>(),
-  { variant: 'small', sticky: true, fullWidth: false, translucent: false },
+  { variant: 'small', sticky: true, fullWidth: false, translucent: false, titleVisibility: 'always' },
 )
 
 const classes = computed(() => [
@@ -44,6 +45,7 @@ const classes = computed(() => [
         v-if="$slots.title || (variant !== 'large' && title)"
         :class="[
           'pointer-events-auto min-w-0 flex-1',
+          titleVisibility === 'sm' ? 'hidden sm:block' : titleVisibility === 'lg' ? 'hidden lg:block' : '',
           variant === 'center' ? 'text-center' : '',
         ]"
       >

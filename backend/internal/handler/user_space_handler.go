@@ -100,8 +100,9 @@ func (h *UserSpaceHandler) GetSpace(c *gin.Context) {
 		Where("user_id = ? AND (scope = ? OR scope = '') AND (status = ? OR status = '')", target.ID, model.CollectionScopePersonal, model.CollectionStatusActive).
 		Count(&collectionCount).Error
 
+	isSelf := viewer != nil && viewer.ID == target.ID
 	var dynamicCount int64
-	if h.db.Migrator().HasTable(&model.DynamicPost{}) {
+	if (target.ShowDynamics || isSelf) && h.db.Migrator().HasTable(&model.DynamicPost{}) {
 		_ = h.db.Model(&model.DynamicPost{}).
 			Where("user_id = ? AND status = ?", target.ID, model.DynamicStatusActive).
 			Count(&dynamicCount).Error
@@ -113,7 +114,6 @@ func (h *UserSpaceHandler) GetSpace(c *gin.Context) {
 	var followingCount int64
 	_ = h.db.Model(&model.UserFollow{}).Where("follower_id = ?", target.ID).Count(&followingCount).Error
 
-	isSelf := viewer != nil && viewer.ID == target.ID
 	isFollowing := false
 	if viewer != nil && !isSelf {
 		var cnt int64
@@ -139,6 +139,7 @@ func (h *UserSpaceHandler) GetSpace(c *gin.Context) {
 			"allow_space_view": target.AllowSpaceView,
 			"show_likes":       target.ShowLikes,
 			"show_favorites":   target.ShowFavorites,
+			"show_dynamics":    target.ShowDynamics,
 		},
 		"is_self":      isSelf,
 		"is_following": isFollowing,
@@ -533,4 +534,37 @@ func (h *UserSpaceHandler) ListFollowers(c *gin.Context) {
 		})
 	}
 	c.JSON(http.StatusOK, gin.H{"items": h.serializeFollowRows(viewer, rows)})
+}
+
+func (h *UserSpaceHandler) ListDynamics(c *gin.Context) {
+	target, viewer, ok := h.loadAccessibleSpaceUser(c)
+	if !ok {
+		return
+	}
+
+	isSelf := viewer != nil && viewer.ID == target.ID
+	if !target.ShowDynamics && !isSelf {
+		c.JSON(http.StatusForbidden, gin.H{
+			"error":           "该用户已关闭动态对外展示",
+			"section_private": true,
+		})
+		return
+	}
+
+	if !h.db.Migrator().HasTable(&model.DynamicPost{}) {
+		c.JSON(http.StatusOK, gin.H{"items": []dynamicDTO{}})
+		return
+	}
+
+	var rows []model.DynamicPost
+	if err := h.db.Preload("User").Preload("Major").Preload("Material").Preload("Material.Major").
+		Where("user_id = ? AND status = ?", target.ID, model.DynamicStatusActive).
+		Order("created_at DESC").
+		Limit(50).
+		Find(&rows).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "获取用户动态失败"})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{"items": hydrateDynamicsList(h.db, c, rows)})
 }

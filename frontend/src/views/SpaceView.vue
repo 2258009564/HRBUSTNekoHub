@@ -383,6 +383,17 @@ function onDynamicUpdated(updated: DynamicPostItem) {
   myDynamics.value = myDynamics.value.map((d) => (d.id === updated.id ? updated : d))
 }
 
+watch(
+  () => catalog.lastDynamicCommentDelta.seq,
+  () => {
+    const { dynamicId, delta } = catalog.lastDynamicCommentDelta
+    if (!dynamicId || !delta) return
+    myDynamics.value = myDynamics.value.map((d) =>
+      d.id === dynamicId ? { ...d, comment_count: Math.max(0, (d.comment_count || 0) + delta) } : d,
+    )
+  },
+)
+
 async function confirmDeleteDynamic() {
   if (!deletingDynamicId.value || deletingDynamicBusy.value) return
   deletingDynamicBusy.value = true
@@ -1105,9 +1116,9 @@ onMounted(() => {
               variant="filled"
               size="xs"
               icon="edit"
-              @click="router.push('/dynamics')"
+              @click="router.push('/dynamics/new')"
             >
-              前往动态广场发布
+              发布新动态
             </MButton>
           </div>
 
@@ -1126,6 +1137,7 @@ onMounted(() => {
               @updated="onDynamicUpdated"
               @deleted="deletingDynamicId = $event"
               @share="sharingDynamic = $event"
+              @open-comments="catalog.openDynamicComments($event)"
             />
           </div>
         </MCard>

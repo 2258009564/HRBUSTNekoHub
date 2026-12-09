@@ -8,6 +8,7 @@ const props = defineProps<{
   material?: Material | null
   comment?: CommentItem | null
   dynamic?: DynamicPostItem | null
+  commentKind?: 'material' | 'dynamic'
 }>()
 
 const emit = defineEmits<{ close: []; submitted: [] }>()
@@ -57,7 +58,9 @@ async function submitReport() {
   error.value = ''
   try {
     const endpoint = props.comment
-      ? `/api/comments/${props.comment.id}/report`
+      ? props.commentKind === 'dynamic'
+        ? `/api/dynamic-comments/${props.comment.id}/report`
+        : `/api/comments/${props.comment.id}/report`
       : props.dynamic
         ? `/api/dynamics/${props.dynamic.id}/report`
         : `/api/materials/${props.material!.id}/report`

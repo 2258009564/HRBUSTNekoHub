@@ -26,6 +26,18 @@ const router = createRouter({
       meta: { title: '校园动态' },
     },
     {
+      path: '/dynamics/new',
+      name: 'dynamics-new',
+      component: () => import('../views/DynamicPublishView.vue'),
+      meta: { title: '发布动态', requiresAuth: true },
+    },
+    {
+      path: '/dynamics/:id(\\d+)',
+      name: 'dynamics-detail',
+      component: () => import('../views/DynamicsView.vue'),
+      meta: { title: '动态详情' },
+    },
+    {
       path: '/space',
       name: 'space',
       component: () => import('../views/SpaceView.vue'),

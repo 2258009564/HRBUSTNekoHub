@@ -32,9 +32,10 @@ const (
 	ReportStatusResolvedHidden  = "resolved_hidden"
 	ReportStatusDismissed       = "dismissed"
 
-	ReportTargetMaterial = "material"
-	ReportTargetComment  = "comment"
-	ReportTargetDynamic  = "dynamic"
+	ReportTargetMaterial       = "material"
+	ReportTargetComment        = "comment"
+	ReportTargetDynamic        = "dynamic"
+	ReportTargetDynamicComment = "dynamic_comment"
 
 	OutdatedFeedbackPending   = "pending"
 	OutdatedFeedbackAccepted  = "accepted"
@@ -113,6 +114,7 @@ type User struct {
 	AllowSpaceView       bool       `gorm:"not null;default:true" json:"allow_space_view"`
 	ShowLikes            bool       `gorm:"not null;default:false" json:"show_likes"`
 	ShowFavorites        bool       `gorm:"not null;default:false" json:"show_favorites"`
+	ShowDynamics         bool       `gorm:"not null;default:true" json:"show_dynamics"`
 	CreatedAt            time.Time  `json:"created_at"`
 	UpdatedAt            time.Time  `json:"updated_at"`
 }
@@ -360,13 +362,15 @@ type CommentFavorite struct {
 // Report represents a user report against a material, comment, or dynamic post.
 type Report struct {
 	ID             uint         `gorm:"primaryKey" json:"id"`
-	TargetType     string       `gorm:"index;size:16;not null;default:material" json:"target_type"`
-	MaterialID     uint         `gorm:"index;not null;default:0" json:"material_id"`
-	Material       Material     `gorm:"foreignKey:MaterialID" json:"material,omitempty"`
-	CommentID      *uint        `gorm:"index" json:"comment_id,omitempty"`
-	Comment        *Comment     `gorm:"foreignKey:CommentID" json:"-"`
-	DynamicID      *uint        `gorm:"index" json:"dynamic_id,omitempty"`
-	Dynamic        *DynamicPost `gorm:"foreignKey:DynamicID" json:"-"`
+	TargetType       string          `gorm:"index;size:24;not null;default:material" json:"target_type"`
+	MaterialID       uint            `gorm:"index;not null;default:0" json:"material_id"`
+	Material         Material        `gorm:"foreignKey:MaterialID" json:"material,omitempty"`
+	CommentID        *uint           `gorm:"index" json:"comment_id,omitempty"`
+	Comment          *Comment        `gorm:"foreignKey:CommentID" json:"-"`
+	DynamicID        *uint           `gorm:"index" json:"dynamic_id,omitempty"`
+	Dynamic          *DynamicPost    `gorm:"foreignKey:DynamicID" json:"-"`
+	DynamicCommentID *uint           `gorm:"index" json:"dynamic_comment_id,omitempty"`
+	DynamicComment   *DynamicComment `gorm:"foreignKey:DynamicCommentID" json:"-"`
 	TargetAuthorID uint       `gorm:"index;not null;default:0" json:"target_author_id"`
 	TargetTitle    string     `gorm:"size:255" json:"target_title"`
 	TargetSnippet  string     `gorm:"type:text" json:"target_snippet"`
@@ -488,6 +492,7 @@ type DynamicComment struct {
 	Dynamic          DynamicPost `gorm:"foreignKey:DynamicID" json:"-"`
 	UserID           uint        `gorm:"index;not null" json:"user_id"`
 	User             User        `gorm:"foreignKey:UserID" json:"-"`
+	RootID           *uint       `gorm:"index" json:"root_id,omitempty"`
 	ParentID         *uint       `gorm:"index" json:"parent_id,omitempty"`
 	ReplyToUserID    *uint       `json:"reply_to_user_id,omitempty"`
 	ReplyToUser      *User       `gorm:"foreignKey:ReplyToUserID" json:"-"`
@@ -498,8 +503,19 @@ type DynamicComment struct {
 	ModerationReason string      `gorm:"size:255;not null;default:''" json:"moderation_reason,omitempty"`
 	AutoHiddenAt     *time.Time  `json:"auto_hidden_at,omitempty"`
 	HiddenBy         *uint       `json:"hidden_by,omitempty"`
+	LikeCount        int64       `gorm:"not null;default:0" json:"like_count"`
+	ReplyCount       int64       `gorm:"not null;default:0" json:"reply_count"`
+	ShareCount       int64       `gorm:"not null;default:0" json:"share_count"`
 	CreatedAt        time.Time   `gorm:"index" json:"created_at"`
 	UpdatedAt        time.Time   `json:"updated_at"`
+}
+
+// DynamicCommentLike records a user's like on a dynamic comment.
+type DynamicCommentLike struct {
+	ID               uint      `gorm:"primaryKey"`
+	UserID           uint      `gorm:"uniqueIndex:idx_dcl_user_cmt;not null"`
+	DynamicCommentID uint      `gorm:"uniqueIndex:idx_dcl_user_cmt;index;not null"`
+	CreatedAt        time.Time
 }
 
 // ModerationLog records hide, restore, and delete operations for auditability.

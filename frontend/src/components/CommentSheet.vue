@@ -17,12 +17,13 @@ import {
 } from '../m3'
 import { STATE_LAYER } from '../m3/tones'
 import { useAuthStore } from '../stores/auth'
-import type { CommentItem, Material } from '../types'
+import type { CommentItem, DynamicPostItem, Material } from '../types'
 import { formatDateTime } from '../utils/format'
 
 const props = defineProps<{
   open: boolean
-  material: Material | null
+  material?: Material | null
+  dynamic?: DynamicPostItem | null
   highlightCommentId?: number | null
 }>()
 
@@ -31,6 +32,7 @@ const emit = defineEmits<{
   'update:dragY': [value: number]
   'update:dragging': [value: boolean]
   commentCountChanged: [materialId: number, delta: number]
+  dynamicCommentCountChanged: [dynamicId: number, delta: number]
   shareComment: [comment: CommentItem]
 }>()
 
@@ -92,9 +94,26 @@ const currentSortLabel = computed(() =>
   sort.value === 'hot' ? '按热度' : '按时间',
 )
 
+const isDynamic = computed(() => Boolean(props.dynamic))
+const activeTarget = computed(() => props.dynamic || props.material || null)
+
 const sheetTitle = computed(() =>
-  props.material ? `评论区 (${props.material.comment_count})` : '评论区',
+  activeTarget.value ? `评论区 (${activeTarget.value.comment_count})` : '评论区',
 )
+
+const targetSubtitle = computed(() => {
+  if (props.material) return props.material.title
+  if (props.dynamic) return props.dynamic.content
+  return ''
+})
+
+function emitCommentCountDelta(delta: number) {
+  if (props.dynamic) {
+    emit('dynamicCommentCountChanged', props.dynamic.id, delta)
+  } else if (props.material) {
+    emit('commentCountChanged', props.material.id, delta)
+  }
+}
 
 function selectSort(value: 'hot' | 'latest') {
   sort.value = value
@@ -180,13 +199,14 @@ watch(draft, () => {
 })
 
 async function loadComments() {
-  if (!props.material) return
+  if (!activeTarget.value) return
   loading.value = true
   error.value = ''
   try {
-    const res = await apiRequest<{ items: CommentItem[]; total: number }>(
-      `/api/materials/${props.material.id}/comments?sort=${sort.value}&page=1&page_size=50`,
-    )
+    const endpoint = isDynamic.value
+      ? `/api/dynamics/${activeTarget.value.id}/comments?sort=${sort.value}&page=1&page_size=50`
+      : `/api/materials/${activeTarget.value.id}/comments?sort=${sort.value}&page=1&page_size=50`
+    const res = await apiRequest<{ items: CommentItem[]; total: number }>(endpoint)
     comments.value = res.items
     total.value = res.total
     expandedReplies.value = {}
@@ -211,13 +231,13 @@ async function loadComments() {
 }
 
 watch(
-  () => [props.open, props.material?.id, sort.value],
+  () => [props.open, props.material?.id, props.dynamic?.id, sort.value],
   () => {
     if (!props.open) {
       reportingComment.value = null
       return
     }
-    if (props.open && props.material) {
+    if (props.open && activeTarget.value) {
       replyTarget.value = null
       loadComments()
       nextTick(() => syncComposerLayout())
@@ -262,13 +282,16 @@ function startReply(rootId: number, target: CommentItem) {
 }
 
 async function submitComment() {
-  if (!props.material || !requireVerifiedForComment()) return
+  if (!activeTarget.value || !requireVerifiedForComment()) return
   const content = draft.value.trim()
   if (!content) return
   submitting.value = true
   try {
+    const endpoint = isDynamic.value
+      ? `/api/dynamics/${activeTarget.value.id}/comments`
+      : `/api/materials/${activeTarget.value.id}/comments`
     const res = await apiRequest<{ item: CommentItem }>(
-      `/api/materials/${props.material.id}/comments`,
+      endpoint,
       {
         method: 'POST',
         body: JSON.stringify({
@@ -298,7 +321,7 @@ async function submitComment() {
       }
     }
     if (!isHidden) {
-      emit('commentCountChanged', props.material.id, 1)
+      emitCommentCountDelta(1)
     }
     draft.value = ''
     replyTarget.value = null
@@ -313,9 +336,10 @@ async function submitComment() {
 async function loadAllReplies(root: CommentItem) {
   loadingReplies.value[root.id] = true
   try {
-    const res = await apiRequest<{ items: CommentItem[] }>(
-      `/api/comments/${root.id}/replies?page=1&page_size=50`,
-    )
+    const endpoint = isDynamic.value
+      ? `/api/dynamic-comments/${root.id}/replies?page=1&page_size=50`
+      : `/api/comments/${root.id}/replies?page=1&page_size=50`
+    const res = await apiRequest<{ items: CommentItem[] }>(endpoint)
     expandedReplies.value[root.id] = res.items
   } catch (e) {
     snackbar.error((e as Error).message || '加载回复失败')
@@ -327,8 +351,11 @@ async function loadAllReplies(root: CommentItem) {
 async function toggleLike(item: CommentItem) {
   if (!requireLogin()) return
   try {
+    const endpoint = isDynamic.value
+      ? `/api/dynamic-comments/${item.id}/like`
+      : `/api/comments/${item.id}/like`
     const res = await apiRequest<{ liked: boolean; like_count: number }>(
-      `/api/comments/${item.id}/like`,
+      endpoint,
       { method: 'POST' },
     )
     item.liked_by_me = res.liked
@@ -368,12 +395,15 @@ function openReportComment(item: CommentItem) {
 
 async function deleteComment(item: CommentItem, root?: CommentItem) {
   try {
-    await apiRequest(`/api/comments/${item.id}`, { method: 'DELETE' })
+    const endpoint = isDynamic.value
+      ? `/api/dynamic-comments/${item.id}`
+      : `/api/comments/${item.id}`
+    await apiRequest(endpoint, { method: 'DELETE' })
     if (!root) {
       const removedCount = 1 + item.reply_count
       comments.value = comments.value.filter((c) => c.id !== item.id)
       total.value = Math.max(0, total.value - 1)
-      if (props.material) emit('commentCountChanged', props.material.id, -removedCount)
+      emitCommentCountDelta(-removedCount)
     } else {
       root.reply_count = Math.max(0, root.reply_count - 1)
       if (expandedReplies.value[root.id]) {
@@ -382,7 +412,7 @@ async function deleteComment(item: CommentItem, root?: CommentItem) {
       if (root.preview_replies) {
         root.preview_replies = root.preview_replies.filter((r) => r.id !== item.id)
       }
-      if (props.material) emit('commentCountChanged', props.material.id, -1)
+      emitCommentCountDelta(-1)
     }
     snackbar.show('评论已删除')
   } catch (e) {
@@ -471,9 +501,9 @@ function visibleReplies(root: CommentItem): CommentItem[] {
       </button>
     </div>
 
-    <div v-if="material" class="flex min-h-0 flex-1 flex-col gap-2.5 px-3 pb-3">
+    <div v-if="activeTarget" class="flex min-h-0 flex-1 flex-col gap-2.5 px-3 pb-3">
       <p class="truncate px-1 typescale-body-sm font-medium text-on-surface-variant">
-        {{ material.title }}
+        {{ targetSubtitle }}
       </p>
 
       <div class="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain pr-1">
@@ -786,6 +816,7 @@ function visibleReplies(root: CommentItem): CommentItem[] {
 
     <ReportDialog
       :comment="reportingComment"
+      :comment-kind="isDynamic ? 'dynamic' : 'material'"
       @close="reportingComment = null"
       @submitted="snackbar.show('评论举报已提交，感谢反馈')"
     />

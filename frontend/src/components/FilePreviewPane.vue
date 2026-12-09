@@ -4,6 +4,7 @@ import { apiRequest } from '../api/client'
 import { MBanner, MButton, MLoadingIndicator } from '../m3'
 import type { Material } from '../types'
 import { downloadMaterialDirect } from '../utils/download'
+import { isBetterHRBUSTAndroid } from '../utils/betterhrbust'
 import { canPreviewExt, formatBytes } from '../utils/format'
 import DocxPreview from './office/DocxPreview.vue'
 import LegacyOfficePreview from './office/LegacyOfficePreview.vue'
@@ -45,6 +46,14 @@ const needsLargeOfficeConfirm = computed(
     props.material.file_size > OFFICE_SIZE_WARN_BYTES,
 )
 
+/**
+ * BetterHRBUST 的 WebView 没有内置 PDF 阅读器：iframe 加载 PDF 会被系统当成下载，
+ * 同时留下空白页面。客户端内改为显式下载提示，避免误触发下载。
+ * 后续网页接入 PDF 渲染后可移除该分支。
+ */
+const inBetterHRBUSTAndroid = isBetterHRBUSTAndroid()
+const needsManualPdfDownload = computed(() => isPdf.value && inBetterHRBUSTAndroid)
+
 async function handleDownloadFallback() {
   if (downloading.value) return
   downloading.value = true
@@ -71,6 +80,11 @@ async function loadPreview(forceLarge = false) {
 
   if (!canPreviewExt(ext.value)) {
     error.value = '该格式暂不支持浏览器在线预览，请直接下载查看'
+    return
+  }
+
+  // 客户端内不申请 PDF 预览链接，避免 iframe 触发系统下载与空白页
+  if (needsManualPdfDownload.value) {
     return
   }
 
@@ -135,7 +149,27 @@ onUnmounted(() => {
     </MBanner>
 
     <div
-      v-if="needsLargeOfficeConfirm"
+      v-if="needsManualPdfDownload"
+      class="flex flex-1 flex-col items-center justify-center py-8"
+    >
+      <MBanner tone="warning" title="客户端内暂不支持 PDF 在线预览" class="w-full max-w-xl">
+        为避免退出客户端或触发下载，PDF 已改为手动获取。请下载后使用系统应用打开，网页端将陆续支持在线预览。
+        <template #actions>
+          <MButton
+            variant="filled"
+            size="s"
+            icon="download"
+            :loading="downloading"
+            @click="handleDownloadFallback"
+          >
+            下载 PDF
+          </MButton>
+        </template>
+      </MBanner>
+    </div>
+
+    <div
+      v-else-if="needsLargeOfficeConfirm"
       class="flex flex-1 flex-col items-center justify-center py-8"
     >
       <MBanner tone="warning" title="文件较大，建议确认后再在线预览" class="w-full max-w-xl">

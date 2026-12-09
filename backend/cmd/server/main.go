@@ -48,6 +48,7 @@ func main() {
 		&model.DynamicPost{},
 		&model.DynamicLike{},
 		&model.DynamicComment{},
+		&model.DynamicCommentLike{},
 		&model.ModerationLog{},
 	); err != nil {
 		log.Fatalf("auto migrate failed: %v", err)

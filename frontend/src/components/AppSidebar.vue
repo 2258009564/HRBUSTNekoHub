@@ -7,14 +7,34 @@ import { useCatalogStore } from '../stores/catalog'
 import type { Major, MaterialCategory } from '../types'
 import CatalogPanel from './CatalogPanel.vue'
 
-withDefaults(defineProps<{ inDrawer?: boolean }>(), { inDrawer: false })
+const props = withDefaults(defineProps<{ inDrawer?: boolean }>(), { inDrawer: false })
 
 const route = useRoute()
 const router = useRouter()
 const auth = useAuthStore()
 const catalog = useCatalogStore()
 
+function navigateAfterDrawerClose(fn: () => void) {
+  if (props.inDrawer && catalog.drawerOpen) {
+    catalog.drawerOpen = false
+    // 等待 MNavigationDrawer 的 useBackHandler 微任务清理完临时历史记录后再执行路由跳转，避免 popstate 撤销导航
+    window.setTimeout(fn, 30)
+  } else {
+    catalog.drawerOpen = false
+    fn()
+  }
+}
+
 const isHome = computed(() => route.path === '/')
+const isDynamicsRoute = computed(() => route.path.startsWith('/dynamics'))
+
+function openDynamics() {
+  navigateAfterDrawerClose(() => {
+    if (route.path !== '/dynamics') {
+      router.push('/dynamics')
+    }
+  })
+}
 
 const categoryOptions: Array<{ value: MaterialCategory; label: string }> = [
   { value: 'course', label: '课程资料' },
@@ -41,7 +61,6 @@ watch(
 function switchCategory(next: string | number) {
   const cat: MaterialCategory = next === 'major' ? 'major' : 'course'
   catalog.activeCategory = cat
-  catalog.drawerOpen = false
   if (isHome.value) {
     const query: Record<string, string> = {}
     for (const [key, value] of Object.entries(route.query)) {
@@ -59,9 +78,13 @@ function switchCategory(next: string | number) {
       if (typeof value === 'string' && value) query[key] = value
     }
     if (cat === 'major') query.category = 'major'
-    router.replace({ query })
+    navigateAfterDrawerClose(() => {
+      router.replace({ query })
+    })
   } else {
-    router.push({ path: '/', query: cat === 'major' ? { category: 'major' } : {} })
+    navigateAfterDrawerClose(() => {
+      router.push({ path: '/', query: cat === 'major' ? { category: 'major' } : {} })
+    })
   }
 }
 
@@ -84,65 +107,69 @@ const filteredPublicCollections = computed(() => {
 })
 
 function selectAllMajorMaterials() {
-  catalog.drawerOpen = false
-  if (isHome.value) {
-    const query: Record<string, string> = {}
-    for (const [key, value] of Object.entries(route.query)) {
-      if (key === 'collection' || key === 'page') continue
-      if (typeof value === 'string' && value) query[key] = value
+  navigateAfterDrawerClose(() => {
+    if (isHome.value) {
+      const query: Record<string, string> = {}
+      for (const [key, value] of Object.entries(route.query)) {
+        if (key === 'collection' || key === 'page') continue
+        if (typeof value === 'string' && value) query[key] = value
+      }
+      query.category = 'major'
+      router.replace({ query })
+    } else {
+      router.push({ path: '/', query: { category: 'major' } })
     }
-    query.category = 'major'
-    router.replace({ query })
-  } else {
-    router.push({ path: '/', query: { category: 'major' } })
-  }
+  })
 }
 
 function selectPublicCollection(colId: number) {
-  catalog.drawerOpen = false
-  if (isHome.value) {
-    const query: Record<string, string> = {}
-    for (const [key, value] of Object.entries(route.query)) {
-      if (key === 'page' || key === 'college' || key === 'major' || key === 'course' || key === 'grade') continue
-      if (typeof value === 'string' && value) query[key] = value
+  navigateAfterDrawerClose(() => {
+    if (isHome.value) {
+      const query: Record<string, string> = {}
+      for (const [key, value] of Object.entries(route.query)) {
+        if (key === 'page' || key === 'college' || key === 'major' || key === 'course' || key === 'grade') continue
+        if (typeof value === 'string' && value) query[key] = value
+      }
+      query.category = 'major'
+      query.collection = String(colId)
+      router.replace({ query })
+    } else {
+      router.push({ path: '/', query: { category: 'major', collection: String(colId) } })
     }
-    query.category = 'major'
-    query.collection = String(colId)
-    router.replace({ query })
-  } else {
-    router.push({ path: '/', query: { category: 'major', collection: String(colId) } })
-  }
+  })
 }
 
 function selectAll() {
-  catalog.drawerOpen = false
-  if (isHome.value) {
-    const next: Record<string, string> = {}
-    for (const [key, value] of Object.entries(route.query)) {
-      if (key === 'college' || key === 'major' || key === 'course' || key === 'collection' || key === 'page') continue
-      if (typeof value === 'string' && value) next[key] = value
+  navigateAfterDrawerClose(() => {
+    if (isHome.value) {
+      const next: Record<string, string> = {}
+      for (const [key, value] of Object.entries(route.query)) {
+        if (key === 'college' || key === 'major' || key === 'course' || key === 'collection' || key === 'page') continue
+        if (typeof value === 'string' && value) next[key] = value
+      }
+      router.replace({ query: next })
+    } else {
+      router.push({ path: '/' })
     }
-    router.replace({ query: next })
-  } else {
-    router.push({ path: '/' })
-  }
+  })
 }
 
 function selectMajor(major: Major) {
   catalog.expandCollege(major.college)
-  catalog.drawerOpen = false
-  if (isHome.value) {
-    const next: Record<string, string> = {}
-    for (const [key, value] of Object.entries(route.query)) {
-      if (key === 'page' || key === 'course' || key === 'collection') continue
-      if (typeof value === 'string' && value) next[key] = value
+  navigateAfterDrawerClose(() => {
+    if (isHome.value) {
+      const next: Record<string, string> = {}
+      for (const [key, value] of Object.entries(route.query)) {
+        if (key === 'page' || key === 'course' || key === 'collection') continue
+        if (typeof value === 'string' && value) next[key] = value
+      }
+      next.college = major.college
+      next.major = String(major.id)
+      router.replace({ query: next })
+    } else {
+      router.push({ path: '/', query: { college: major.college, major: String(major.id) } })
     }
-    next.college = major.college
-    next.major = String(major.id)
-    router.replace({ query: next })
-  } else {
-    router.push({ path: '/', query: { college: major.college, major: String(major.id) } })
-  }
+  })
 }
 
 watch(
@@ -186,6 +213,22 @@ onMounted(() => {
     </div>
 
     <div class="px-3 pt-2">
+      <button
+        type="button"
+        :aria-current="isDynamicsRoute ? 'page' : undefined"
+        :class="[
+          'mb-2 flex min-h-10 w-full cursor-pointer items-center gap-2.5 rounded-full px-3.5 py-2 text-left transition-colors spring-effects-fast',
+          isDynamicsRoute
+            ? 'bg-secondary-container font-medium text-on-secondary-container'
+            : 'text-on-surface-variant hover:bg-on-surface/8 hover:text-on-surface',
+        ]"
+        @click="openDynamics"
+      >
+        <MIcon name="dynamic_feed" :size="20" :class="isDynamicsRoute ? 'text-primary' : ''" />
+        <span class="min-w-0 flex-1 truncate typescale-label-lg">校园动态</span>
+        <MIcon name="chevron_right" :size="18" class="opacity-60" />
+      </button>
+
       <MSegmentedButton
         :model-value="currentCategory"
         :items="categoryOptions"

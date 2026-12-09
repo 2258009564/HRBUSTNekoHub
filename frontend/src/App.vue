@@ -40,7 +40,7 @@ import {
 import { STATE_LAYER } from './m3/tones'
 import { useAuthStore } from './stores/auth'
 import { useCatalogStore } from './stores/catalog'
-import { MATERIAL_TAGS, SEMESTER_OPTIONS, formatBytes } from './utils/format'
+import { DYNAMIC_TAGS, MATERIAL_TAGS, SEMESTER_OPTIONS, formatBytes } from './utils/format'
 
 const auth = useAuthStore()
 const catalog = useCatalogStore()
@@ -53,7 +53,19 @@ const isProfile = computed(() => route.name === 'profile' || route.name === 'pro
 const isProfileSection = computed(() => route.name === 'profile-section')
 const isSpace = computed(() => route.name === 'space')
 const isUserSpace = computed(() => route.name === 'user-space')
-const isDynamics = computed(() => route.name === 'dynamics')
+const isDynamicsList = computed(() => route.name === 'dynamics')
+const isDynamicDetail = computed(() => route.name === 'dynamics-detail')
+const isDynamics = computed(() => isDynamicsList.value || isDynamicDetail.value)
+const isDynamicPublish = computed(() => route.name === 'dynamics-new')
+const hasTopbarCenter = computed(
+  () =>
+    (showSidebar.value && !isPreview.value) ||
+    isDynamics.value ||
+    (isUserSpace.value && Boolean(catalog.viewingSpace)),
+)
+const topbarTitleVisibility = computed<'always' | 'sm' | 'lg'>(() =>
+  isUserSpace.value ? 'lg' : 'sm',
+)
 const inBetterHRBUSTAndroid = ref(isBetterHRBUSTAndroid())
 
 const PROFILE_SECTION_TITLES: Record<string, string> = {
@@ -146,7 +158,7 @@ const isPreview = computed(() => Boolean(catalog.previewMaterial))
  * 即只有网页自己没提供返回控件时（首页、登录页、404）才交给原生按钮兜底。
  */
 const showAndroidShellBack = computed(
-  () => !(isProfile.value || isSpace.value || isUserSpace.value || isDynamics.value || isPreview.value),
+  () => !(isProfile.value || isSpace.value || isUserSpace.value || isDynamics.value || isDynamicPublish.value || isPreview.value),
 )
 const previewTitle = computed(() => catalog.previewMaterial?.file_name || '文件预览')
 const previewExtLabel = computed(() =>
@@ -396,6 +408,14 @@ function handleBackFromHeader() {
     catalog.closePreview(true)
     return
   }
+  if (isDynamicDetail.value || isDynamicPublish.value) {
+    if (window.history.state?.back === '/dynamics') {
+      router.back()
+    } else {
+      router.push('/dynamics')
+    }
+    return
+  }
   if (isProfileSection.value && window.matchMedia('(max-width: 767px)').matches) {
     if (window.history.state?.back === '/profile') {
       router.back()
@@ -404,7 +424,11 @@ function handleBackFromHeader() {
     }
     return
   }
-  if ((isUserSpace.value || isProfile.value || isSpace.value) && window.history.state?.back) {
+  if (isUserSpace.value && window.history.state?.back) {
+    router.back()
+    return
+  }
+  if ((isProfile.value || isSpace.value || isDynamicsList.value) && window.history.state?.back === '/') {
     router.back()
     return
   }
@@ -422,9 +446,15 @@ watch(
 
 const filterPopoverRef = ref<HTMLElement | null>(null)
 const filterPopoverOpen = ref(false)
+const dynamicsFilterPopoverRef = ref<HTMLElement | null>(null)
+const dynamicsFilterPopoverOpen = ref(false)
 
 function onFilterPopoverToggle(event: Event) {
   filterPopoverOpen.value = (event as ToggleEvent).newState === 'open'
+}
+
+function onDynamicsFilterPopoverToggle(event: Event) {
+  dynamicsFilterPopoverOpen.value = (event as ToggleEvent).newState === 'open'
 }
 
 useBackHandler({
@@ -440,7 +470,93 @@ useBackHandler({
 })
 
 useBackHandler({
-  active: () => showSidebar.value && Boolean(catalog.commentTarget),
+  active: () => isDynamics.value && dynamicsFilterPopoverOpen.value,
+  onBack: () => {
+    try {
+      dynamicsFilterPopoverRef.value?.hidePopover?.()
+    } catch {
+      // ignore if already closed
+    }
+    dynamicsFilterPopoverOpen.value = false
+  },
+})
+
+// 校园动态顶栏搜索与筛选（与 route.query 同步）
+const dynamicSearchInput = ref(typeof route.query.q === 'string' ? route.query.q : '')
+const dynamicActiveTag = computed(() => (typeof route.query.tag === 'string' ? route.query.tag : ''))
+const dynamicSortBy = computed(() => (route.query.sort === 'hot' ? 'hot' : 'latest'))
+const dynamicFilterCount = computed(
+  () => (dynamicActiveTag.value ? 1 : 0) + (dynamicSortBy.value === 'hot' ? 1 : 0),
+)
+
+watch(
+  () => [isDynamics.value, route.query.q] as const,
+  ([inDyn, q]) => {
+    if (inDyn) {
+      dynamicSearchInput.value = typeof q === 'string' ? q : ''
+    }
+  },
+)
+
+function setDynamicQuery(patch: Record<string, string | null | undefined>) {
+  const merged: Record<string, unknown> = { ...route.query, ...patch }
+  const next: Record<string, string> = {}
+  for (const [key, value] of Object.entries(merged)) {
+    if (value === null || value === undefined || value === '') continue
+    next[key] = String(value)
+  }
+  router.replace({ query: next })
+}
+
+const debouncedDynamicSearch = useDebouncedFn((val: string) => {
+  setDynamicQuery({ q: val.trim() || null, page: null })
+}, 300)
+
+function onDynamicSearchInput(val: string) {
+  dynamicSearchInput.value = val
+  debouncedDynamicSearch.run(val)
+}
+
+function onDynamicSearchSubmit(val: string) {
+  debouncedDynamicSearch.cancel()
+  setDynamicQuery({ q: val.trim() || null, page: null })
+}
+
+function toggleDynamicTag(tag: string) {
+  setDynamicQuery({ tag: dynamicActiveTag.value === tag ? null : tag, page: null })
+}
+
+function setDynamicSort(next: string | number) {
+  setDynamicQuery({ sort: next === 'hot' ? 'hot' : null, page: null })
+}
+
+function resetAllDynamicFilters() {
+  dynamicSearchInput.value = ''
+  setDynamicQuery({ q: null, tag: null, sort: null, page: null })
+}
+
+function goToDynamicPublish() {
+  if (!auth.isLoggedIn) {
+    snackbar.show('请先登录后再发布动态')
+    router.push({ path: '/auth', query: { redirect: '/dynamics/new' } })
+    return
+  }
+  if (!auth.canUpload) {
+    snackbar.error('完成校园认证且账号正常后方可发布校园动态')
+    return
+  }
+  router.push('/dynamics/new')
+}
+
+const showCommentDrawer = computed(
+  () => showSidebar.value || isSpace.value || isUserSpace.value,
+)
+const hasCommentTarget = computed(
+  () => Boolean(catalog.commentTarget || catalog.dynamicCommentTarget),
+)
+
+useBackHandler({
+  active: () => showCommentDrawer.value && hasCommentTarget.value,
   onBack: () => catalog.closeComments(),
 })
 
@@ -485,6 +601,7 @@ let topbarObserver: ResizeObserver | null = null
 const leftClosing = ref(false)
 const rightClosing = ref(false)
 const rightMaterialCache = ref(catalog.commentTarget)
+const rightDynamicCache = ref(catalog.dynamicCommentTarget)
 let leftCloseTimer: number | undefined
 let rightCloseTimer: number | undefined
 
@@ -505,25 +622,46 @@ watch(
 )
 
 watch(
-  () => catalog.commentTarget,
-  (target, prev) => {
+  () => [catalog.commentTarget, catalog.dynamicCommentTarget] as const,
+  ([matTarget, dynTarget], prev) => {
     commentSheetDragY.value = 0
     commentSheetDragging.value = false
     if (rightCloseTimer) clearTimeout(rightCloseTimer)
-    if (target) {
-      rightMaterialCache.value = target
+    if (matTarget || dynTarget) {
+      if (matTarget) {
+        rightMaterialCache.value = matTarget
+        rightDynamicCache.value = null
+      } else if (dynTarget) {
+        rightDynamicCache.value = dynTarget
+        rightMaterialCache.value = null
+      }
       rightClosing.value = false
-    } else if (prev) {
+    } else if (prev && (prev[0] || prev[1])) {
       rightClosing.value = true
       rightCloseTimer = window.setTimeout(() => {
         rightClosing.value = false
-        if (!catalog.commentTarget) rightMaterialCache.value = null
+        if (!catalog.commentTarget && !catalog.dynamicCommentTarget) {
+          rightMaterialCache.value = null
+          rightDynamicCache.value = null
+        }
       }, 300)
     }
   },
 )
 
-const activeCommentMaterial = computed(() => catalog.commentTarget ?? rightMaterialCache.value)
+watch(
+  () => route.fullPath,
+  () => {
+    catalog.closeComments()
+  },
+)
+
+const activeCommentMaterial = computed(() =>
+  catalog.dynamicCommentTarget ? null : (catalog.commentTarget ?? rightMaterialCache.value),
+)
+const activeCommentDynamic = computed(() =>
+  catalog.commentTarget ? null : (catalog.dynamicCommentTarget ?? rightDynamicCache.value),
+)
 
 const commentSheetStyle = computed(() => {
   if (!catalog.commentTarget) return undefined
@@ -628,16 +766,16 @@ onUnmounted(() => {
 
     <div class="relative flex h-dvh min-w-0 flex-1 flex-col">
       <div ref="topbarWrapRef" class="pointer-events-none absolute inset-x-0 top-0 z-30">
-        <MTopAppBar full-width translucent :sticky="false">
+        <MTopAppBar full-width translucent :sticky="false" :title-visibility="topbarTitleVisibility">
         <template #leading>
           <Transition name="topbar-swap" mode="out-in">
             <!-- 设置 / 个人空间 / 他人主页 / 文件预览顶栏左侧：返回按钮 + 页面标题 -->
-            <div v-if="isProfile || isSpace || isUserSpace || isDynamics || isPreview" key="subpage-or-preview" class="flex min-w-0 items-center gap-1.5 sm:gap-2">
+            <div v-if="isProfile || isSpace || isUserSpace || isDynamics || isDynamicPublish || isPreview" key="subpage-or-preview" class="flex min-w-0 items-center gap-1.5 sm:gap-2">
               <span class="sm:hidden">
                 <MIconButton
                   icon="arrow_back"
                   size="s"
-                  :aria-label="isPreview || isUserSpace || isProfileSection ? '返回' : '返回资料目录'"
+                  :aria-label="isPreview || isUserSpace || isProfileSection || isDynamicPublish ? '返回' : '返回资料目录'"
                   @click="handleBackFromHeader"
                 />
               </span>
@@ -648,12 +786,17 @@ onUnmounted(() => {
                   icon="arrow_back"
                   @click="handleBackFromHeader"
                 >
-                  {{ isPreview || isUserSpace ? '返回' : '返回资料目录' }}
+                  {{ isDynamicPublish || isDynamicDetail ? '返回校园动态' : isPreview || isUserSpace ? '返回' : '返回资料目录' }}
                 </MButton>
               </span>
               <h1 class="truncate typescale-title-md font-medium text-on-surface sm:typescale-title-lg">
                 <template v-if="isPreview">{{ previewTitle }}</template>
                 <template v-else-if="isSpace">个人空间</template>
+                <template v-else-if="isDynamicPublish">发布动态</template>
+                <template v-else-if="isDynamicDetail">
+                  <span class="md:hidden">动态详情</span>
+                  <span class="hidden md:inline">校园动态</span>
+                </template>
                 <template v-else-if="isDynamics">校园动态</template>
                 <template v-else-if="isUserSpace">
                   {{ catalog.viewingSpace ? `${catalog.viewingSpace.nickname} 的空间` : '用户空间' }}
@@ -786,50 +929,83 @@ onUnmounted(() => {
           </Transition>
         </template>
 
-        <!-- 首页顶栏中间区：原生集成搜索框 + 筛选按钮（sm+） -->
-        <template v-if="showSidebar" #title>
-          <Transition name="topbar-center">
+        <!-- 顶栏中间区：仅在有可见控件的页面挂载，避免空 flex-1 挤压左侧标题 -->
+        <template v-if="hasTopbarCenter" #title>
+          <!-- 首页顶栏中间区：原生集成搜索框 + 筛选按钮（sm+） -->
+          <Transition v-if="showSidebar" name="topbar-center">
             <div v-if="!isPreview" class="mx-auto hidden w-full max-w-xl items-center gap-2 sm:flex">
+              <MSearchBar
+                compact
+                class="min-w-0 flex-1"
+                :model-value="searchInput"
+                placeholder="搜索资料名称、课程名称..."
+                :loading="catalog.materialsLoading"
+                @update:model-value="onSearchInput"
+                @submit="onSearchSubmit"
+              />
+
+              <button
+                type="button"
+                popovertarget="home-filter-popover"
+                :class="[
+                  'home-filter-trigger inline-flex h-10 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border px-3.5 typescale-label-lg select-none',
+                  'transition-colors spring-effects-fast',
+                  STATE_LAYER,
+                  'after:rounded-full',
+                  activeFilterCount > 0
+                    ? 'border-primary/40 bg-primary-container text-on-primary-container'
+                    : 'border-outline-variant/70 bg-surface-container text-on-surface',
+                ]"
+              >
+                <MIcon name="tune" :size="18" />
+                <span>筛选</span>
+                <span
+                  v-if="activeFilterCount > 0"
+                  class="inline-flex h-4.5 min-w-4.5 items-center justify-center rounded-full bg-primary px-1 typescale-label-sm tabular-nums text-on-primary"
+                >
+                  {{ activeFilterCount }}
+                </span>
+              </button>
+            </div>
+          </Transition>
+
+          <!-- 校园动态顶栏中间区：搜索框 + 标签/排序呼出卡片（sm+） -->
+          <div v-else-if="isDynamics" class="mx-auto hidden w-full max-w-xl items-center gap-2 sm:flex">
             <MSearchBar
               compact
               class="min-w-0 flex-1"
-              :model-value="searchInput"
-              placeholder="搜索资料名称、课程名称..."
-              :loading="catalog.materialsLoading"
-              @update:model-value="onSearchInput"
-              @submit="onSearchSubmit"
+              :model-value="dynamicSearchInput"
+              placeholder="搜索校园动态内容..."
+              @update:model-value="onDynamicSearchInput"
+              @submit="onDynamicSearchSubmit"
             />
-
             <button
               type="button"
-              popovertarget="home-filter-popover"
+              popovertarget="dynamics-filter-popover"
               :class="[
-                'home-filter-trigger inline-flex h-10 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border px-3.5 typescale-label-lg select-none',
+                'dynamics-filter-trigger inline-flex h-10 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border px-3.5 typescale-label-lg select-none',
                 'transition-colors spring-effects-fast',
                 STATE_LAYER,
                 'after:rounded-full',
-                activeFilterCount > 0
+                dynamicFilterCount > 0
                   ? 'border-primary/40 bg-primary-container text-on-primary-container'
                   : 'border-outline-variant/70 bg-surface-container text-on-surface',
               ]"
             >
               <MIcon name="tune" :size="18" />
-              <span>筛选</span>
+              <span>{{ dynamicActiveTag || '标签与排序' }}</span>
               <span
-                v-if="activeFilterCount > 0"
+                v-if="dynamicFilterCount > 0"
                 class="inline-flex h-4.5 min-w-4.5 items-center justify-center rounded-full bg-primary px-1 typescale-label-sm tabular-nums text-on-primary"
               >
-                {{ activeFilterCount }}
+                {{ dynamicFilterCount }}
               </span>
             </button>
-            </div>
-          </Transition>
-        </template>
+          </div>
 
-        <!-- 对外个人空间顶栏中间区：固定用户信息胶囊（不随下方标签切换） -->
-        <template v-else-if="isUserSpace" #title>
+          <!-- 对外个人空间顶栏中间区：固定用户信息胶囊（不随下方标签切换） -->
           <div
-            v-if="catalog.viewingSpace"
+            v-else-if="isUserSpace && catalog.viewingSpace"
             class="mx-auto hidden min-w-0 items-center gap-2 rounded-full border border-outline-variant/50 bg-surface-container/80 px-3 py-1 lg:inline-flex"
           >
             <MAvatar
@@ -915,6 +1091,40 @@ onUnmounted(() => {
           </Transition>
         </template>
 
+        <!-- 移动端校园动态顶栏第二行：搜索框 + 标签排序呼出卡片 -->
+        <template v-else-if="isDynamics && !isDynamicDetail" #subbar>
+          <div class="flex items-center gap-2 pb-2.5 sm:hidden">
+            <MSearchBar
+              compact
+              class="min-w-0 flex-1"
+              :model-value="dynamicSearchInput"
+              placeholder="搜索校园动态..."
+              @update:model-value="onDynamicSearchInput"
+              @submit="onDynamicSearchSubmit"
+            />
+            <button
+              type="button"
+              popovertarget="dynamics-filter-popover"
+              :class="[
+                'inline-flex h-10 shrink-0 cursor-pointer items-center gap-1 rounded-full border px-3 typescale-label-md select-none',
+                'transition-colors spring-effects-fast',
+                dynamicFilterCount > 0
+                  ? 'border-primary/40 bg-primary-container text-on-primary-container'
+                  : 'border-outline-variant/70 bg-surface-container text-on-surface',
+              ]"
+            >
+              <MIcon name="tune" :size="18" />
+              <span>{{ dynamicActiveTag || '筛选' }}</span>
+              <span
+                v-if="dynamicFilterCount > 0"
+                class="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-primary px-1 typescale-label-sm tabular-nums text-on-primary"
+              >
+                {{ dynamicFilterCount }}
+              </span>
+            </button>
+          </div>
+        </template>
+
         <template #trailing>
           <Transition name="topbar-action" mode="out-in">
             <!-- 预览页：独立分享与下载小按钮 -->
@@ -998,8 +1208,56 @@ onUnmounted(() => {
               </template>
             </div>
 
+            <!-- 校园动态页顶栏右侧：我的动态 + 发布动态 -->
+            <div v-else-if="isDynamics && !(isDynamicDetail && false)" key="dynamics-actions" class="flex items-center gap-1.5 sm:gap-2">
+              <template v-if="auth.isLoggedIn">
+                <span class="hidden sm:inline-flex">
+                  <MButton
+                    variant="tonal"
+                    size="s"
+                    icon="dynamic_feed"
+                    @click="router.push({ path: '/space', query: { tab: 'dynamics' } })"
+                  >
+                    我的动态
+                  </MButton>
+                </span>
+                <MTooltip text="我的动态" placement="bottom" class="sm:hidden">
+                  <MIconButton
+                    variant="tonal"
+                    size="xs"
+                    icon="dynamic_feed"
+                    aria-label="我的动态"
+                    :class="inBetterHRBUSTAndroid ? '!h-7 !w-7' : ''"
+                    @click="router.push({ path: '/space', query: { tab: 'dynamics' } })"
+                  />
+                </MTooltip>
+              </template>
+
+              <span class="hidden sm:inline-flex">
+                <MButton
+                  variant="filled"
+                  size="s"
+                  icon="edit"
+                  @click="goToDynamicPublish"
+                >
+                  发布动态
+                </MButton>
+              </span>
+              <span class="sm:hidden">
+                <MButton
+                  variant="filled"
+                  size="xs"
+                  icon="edit"
+                  :class="inBetterHRBUSTAndroid ? '!h-7 !px-2' : ''"
+                  @click="goToDynamicPublish"
+                >
+                  发布
+                </MButton>
+              </span>
+            </div>
+
             <!-- 设置、他人主页或动态页隐藏顶部上传按钮 -->
-            <div v-else-if="!isProfile && !isUserSpace && !isDynamics" key="upload-action" class="flex items-center">
+            <div v-else-if="!isProfile && !isUserSpace && !isDynamics && !isDynamicPublish" key="upload-action" class="flex items-center">
               <span class="hidden sm:inline-flex">
                 <MButton
                   variant="filled"
@@ -1024,32 +1282,8 @@ onUnmounted(() => {
             </div>
           </Transition>
 
-          <!-- 校园动态入口 -->
-          <template v-if="!isDynamics">
-            <span class="hidden sm:inline-flex">
-              <MButton
-                variant="text"
-                size="s"
-                icon="dynamic_feed"
-                @click="router.push('/dynamics')"
-              >
-                校园动态
-              </MButton>
-            </span>
-            <MTooltip text="校园动态" placement="bottom" class="sm:hidden">
-              <MIconButton
-                variant="standard"
-                size="xs"
-                icon="dynamic_feed"
-                aria-label="校园动态"
-                :class="inBetterHRBUSTAndroid ? '!h-7 !w-7' : ''"
-                @click="router.push('/dynamics')"
-              />
-            </MTooltip>
-          </template>
-
-          <!-- 个人空间入口（点赞 / 收藏 / 合集 / 上传管理） -->
-          <template v-if="!isSpace">
+          <!-- 个人空间入口（点赞 / 收藏 / 合集 / 上传管理；动态页隐藏） -->
+          <template v-if="!isSpace && !isDynamics && !isDynamicPublish">
             <span class="hidden sm:inline-flex">
               <MButton
                 variant="tonal"
@@ -1150,6 +1384,71 @@ onUnmounted(() => {
           </template>
         </template>
       </MTopAppBar>
+      </div>
+
+      <!-- 校园动态标签与排序浮层卡片 -->
+      <div
+        v-if="isDynamics"
+        id="dynamics-filter-popover"
+        ref="dynamicsFilterPopoverRef"
+        popover="auto"
+        class="dynamics-filter-popover max-h-[82dvh] w-[min(92dvw,380px)] overflow-y-auto overscroll-contain rounded-3xl border border-outline-variant/60 bg-surface-container p-4 text-on-surface shadow-lg"
+        @toggle="onDynamicsFilterPopoverToggle"
+      >
+        <div class="flex items-center justify-between gap-2 border-b border-outline-variant/40 pb-3">
+          <div class="flex items-center gap-2">
+            <MIcon name="tune" :size="18" class="text-primary" />
+            <span class="typescale-title-sm font-semibold text-on-surface">标签与排序</span>
+          </div>
+          <div class="flex items-center gap-1">
+            <MButton
+              v-if="dynamicFilterCount > 0 || dynamicSearchInput"
+              variant="text"
+              size="xs"
+              icon="close"
+              @click="resetAllDynamicFilters"
+            >
+              重置全部
+            </MButton>
+            <MIconButton
+              icon="close"
+              size="xs"
+              aria-label="关闭筛选面板"
+              popovertarget="dynamics-filter-popover"
+              popovertargetaction="hide"
+            />
+          </div>
+        </div>
+
+        <div class="space-y-4 pt-3">
+          <div class="space-y-2">
+            <p class="typescale-label-md font-medium text-on-surface-variant">排序方式</p>
+            <MSegmentedButton
+              :model-value="dynamicSortBy"
+              :items="[
+                { value: 'latest', label: '最新发布' },
+                { value: 'hot', label: '热度优先' },
+              ]"
+              density="compact"
+              class="w-full"
+              @update:model-value="setDynamicSort"
+            />
+          </div>
+
+          <div class="space-y-2">
+            <p class="typescale-label-md font-medium text-on-surface-variant">话题标签</p>
+            <div class="flex flex-wrap gap-1.5">
+              <MChip
+                v-for="tag in DYNAMIC_TAGS"
+                :key="tag"
+                variant="filter"
+                :label="tag"
+                :selected="dynamicActiveTag === tag"
+                @update:selected="toggleDynamicTag(tag)"
+              />
+            </div>
+          </div>
+        </div>
       </div>
 
       <!-- 首页筛选浮层卡片（原生 Popover + Anchor Positioning） -->
@@ -1311,10 +1610,10 @@ onUnmounted(() => {
 
     <!-- 评论区：桌面端右侧停靠抽屉（布局宽度一步到位避免三变二先窄后宽）；移动端响应式 Bottom Sheet -->
     <aside
-      v-if="showSidebar"
+      v-if="showCommentDrawer"
       aria-label="评论区侧栏"
-      :aria-hidden="!catalog.commentTarget || undefined"
-      :inert="!catalog.commentTarget || undefined"
+      :aria-hidden="!hasCommentTarget || undefined"
+      :inert="!hasCommentTarget || undefined"
       :style="commentSheetStyle"
       :class="[
         'fixed inset-x-0 bottom-0 z-40 bg-surface-container-low',
@@ -1323,7 +1622,7 @@ onUnmounted(() => {
         commentSheetDragging
           ? ''
           : 'transition-[height,opacity,transform] duration-300 ease-emphasized md:transition-none',
-        !catalog.commentTarget
+        !hasCommentTarget
           ? [
               'pointer-events-none h-0 translate-y-full overflow-hidden border-t-0 opacity-0',
               rightClosing
@@ -1339,7 +1638,7 @@ onUnmounted(() => {
       <div
         :class="[
           'flex h-full w-full flex-col rounded-tl-3xl rounded-bl-3xl bg-surface-container-low md:w-[340px] md:transition-[transform,opacity] md:duration-300 md:ease-emphasized xl:w-[360px]',
-          !catalog.commentTarget
+          !hasCommentTarget
             ? rightClosing
               ? 'md:fixed md:inset-y-0 md:right-0 md:z-40 md:translate-x-full md:border-l md:border-outline-variant/30 md:opacity-0'
               : 'md:translate-x-full md:opacity-0'
@@ -1347,13 +1646,15 @@ onUnmounted(() => {
         ]"
       >
         <CommentSheet
-          :open="!!catalog.commentTarget"
+          :open="hasCommentTarget"
           :material="activeCommentMaterial"
+          :dynamic="activeCommentDynamic"
           :highlight-comment-id="catalog.highlightCommentId"
           @update:open="!$event && catalog.closeComments()"
           @update:drag-y="commentSheetDragY = $event"
           @update:dragging="commentSheetDragging = $event"
           @comment-count-changed="catalog.applyCommentCountDelta"
+          @dynamic-comment-count-changed="catalog.applyDynamicCommentCountDelta"
           @share-comment="catalog.requestShareComment($event)"
         />
       </div>
@@ -1447,7 +1748,12 @@ onUnmounted(() => {
   anchor-name: --home-filter-trigger;
 }
 
-.home-filter-popover {
+.dynamics-filter-trigger {
+  anchor-name: --dynamics-filter-trigger;
+}
+
+.home-filter-popover,
+.dynamics-filter-popover {
   opacity: 0;
   transition-property: opacity, transform, display, overlay;
   transition-duration: 0.2s;
@@ -1456,28 +1762,33 @@ onUnmounted(() => {
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .home-filter-popover {
+  .home-filter-popover,
+  .dynamics-filter-popover {
     transform: translateY(-6px) scale(0.97);
   }
 }
 
-.home-filter-popover:popover-open {
+.home-filter-popover:popover-open,
+.dynamics-filter-popover:popover-open {
   opacity: 1;
 }
 
 @starting-style {
-  .home-filter-popover:popover-open {
+  .home-filter-popover:popover-open,
+  .dynamics-filter-popover:popover-open {
     opacity: 0;
   }
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .home-filter-popover:popover-open {
+  .home-filter-popover:popover-open,
+  .dynamics-filter-popover:popover-open {
     transform: translateY(0) scale(1);
   }
 
   @starting-style {
-    .home-filter-popover:popover-open {
+    .home-filter-popover:popover-open,
+    .dynamics-filter-popover:popover-open {
       transform: translateY(-6px) scale(0.97);
     }
   }
@@ -1492,10 +1803,20 @@ onUnmounted(() => {
     position-area: block-end span-inline-start;
     position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
   }
+
+  .dynamics-filter-popover {
+    position-anchor: --dynamics-filter-trigger;
+    inset: auto;
+    margin: 0;
+    margin-block-start: 8px;
+    position-area: block-end span-inline-start;
+    position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
+  }
 }
 
 @supports not (position-area: block-end) {
-  .home-filter-popover {
+  .home-filter-popover,
+  .dynamics-filter-popover {
     position: fixed;
     inset: auto;
     top: 4.5rem;
@@ -1505,7 +1826,8 @@ onUnmounted(() => {
 }
 
 @media (max-width: 639px) {
-  .home-filter-popover {
+  .home-filter-popover,
+  .dynamics-filter-popover {
     position: fixed;
     position-anchor: none;
     position-area: none;
@@ -1515,7 +1837,8 @@ onUnmounted(() => {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .home-filter-popover {
+  .home-filter-popover,
+  .dynamics-filter-popover {
     transition-duration: 0.1s;
   }
 }

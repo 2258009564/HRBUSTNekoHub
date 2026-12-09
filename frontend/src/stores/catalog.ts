@@ -1,7 +1,7 @@
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
 import { apiRequest } from '../api/client'
-import type { BadgeKind, CollectionSummary, CommentItem, Major, Material, MaterialCategory } from '../types'
+import type { BadgeKind, CollectionSummary, CommentItem, DynamicPostItem, Major, Material, MaterialCategory } from '../types'
 
 export interface ViewingSpaceState {
   userId: number
@@ -51,9 +51,15 @@ export const useCatalogStore = defineStore('catalog', () => {
   const collectionSeq = ref(0)
 
   const commentTarget = ref<Material | null>(null)
+  const dynamicCommentTarget = ref<DynamicPostItem | null>(null)
   const highlightCommentId = ref<number | null>(null)
   const lastCommentDelta = ref<{ materialId: number; delta: number; seq: number }>({
     materialId: 0,
+    delta: 0,
+    seq: 0,
+  })
+  const lastDynamicCommentDelta = ref<{ dynamicId: number; delta: number; seq: number }>({
+    dynamicId: 0,
     delta: 0,
     seq: 0,
   })
@@ -155,12 +161,20 @@ export const useCatalogStore = defineStore('catalog', () => {
   }
 
   function openComments(material: Material, commentId: number | null = null) {
+    dynamicCommentTarget.value = null
     highlightCommentId.value = commentId
     commentTarget.value = material
   }
 
+  function openDynamicComments(dynamic: DynamicPostItem, commentId: number | null = null) {
+    commentTarget.value = null
+    highlightCommentId.value = commentId
+    dynamicCommentTarget.value = dynamic
+  }
+
   function closeComments() {
     commentTarget.value = null
+    dynamicCommentTarget.value = null
     highlightCommentId.value = null
   }
 
@@ -200,6 +214,17 @@ export const useCatalogStore = defineStore('catalog', () => {
     }
   }
 
+  function applyDynamicCommentCountDelta(dynamicId: number, delta: number) {
+    if (dynamicCommentTarget.value && dynamicCommentTarget.value.id === dynamicId) {
+      dynamicCommentTarget.value.comment_count = Math.max(0, dynamicCommentTarget.value.comment_count + delta)
+    }
+    lastDynamicCommentDelta.value = {
+      dynamicId,
+      delta,
+      seq: lastDynamicCommentDelta.value.seq + 1,
+    }
+  }
+
   function requestShareComment(comment: CommentItem) {
     shareCommentTarget.value = comment
     shareCommentSeq.value += 1
@@ -223,8 +248,10 @@ export const useCatalogStore = defineStore('catalog', () => {
     uploadSeq,
     collectionSeq,
     commentTarget,
+    dynamicCommentTarget,
     highlightCommentId,
     lastCommentDelta,
+    lastDynamicCommentDelta,
     shareCommentTarget,
     shareCommentSeq,
     viewingSpace,
@@ -238,10 +265,12 @@ export const useCatalogStore = defineStore('catalog', () => {
     notifyUploaded,
     notifyCollectionsChanged,
     openComments,
+    openDynamicComments,
     closeComments,
     openPreview,
     closePreview,
     applyCommentCountDelta,
+    applyDynamicCommentCountDelta,
     requestShareComment,
   }
 })

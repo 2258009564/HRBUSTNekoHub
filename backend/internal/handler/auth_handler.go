@@ -807,6 +807,7 @@ type updateSpacePrivacyReq struct {
 	AllowSpaceView *bool `json:"allow_space_view"`
 	ShowLikes      *bool `json:"show_likes"`
 	ShowFavorites  *bool `json:"show_favorites"`
+	ShowDynamics   *bool `json:"show_dynamics"`
 }
 
 func (h *AuthHandler) UpdateSpacePrivacy(c *gin.Context) {
@@ -829,6 +830,10 @@ func (h *AuthHandler) UpdateSpacePrivacy(c *gin.Context) {
 	if req.ShowFavorites != nil {
 		updates["show_favorites"] = *req.ShowFavorites
 		user.ShowFavorites = *req.ShowFavorites
+	}
+	if req.ShowDynamics != nil {
+		updates["show_dynamics"] = *req.ShowDynamics
+		user.ShowDynamics = *req.ShowDynamics
 	}
 
 	if len(updates) > 0 {
@@ -1078,6 +1083,7 @@ func userDTO(u *model.User) gin.H {
 		"allow_space_view":                u.AllowSpaceView,
 		"show_likes":                      u.ShowLikes,
 		"show_favorites":                  u.ShowFavorites,
+		"show_dynamics":                   u.ShowDynamics,
 		"created_at":                      u.CreatedAt,
 	}
 }

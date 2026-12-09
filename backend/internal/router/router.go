@@ -83,10 +83,13 @@ func New(db *gorm.DB, cfg *config.Config, m *mailer.Mailer, pool *s3util.Pool) *
 			publicWithUser.GET("/users/:id/favorites", userSpaceH.ListFavorites)
 			publicWithUser.GET("/users/:id/following", userSpaceH.ListFollowing)
 			publicWithUser.GET("/users/:id/followers", userSpaceH.ListFollowers)
+			publicWithUser.GET("/users/:id/dynamics", userSpaceH.ListDynamics)
 			publicWithUser.GET("/dynamics", dynH.List)
 			publicWithUser.GET("/dynamics/:id", dynH.Get)
 			publicWithUser.GET("/dynamics/:id/comments", dynH.ListComments)
+			publicWithUser.GET("/dynamic-comments/:id/replies", dynH.ListCommentReplies)
 			publicWithUser.POST("/dynamics/:id/share", dynH.Share)
+			publicWithUser.POST("/dynamic-comments/:id/share", dynH.ShareComment)
 		}
 
 		// Auth
@@ -146,6 +149,8 @@ func New(db *gorm.DB, cfg *config.Config, m *mailer.Mailer, pool *s3util.Pool) *
 			authed.DELETE("/dynamics/:id", dynH.Delete)
 			authed.POST("/dynamics/:id/like", dynH.ToggleLike)
 			authed.POST("/dynamics/:id/report", dynH.Report)
+			authed.POST("/dynamic-comments/:id/like", dynH.ToggleCommentLike)
+			authed.POST("/dynamic-comments/:id/report", dynH.ReportComment)
 			authed.DELETE("/dynamic-comments/:id", dynH.DeleteComment)
 			authed.POST("/users/:id/follow", userSpaceH.ToggleFollow)
 			authed.POST("/comments/:id/like", cmtH.ToggleLike)

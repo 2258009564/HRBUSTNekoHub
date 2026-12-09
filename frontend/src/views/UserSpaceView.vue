@@ -29,7 +29,6 @@ import { useAuthStore } from '../stores/auth'
 import { useCatalogStore } from '../stores/catalog'
 import type {
   CollectionSummary,
-  DynamicPage,
   DynamicPostItem,
   FavoriteCommentItem,
   Material,
@@ -111,6 +110,7 @@ const downloadingId = ref<number | null>(null)
 const dynamics = ref<DynamicPostItem[]>([])
 const dynamicsLoaded = ref(false)
 const dynamicsLoading = ref(false)
+const dynamicsPrivateError = ref(false)
 const deletingDynamicId = ref<number | null>(null)
 const deletingDynamicBusy = ref(false)
 const reportingDynamic = ref<DynamicPostItem | null>(null)
@@ -141,8 +141,15 @@ const navSections = computed<NavSectionItem[]>(() => {
   const items: NavSectionItem[] = [
     { id: 'uploads', label: '上传资料', icon: 'upload_file', count: s.stats.upload_count },
     { id: 'collections', label: 'TA 的合集', icon: 'collections_bookmark', count: s.stats.collection_count },
-    { id: 'dynamics', label: 'TA 的动态', icon: 'dynamic_feed', count: s.stats.dynamic_count ?? 0 },
   ]
+  if (s.privacy.show_dynamics || s.is_self) {
+    items.push({
+      id: 'dynamics',
+      label: 'TA 的动态',
+      icon: 'dynamic_feed',
+      count: s.stats.dynamic_count ?? 0,
+    })
+  }
   if (s.privacy.show_likes || s.is_self) {
     items.push({
       id: 'likes',
@@ -242,6 +249,7 @@ function resetTabCaches() {
   uploadCollectionFilter.value = 'all'
   dynamics.value = []
   dynamicsLoaded.value = false
+  dynamicsPrivateError.value = false
 }
 
 async function loadSpaceOverview() {
@@ -324,13 +332,23 @@ async function ensureTabLoaded(tab: SpaceTab) {
 
   if (tab === 'dynamics') {
     if (!dynamicsLoaded.value) {
+      if (!spaceData.value?.privacy.show_dynamics && !spaceData.value?.is_self) {
+        dynamicsPrivateError.value = true
+        dynamicsLoaded.value = true
+        return
+      }
       dynamicsLoading.value = true
+      dynamicsPrivateError.value = false
       try {
-        const res = await apiRequest<DynamicPage>(`/api/dynamics?user_id=${uid}&page=1&page_size=50`)
+        const res = await apiRequest<{ items: DynamicPostItem[] }>(`/api/users/${uid}/dynamics`)
         dynamics.value = res.items
         dynamicsLoaded.value = true
       } catch (e) {
-        snackbar.error((e as Error).message || '获取用户动态失败')
+        if (e instanceof ApiError && e.status === 403) {
+          dynamicsPrivateError.value = true
+        } else {
+          snackbar.error((e as Error).message || '获取用户动态失败')
+        }
       } finally {
         dynamicsLoading.value = false
       }
@@ -511,6 +529,17 @@ function navigateToUser(userId?: number) {
 function onDynamicUpdated(updated: DynamicPostItem) {
   dynamics.value = dynamics.value.map((d) => (d.id === updated.id ? updated : d))
 }
+
+watch(
+  () => catalog.lastDynamicCommentDelta.seq,
+  () => {
+    const { dynamicId, delta } = catalog.lastDynamicCommentDelta
+    if (!dynamicId || !delta) return
+    dynamics.value = dynamics.value.map((d) =>
+      d.id === dynamicId ? { ...d, comment_count: Math.max(0, (d.comment_count || 0) + delta) } : d,
+    )
+  },
+)
 
 async function confirmDeleteDynamic() {
   if (!deletingDynamicId.value || deletingDynamicBusy.value) return
@@ -975,6 +1004,13 @@ onUnmounted(() => {
           </div>
 
           <MEmptyState
+            v-else-if="dynamicsPrivateError"
+            icon="lock"
+            title="对方未公开校园动态"
+            description="该用户在隐私设置中关闭了动态对外展示。"
+          />
+
+          <MEmptyState
             v-else-if="dynamics.length === 0"
             icon="dynamic_feed"
             title="暂无公开校园动态"
@@ -991,6 +1027,7 @@ onUnmounted(() => {
               @deleted="deletingDynamicId = $event"
               @share="sharingDynamic = $event"
               @report="reportingDynamic = $event"
+              @open-comments="catalog.openDynamicComments($event)"
             />
           </div>
         </MCard>
