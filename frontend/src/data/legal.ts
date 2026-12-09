@@ -225,6 +225,16 @@ export const THIRD_PARTY_LICENSES: OpenSourceLicenseItem[] = [
     licenseText: APACHE_2_SUMMARY,
   },
   {
+    id: 'pdfjs-dist',
+    name: 'PDF.js (pdfjs-dist)',
+    category: 'frontend',
+    license: 'Apache-2.0',
+    copyright: 'Mozilla and individual contributors',
+    description: 'Mozilla 开源纯前端 PDF 解析与 Canvas 渲染引擎',
+    repoUrl: 'https://github.com/mozilla/pdf.js',
+    licenseText: APACHE_2_SUMMARY,
+  },
+  {
     id: 'gin',
     name: 'Gin Web Framework',
     category: 'backend',
