@@ -211,13 +211,15 @@ func (l *downloadLimiter) allow(userID uint, materialID uint64) (bool, string) {
 type materialCollectionRef struct {
 	ID    uint   `json:"id"`
 	Title string `json:"title"`
+	Scope string `json:"scope,omitempty"`
 }
 
 type materialPublicDTO struct {
 	ID                uint                    `json:"id"`
+	Category          string                  `json:"category"`
 	Title             string                  `json:"title"`
 	Description       string                  `json:"description"`
-	MajorID           uint                    `json:"major_id"`
+	MajorID           *uint                   `json:"major_id"`
 	College           string                  `json:"college"`
 	MajorName         string                  `json:"major_name"`
 	CourseID          *uint                   `json:"course_id,omitempty"`
@@ -267,13 +269,23 @@ func toMaterialPublicDTO(m *model.Material) materialPublicDTO {
 		uploaderMajorName = m.Uploader.Major.Name
 		uploaderCollege = m.Uploader.Major.College
 	}
+	category := m.Category
+	if category == "" {
+		category = model.MaterialCategoryCourse
+	}
+	var college, majorName string
+	if m.MajorID != nil && *m.MajorID > 0 && m.Major != nil {
+		college = m.Major.College
+		majorName = m.Major.Name
+	}
 	return materialPublicDTO{
 		ID:                m.ID,
+		Category:          category,
 		Title:             m.Title,
 		Description:       m.Description,
 		MajorID:           m.MajorID,
-		College:           m.Major.College,
-		MajorName:         m.Major.Name,
+		College:           college,
+		MajorName:         majorName,
 		CourseID:          m.CourseID,
 		CourseName:        m.CourseName,
 		Grade:             m.Grade,
@@ -324,9 +336,10 @@ func (h *MaterialHandler) attachCollections(items []materialPublicDTO) {
 		MaterialID   uint
 		CollectionID uint
 		Title        string
+		Scope        string
 	}
 	if err := h.db.Table("collection_items ci").
-		Select("ci.material_id AS material_id, c.id AS collection_id, c.title AS title").
+		Select("ci.material_id AS material_id, c.id AS collection_id, c.title AS title, c.scope AS scope").
 		Joins("JOIN collections c ON c.id = ci.collection_id").
 		Where("ci.material_id IN ? AND (c.status = ? OR c.status = '')", ids, model.CollectionStatusActive).
 		Order("ci.created_at ASC, c.id ASC").
@@ -335,9 +348,14 @@ func (h *MaterialHandler) attachCollections(items []materialPublicDTO) {
 	}
 	byMat := make(map[uint][]materialCollectionRef)
 	for _, r := range rows {
+		scope := r.Scope
+		if scope == "" {
+			scope = model.CollectionScopePersonal
+		}
 		byMat[r.MaterialID] = append(byMat[r.MaterialID], materialCollectionRef{
 			ID:    r.CollectionID,
 			Title: r.Title,
+			Scope: scope,
 		})
 	}
 	for i := range items {
@@ -410,6 +428,7 @@ func (h *MaterialHandler) List(c *gin.Context) {
 		pageSize = 20
 	}
 
+	category := strings.TrimSpace(c.Query("category"))
 	college := strings.TrimSpace(c.Query("college"))
 	majorIDStr := strings.TrimSpace(c.Query("major_id"))
 	course := strings.TrimSpace(c.Query("course"))
@@ -424,8 +443,14 @@ func (h *MaterialHandler) List(c *gin.Context) {
 	q := strings.TrimSpace(c.Query("q"))
 
 	query := h.db.Model(&model.Material{}).
-		Joins("JOIN majors ON majors.id = materials.major_id").
+		Joins("LEFT JOIN majors ON majors.id = materials.major_id").
 		Where("materials.status = ?", model.MaterialStatusActive)
+
+	if category == model.MaterialCategoryCourse {
+		query = query.Where("(materials.category = ? OR materials.category = '')", model.MaterialCategoryCourse)
+	} else if category == model.MaterialCategoryMajor {
+		query = query.Where("materials.category = ?", model.MaterialCategoryMajor)
+	}
 
 	if collectionIDStr != "" {
 		if cid, err := strconv.ParseUint(collectionIDStr, 10, 64); err == nil && cid > 0 {
@@ -556,9 +581,10 @@ func (h *MaterialHandler) ListMine(c *gin.Context) {
 }
 
 type presignUploadReq struct {
-	MajorID        uint     `json:"major_id" binding:"required"`
+	Category       string   `json:"category"`
+	MajorID        uint     `json:"major_id"`
 	CourseID       *uint    `json:"course_id"`
-	CourseName     string   `json:"course_name" binding:"required"`
+	CourseName     string   `json:"course_name"`
 	Grade          int      `json:"grade"`
 	ShareScope     string   `json:"share_scope"`
 	SharedMajorIDs []uint   `json:"shared_major_ids"`
@@ -568,9 +594,10 @@ type presignUploadReq struct {
 	FileSize       int64    `json:"file_size" binding:"required"`
 	ContentType    string   `json:"content_type"`
 	FileHash       string   `json:"file_hash"`
-	Semester       string   `json:"semester"`
-	Tags           []string `json:"tags"`
-	CollectionID   *uint    `json:"collection_id"`
+	Semester             string   `json:"semester"`
+	Tags                 []string `json:"tags"`
+	CollectionID         *uint    `json:"collection_id"`
+	PersonalCollectionID *uint    `json:"personal_collection_id"`
 }
 
 func (h *MaterialHandler) PresignUpload(c *gin.Context) {
@@ -584,20 +611,15 @@ func (h *MaterialHandler) PresignAgentUpload(c *gin.Context) {
 func (h *MaterialHandler) presignUpload(c *gin.Context, agent bool) {
 	var req presignUploadReq
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "请完整填写课程信息并选择要上传的文件"})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "请完整填写资料信息并选择要上传的文件"})
 		return
 	}
-	if strings.TrimSpace(req.CourseName) == "" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "请填写课程名称"})
-		return
+	category := strings.TrimSpace(req.Category)
+	if category == "" {
+		category = model.MaterialCategoryCourse
 	}
-	if req.Grade < 0 || req.Grade > 4 {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "年级必须为 0（通用）或 1~4（大一~大四）"})
-		return
-	}
-	shareScope := strings.TrimSpace(req.ShareScope)
-	if !isValidCourseShareScope(shareScope) {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "课程共享范围参数无效"})
+	if category != model.MaterialCategoryCourse && category != model.MaterialCategoryMajor {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "资料分类参数无效（仅支持 course 或 major）"})
 		return
 	}
 	if req.FileSize <= 0 {
@@ -626,41 +648,115 @@ func (h *MaterialHandler) presignUpload(c *gin.Context, agent bool) {
 		return
 	}
 
-	var major model.Major
-	if err := h.db.First(&major, req.MajorID).Error; err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "所选专业不存在"})
-		return
-	}
-
-	sharedMajorIDs, hasGeneralInShared, err := validateSharedMajorIDs(h.db, req.SharedMajorIDs)
-	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
-		return
-	}
-	if hasGeneralInShared || major.Code == "GENERAL" {
-		shareScope = model.CourseShareAll
-	}
-	if shareScope == "" {
-		if len(sharedMajorIDs) > 0 {
-			shareScope = model.CourseShareShared
-		} else {
-			shareScope = model.CourseShareMajor
-		}
-	}
-
 	user := middleware.CurrentUser(c)
 	var targetCollectionID uint
-	if req.CollectionID != nil && *req.CollectionID > 0 {
-		var col model.Collection
-		if err := h.db.First(&col, *req.CollectionID).Error; err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "所选合集不存在"})
+	var targetPersonalCollectionID uint
+	var majorID *uint
+	var courseID *uint
+	var courseName string
+	var grade int
+	var shareScope string
+	var sharedMajorIDs []uint
+	var storageKey string
+
+	if category == model.MaterialCategoryCourse {
+		if req.MajorID == 0 {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "请选择所属专业"})
 			return
 		}
-		if col.UserID != user.ID {
-			c.JSON(http.StatusForbidden, gin.H{"error": "只能将资料加入自己创建的合集"})
+		courseName = strings.TrimSpace(req.CourseName)
+		if courseName == "" {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "请填写课程名称"})
+			return
+		}
+		if req.Grade < 0 || req.Grade > 4 {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "年级必须为 0（通用）或 1~4（大一~大四）"})
+			return
+		}
+		shareScope = strings.TrimSpace(req.ShareScope)
+		if !isValidCourseShareScope(shareScope) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "课程共享范围参数无效"})
+			return
+		}
+
+		var major model.Major
+		if err := h.db.First(&major, req.MajorID).Error; err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "所选专业不存在"})
+			return
+		}
+		var hasGeneralInShared bool
+		var err error
+		sharedMajorIDs, hasGeneralInShared, err = validateSharedMajorIDs(h.db, req.SharedMajorIDs)
+		if err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
+		if hasGeneralInShared || major.Code == "GENERAL" {
+			shareScope = model.CourseShareAll
+		}
+		if shareScope == "" {
+			if len(sharedMajorIDs) > 0 {
+				shareScope = model.CourseShareShared
+			} else {
+				shareScope = model.CourseShareMajor
+			}
+		}
+
+		if req.CollectionID != nil && *req.CollectionID > 0 {
+			var col model.Collection
+			if err := h.db.First(&col, *req.CollectionID).Error; err != nil {
+				c.JSON(http.StatusBadRequest, gin.H{"error": "所选合集不存在"})
+				return
+			}
+			if col.Scope == model.CollectionScopePublic {
+				c.JSON(http.StatusBadRequest, gin.H{"error": "课程资料仅可加入个人合集"})
+				return
+			}
+			if col.UserID != user.ID {
+				c.JSON(http.StatusForbidden, gin.H{"error": "只能将资料加入自己创建的合集"})
+				return
+			}
+			targetCollectionID = col.ID
+		}
+
+		mid := req.MajorID
+		majorID = &mid
+		courseID = req.CourseID
+		grade = req.Grade
+		storageKey = fmt.Sprintf("materials/%d/%d/%s%s", mid, grade, uuid.NewString(), ext)
+	} else {
+		if req.CollectionID == nil || *req.CollectionID == 0 {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "专业资料必须选择或创建一个专业专题"})
+			return
+		}
+		var col model.Collection
+		if err := h.db.Where("id = ? AND (status = ? OR status = '')", *req.CollectionID, model.CollectionStatusActive).
+			First(&col).Error; err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "所选专业专题不存在或不可用"})
+			return
+		}
+		if col.Scope != model.CollectionScopePublic {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "专业资料必须加入专业专题"})
 			return
 		}
 		targetCollectionID = col.ID
+		if req.PersonalCollectionID != nil && *req.PersonalCollectionID > 0 {
+			var pcol model.Collection
+			if err := h.db.First(&pcol, *req.PersonalCollectionID).Error; err != nil {
+				c.JSON(http.StatusBadRequest, gin.H{"error": "所选个人合集不存在"})
+				return
+			}
+			if pcol.Scope == model.CollectionScopePublic {
+				c.JSON(http.StatusBadRequest, gin.H{"error": "个人合集不能选择专业专题"})
+				return
+			}
+			if pcol.UserID != user.ID {
+				c.JSON(http.StatusForbidden, gin.H{"error": "只能将资料加入自己创建的个人合集"})
+				return
+			}
+			targetPersonalCollectionID = pcol.ID
+		}
+		storageKey = fmt.Sprintf("materials/major/%d/%s%s", targetCollectionID, uuid.NewString(), ext)
 	}
 
 	bucket, err := h.s3Pool.SelectBucketForUpload(c.Request.Context(), req.FileSize)
@@ -674,8 +770,6 @@ func (h *MaterialHandler) presignUpload(c *gin.Context, agent bool) {
 		c.JSON(status, gin.H{"error": msg})
 		return
 	}
-
-	storageKey := fmt.Sprintf("materials/%d/%d/%s%s", req.MajorID, req.Grade, uuid.NewString(), ext)
 
 	ctx := c.Request.Context()
 	var uploadURL string
@@ -701,12 +795,13 @@ func (h *MaterialHandler) presignUpload(c *gin.Context, agent bool) {
 	tags := normalizeTags(req.Tags)
 
 	mat := model.Material{
+		Category:            category,
 		Title:               title,
 		Description:         strings.TrimSpace(req.Description),
-		MajorID:             req.MajorID,
-		CourseID:            req.CourseID,
-		CourseName:          strings.TrimSpace(req.CourseName),
-		Grade:               req.Grade,
+		MajorID:             majorID,
+		CourseID:            courseID,
+		CourseName:          courseName,
+		Grade:               grade,
 		FileName:            safeName,
 		FileSize:            req.FileSize,
 		FileExt:             strings.TrimPrefix(ext, "."),
@@ -727,6 +822,14 @@ func (h *MaterialHandler) presignUpload(c *gin.Context, agent bool) {
 		if targetCollectionID > 0 {
 			if err := tx.Create(&model.CollectionItem{
 				CollectionID: targetCollectionID,
+				MaterialID:   mat.ID,
+			}).Error; err != nil {
+				return err
+			}
+		}
+		if targetPersonalCollectionID > 0 && targetPersonalCollectionID != targetCollectionID {
+			if err := tx.Create(&model.CollectionItem{
+				CollectionID: targetPersonalCollectionID,
 				MaterialID:   mat.ID,
 			}).Error; err != nil {
 				return err
@@ -823,27 +926,28 @@ func (h *MaterialHandler) confirmUpload(c *gin.Context, agent bool) {
 			Update("used_bytes", gorm.Expr("used_bytes + ?", mat.FileSize)).Error; err != nil {
 			return err
 		}
-		anchorMajorID := mat.MajorID
-		uid := mat.UploaderID
-		course, _, err := ensureAndSyncCourseSharingTx(tx, syncCourseSharingParams{
-			CourseID:       mat.CourseID,
-			CourseName:     mat.CourseName,
-			AnchorMajorID:  &anchorMajorID,
-			Grade:          mat.Grade,
-			ShareScope:     mat.PendingShareScope,
-			SharedMajorIDs: parseUintIDsCSV(mat.PendingSharedMajors),
-			UserID:         &uid,
-			IsCustom:       true,
-			BackfillMats:   true,
-		})
-		if err != nil {
-			return err
-		}
-		if course != nil && (mat.CourseID == nil || *mat.CourseID != course.ID) {
-			if err := tx.Model(&model.Material{}).Where("id = ?", mat.ID).Update("course_id", course.ID).Error; err != nil {
+		if mat.Category != model.MaterialCategoryMajor && strings.TrimSpace(mat.CourseName) != "" {
+			uid := mat.UploaderID
+			course, _, err := ensureAndSyncCourseSharingTx(tx, syncCourseSharingParams{
+				CourseID:       mat.CourseID,
+				CourseName:     mat.CourseName,
+				AnchorMajorID:  mat.MajorID,
+				Grade:          mat.Grade,
+				ShareScope:     mat.PendingShareScope,
+				SharedMajorIDs: parseUintIDsCSV(mat.PendingSharedMajors),
+				UserID:         &uid,
+				IsCustom:       true,
+				BackfillMats:   true,
+			})
+			if err != nil {
 				return err
 			}
-			mat.CourseID = &course.ID
+			if course != nil && (mat.CourseID == nil || *mat.CourseID != course.ID) {
+				if err := tx.Model(&model.Material{}).Where("id = ?", mat.ID).Update("course_id", course.ID).Error; err != nil {
+					return err
+				}
+				mat.CourseID = &course.ID
+			}
 		}
 		return nil
 	}); err != nil {

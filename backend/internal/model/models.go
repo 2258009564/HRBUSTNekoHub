@@ -14,8 +14,14 @@ const (
 	MaterialStatusHidden  = "hidden"
 	MaterialStatusDeleted = "deleted"
 
+	MaterialCategoryCourse = "course"
+	MaterialCategoryMajor  = "major"
+
 	CollectionStatusActive = "active"
 	CollectionStatusHidden = "hidden"
+
+	CollectionScopePersonal = "personal"
+	CollectionScopePublic   = "public"
 
 	DynamicStatusActive  = "active"
 	DynamicStatusHidden  = "hidden"
@@ -237,12 +243,13 @@ type StorageBucket struct {
 // Material represents a shared study resource.
 type Material struct {
 	ID                  uint       `gorm:"primaryKey" json:"id"`
+	Category            string     `gorm:"index;size:16;not null;default:course" json:"category"`
 	Title               string     `gorm:"index;size:200;not null" json:"title"`
 	Description         string     `gorm:"type:text" json:"description"`
-	MajorID             uint       `gorm:"index;not null" json:"major_id"`
-	Major               Major      `gorm:"foreignKey:MajorID" json:"major,omitempty"`
+	MajorID             *uint      `gorm:"index" json:"major_id"`
+	Major               *Major     `gorm:"foreignKey:MajorID" json:"major,omitempty"`
 	CourseID            *uint      `gorm:"index" json:"course_id,omitempty"`
-	CourseName          string     `gorm:"index;size:128;not null" json:"course_name"`
+	CourseName          string     `gorm:"index;size:128;not null;default:''" json:"course_name"`
 	Grade               int        `gorm:"index;not null;default:0" json:"grade"` // 1~4, 0=通用
 	FileName            string     `gorm:"size:255;not null" json:"file_name"`
 	FileSize            int64      `gorm:"not null" json:"file_size"`
@@ -410,6 +417,7 @@ type Collection struct {
 	ID           uint       `gorm:"primaryKey" json:"id"`
 	UserID       uint       `gorm:"index;not null" json:"user_id"`
 	User         User       `gorm:"foreignKey:UserID" json:"-"`
+	Scope        string     `gorm:"index;size:16;not null;default:personal" json:"scope"`
 	Title        string     `gorm:"size:80;not null" json:"title"`
 	Description  string     `gorm:"type:text" json:"description"`
 	Status       string     `gorm:"index;size:16;not null;default:active" json:"status"`

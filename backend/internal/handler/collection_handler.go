@@ -25,6 +25,7 @@ func NewCollectionHandler(db *gorm.DB, matH *MaterialHandler) *CollectionHandler
 type collectionDTO struct {
 	ID             uint       `json:"id"`
 	UserID         uint       `json:"user_id"`
+	Scope          string     `json:"scope,omitempty"`
 	Title          string     `json:"title"`
 	Description    string     `json:"description"`
 	Status         string     `json:"status"`
@@ -41,6 +42,7 @@ type collectionDTO struct {
 type collectionPublicDTO struct {
 	ID               uint      `json:"id"`
 	UserID           uint      `json:"user_id"`
+	Scope            string    `json:"scope,omitempty"`
 	Title            string    `json:"title"`
 	Description      string    `json:"description"`
 	CreatorNickname  string    `json:"creator_nickname"`
@@ -68,7 +70,7 @@ func validateCollectionMeta(rawTitle, rawDesc string) (string, string, string) {
 func (h *CollectionHandler) ListMine(c *gin.Context) {
 	user := middleware.CurrentUser(c)
 	var cols []model.Collection
-	if err := h.db.Where("user_id = ?", user.ID).
+	if err := h.db.Where("user_id = ? AND (scope = ? OR scope = '')", user.ID, model.CollectionScopePersonal).
 		Order("updated_at DESC, id DESC").
 		Find(&cols).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "获取合集列表失败"})
@@ -172,6 +174,7 @@ func (h *CollectionHandler) Create(c *gin.Context) {
 	user := middleware.CurrentUser(c)
 	col := model.Collection{
 		UserID:      user.ID,
+		Scope:       model.CollectionScopePersonal,
 		Title:       title,
 		Description: desc,
 		Status:      model.CollectionStatusActive,
@@ -257,6 +260,10 @@ func (h *CollectionHandler) Update(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "查询合集失败"})
 		return
 	}
+	if col.Scope == model.CollectionScopePublic && user.Role != model.RoleAdmin {
+		c.JSON(http.StatusForbidden, gin.H{"error": "公共合集不支持个人编辑"})
+		return
+	}
 	if col.UserID != user.ID && user.Role != model.RoleAdmin {
 		c.JSON(http.StatusForbidden, gin.H{"error": "无权修改此合集"})
 		return
@@ -292,6 +299,10 @@ func (h *CollectionHandler) Delete(c *gin.Context) {
 			return
 		}
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "查询合集失败"})
+		return
+	}
+	if col.Scope == model.CollectionScopePublic && user.Role != model.RoleAdmin {
+		c.JSON(http.StatusForbidden, gin.H{"error": "公共合集不支持个人删除"})
 		return
 	}
 	if col.UserID != user.ID && user.Role != model.RoleAdmin {
@@ -355,10 +366,15 @@ func (h *CollectionHandler) GetPublic(c *gin.Context) {
 	if col.User.Major != nil {
 		creatorMajorName = col.User.Major.Name
 	}
+	scope := col.Scope
+	if scope == "" {
+		scope = model.CollectionScopePersonal
+	}
 	c.JSON(http.StatusOK, gin.H{
 		"collection": collectionPublicDTO{
 			ID:               col.ID,
 			UserID:           col.UserID,
+			Scope:            scope,
 			Title:            col.Title,
 			Description:      col.Description,
 			CreatorNickname:  col.User.Nickname,
@@ -501,5 +517,148 @@ func (h *CollectionHandler) RemoveItems(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{
 		"message": "已从合集移出",
 		"removed": removed,
+	})
+}
+
+// ListPublicMajorCollections lists all active public collections for 专业资料.
+func (h *CollectionHandler) ListPublicMajorCollections(c *gin.Context) {
+	q := strings.TrimSpace(c.Query("q"))
+	query := h.db.Model(&model.Collection{}).
+		Where("scope = ? AND (status = ? OR status = '')", model.CollectionScopePublic, model.CollectionStatusActive)
+	if q != "" {
+		like := "%" + escapeLike(q) + "%"
+		query = query.Where("(LOWER(title) LIKE LOWER(?) OR LOWER(description) LIKE LOWER(?))", like, like)
+	}
+	var cols []model.Collection
+	if err := query.Order("updated_at DESC, id DESC").Find(&cols).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "获取专业资料公共合集失败"})
+		return
+	}
+
+	items := make([]collectionDTO, 0, len(cols))
+	if len(cols) == 0 {
+		c.JSON(http.StatusOK, gin.H{"items": items})
+		return
+	}
+
+	colIDs := make([]uint, 0, len(cols))
+	for _, col := range cols {
+		colIDs = append(colIDs, col.ID)
+	}
+
+	var rows []struct {
+		CollectionID  uint
+		MaterialID    uint
+		DownloadCount int64
+	}
+	_ = h.db.Table("collection_items ci").
+		Select("ci.collection_id, ci.material_id, m.download_count").
+		Joins("JOIN materials m ON m.id = ci.material_id").
+		Where("ci.collection_id IN ? AND m.status = ?", colIDs, model.MaterialStatusActive).
+		Scan(&rows).Error
+
+	type pubAgg struct {
+		count     int64
+		downloads int64
+	}
+	aggMap := make(map[uint]*pubAgg, len(cols))
+	for _, r := range rows {
+		a := aggMap[r.CollectionID]
+		if a == nil {
+			a = &pubAgg{}
+			aggMap[r.CollectionID] = a
+		}
+		a.count++
+		a.downloads += r.DownloadCount
+	}
+
+	for _, col := range cols {
+		a := aggMap[col.ID]
+		dto := collectionDTO{
+			ID:          col.ID,
+			UserID:      col.UserID,
+			Scope:       model.CollectionScopePublic,
+			Title:       col.Title,
+			Description: col.Description,
+			Status:      model.CollectionStatusActive,
+			MaterialIDs: []uint{},
+			CreatedAt:   col.CreatedAt,
+			UpdatedAt:   col.UpdatedAt,
+		}
+		if a != nil {
+			dto.ItemCount = a.count
+			dto.TotalItemCount = a.count
+			dto.TotalDownloads = a.downloads
+		}
+		items = append(items, dto)
+	}
+	c.JSON(http.StatusOK, gin.H{"items": items})
+}
+
+type createPublicMajorCollectionReq struct {
+	Title       string `json:"title" binding:"required"`
+	Description string `json:"description"`
+}
+
+// CreatePublicMajorCollection creates (or returns existing by title) a public collection for 专业资料.
+func (h *CollectionHandler) CreatePublicMajorCollection(c *gin.Context) {
+	var req createPublicMajorCollectionReq
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "请填写公共合集名称"})
+		return
+	}
+	title, desc, errMsg := validateCollectionMeta(req.Title, req.Description)
+	if errMsg != "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": errMsg})
+		return
+	}
+
+	var existing model.Collection
+	if err := h.db.Where("scope = ? AND (status = ? OR status = '') AND LOWER(TRIM(title)) = LOWER(TRIM(?))",
+		model.CollectionScopePublic, model.CollectionStatusActive, title).
+		First(&existing).Error; err == nil {
+		c.JSON(http.StatusOK, gin.H{
+			"existed": true,
+			"item": collectionDTO{
+				ID:          existing.ID,
+				UserID:      existing.UserID,
+				Scope:       model.CollectionScopePublic,
+				Title:       existing.Title,
+				Description: existing.Description,
+				Status:      model.CollectionStatusActive,
+				MaterialIDs: []uint{},
+				CreatedAt:   existing.CreatedAt,
+				UpdatedAt:   existing.UpdatedAt,
+			},
+		})
+		return
+	}
+
+	user := middleware.CurrentUser(c)
+	col := model.Collection{
+		UserID:      user.ID,
+		Scope:       model.CollectionScopePublic,
+		Title:       title,
+		Description: desc,
+		Status:      model.CollectionStatusActive,
+	}
+	if err := h.db.Create(&col).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "创建公共合集失败"})
+		return
+	}
+
+	c.JSON(http.StatusCreated, gin.H{
+		"existed": false,
+		"item": collectionDTO{
+			ID:          col.ID,
+			UserID:      col.UserID,
+			Scope:       model.CollectionScopePublic,
+			Title:       col.Title,
+			Description: col.Description,
+			Status:      model.CollectionStatusActive,
+			MaterialIDs: []uint{},
+			CreatedAt:   col.CreatedAt,
+			UpdatedAt:   col.UpdatedAt,
+		},
 	})
 }

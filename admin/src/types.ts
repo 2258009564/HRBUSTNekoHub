@@ -29,6 +29,7 @@ export interface Major {
 
 export interface Material {
   id: number
+  category?: 'course' | 'major'
   title: string
   description: string
   major_id: number

@@ -159,7 +159,7 @@ func TestAgentUploadRoutes(t *testing.T) {
 	if err := db.First(&lab, secondUpload.MaterialID).Error; err != nil {
 		t.Fatal(err)
 	}
-	if lab.ID == material.ID || lab.StorageKey == material.StorageKey || lab.MajorID != computing.ID ||
+	if lab.ID == material.ID || lab.StorageKey == material.StorageKey || lab.MajorID == nil || *lab.MajorID != computing.ID ||
 		lab.CourseID == nil || *lab.CourseID != course.ID || lab.CourseName != course.Name ||
 		lab.Grade != course.Grade || lab.FileExt != "txt" || lab.Status != model.MaterialStatusPending {
 		t.Fatal("expected a separate plain-text material in its own course")
@@ -170,7 +170,7 @@ func TestAgentUploadRoutes(t *testing.T) {
 	}
 	request(http.MethodPost, confirmPath, replacement, "", http.StatusOK)
 	foreign := model.Material{
-		ID: 100, Title: "其他人的资料", MajorID: major.ID, CourseName: "数据结构", FileName: "other.zip",
+		ID: 100, Title: "其他人的资料", MajorID: &major.ID, CourseName: "数据结构", FileName: "other.zip",
 		FileExt: "zip", BucketID: bucket.ID, StorageKey: "other.zip", UploaderID: other.ID,
 	}
 	save(&foreign)

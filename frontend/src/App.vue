@@ -13,6 +13,7 @@ import {
   type BetterHRBUSTMatchedAccount,
   getClientDetectToken,
   isBetterHRBUSTAndroid,
+  setShellBackVisible,
 } from './utils/betterhrbust'
 import { downloadMaterialDirect } from './utils/download'
 import { loadUploadSession } from './utils/uploadSession'
@@ -132,6 +133,7 @@ function handleBetterHRBUSTBridgeReady() {
   inBetterHRBUSTAndroid.value = isBetterHRBUSTAndroid()
   if (inBetterHRBUSTAndroid.value) {
     document.documentElement.classList.add('bth-android')
+    setShellBackVisible(showAndroidShellBack.value)
   }
   if (!auth.isLoggedIn && !isQuickLoginDismissed()) {
     quickLoginCheckedToken.value = ''
@@ -139,6 +141,13 @@ function handleBetterHRBUSTBridgeReady() {
   void detectBetterHRBUSTQuickLogin()
 }
 const isPreview = computed(() => Boolean(catalog.previewMaterial))
+/**
+ * Android 外壳左上角原生返回按钮的显示条件：与顶栏自带的返回按钮严格互补，
+ * 即只有网页自己没提供返回控件时（首页、登录页、404）才交给原生按钮兜底。
+ */
+const showAndroidShellBack = computed(
+  () => !(isProfile.value || isSpace.value || isUserSpace.value || isDynamics.value || isPreview.value),
+)
 const previewTitle = computed(() => catalog.previewMaterial?.file_name || '文件预览')
 const previewExtLabel = computed(() =>
   (catalog.previewMaterial?.file_ext || '').toUpperCase().replace(/^\./, ''),
@@ -401,6 +410,15 @@ function handleBackFromHeader() {
   }
   router.push('/')
 }
+
+// 路由切换与预览开合都会重算，无需额外事件；桥在页面加载前已注入，首屏即可回报。
+watch(
+  [showAndroidShellBack, inBetterHRBUSTAndroid],
+  ([visible, android]) => {
+    if (android) setShellBackVisible(visible)
+  },
+  { immediate: true },
+)
 
 const filterPopoverRef = ref<HTMLElement | null>(null)
 const filterPopoverOpen = ref(false)

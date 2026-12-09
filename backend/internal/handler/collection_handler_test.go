@@ -104,7 +104,7 @@ func TestCatalogListCoursesIncludesGeneralAndAllScope(t *testing.T) {
 	// 3) only_materials=1 must omit empty preset Course rows and only return courses with active materials
 	db.Create(&model.User{Email: "u@test.cn", PasswordHash: "x", Nickname: "学生", MajorID: &cs.ID, Grade: 1, IsVerified: true})
 	db.Create(&model.Material{
-		Title: "真实上传课件", MajorID: cs.ID, CourseName: "实际上传课程", Grade: 1,
+		Title: "真实上传课件", MajorID: &cs.ID, CourseName: "实际上传课程", Grade: 1,
 		FileName: "real.pdf", FileSize: 100, FileExt: "pdf", BucketID: "b1", StorageKey: "k-real",
 		UploaderID: 1, Status: model.MaterialStatusActive,
 	})
@@ -151,17 +151,17 @@ func TestSharedCourseCrossMajorAndUploaderMajorDTO(t *testing.T) {
 
 	db.Create(&[]model.Material{
 		{
-			Title: "计科高数笔记", MajorID: cs.ID, CourseName: "高等数学 A（上）", Grade: 1,
+			Title: "计科高数笔记", MajorID: &cs.ID, CourseName: "高等数学 A（上）", Grade: 1,
 			FileName: "math.pdf", FileSize: 100, FileExt: "pdf", BucketID: "b1", StorageKey: "k1",
 			UploaderID: uCS.ID, Status: model.MaterialStatusActive,
 		},
 		{
-			Title: "计科数据结构讲义", MajorID: cs.ID, CourseName: "数据结构", Grade: 2,
+			Title: "计科数据结构讲义", MajorID: &cs.ID, CourseName: "数据结构", Grade: 2,
 			FileName: "ds.pdf", FileSize: 100, FileExt: "pdf", BucketID: "b1", StorageKey: "k2",
 			UploaderID: uCS.ID, Status: model.MaterialStatusActive,
 		},
 		{
-			Title: "刑法学提纲", MajorID: law.ID, CourseName: "刑法学", Grade: 2,
+			Title: "刑法学提纲", MajorID: &law.ID, CourseName: "刑法学", Grade: 2,
 			FileName: "law.pdf", FileSize: 100, FileExt: "pdf", BucketID: "b1", StorageKey: "k3",
 			UploaderID: uLaw.ID, Status: model.MaterialStatusActive,
 		},
@@ -225,17 +225,17 @@ func TestCollectionsBatchAndMyLikes(t *testing.T) {
 	db.Create(&u2)
 
 	m1 := model.Material{
-		Title: "第一章课件", MajorID: cs.ID, CourseName: "操作系统", Grade: 3,
+		Title: "第一章课件", MajorID: &cs.ID, CourseName: "操作系统", Grade: 3,
 		FileName: "ch1.pdf", FileSize: 100, FileExt: "pdf", BucketID: "b1", StorageKey: "k1",
 		UploaderID: u1.ID, Status: model.MaterialStatusActive,
 	}
 	m2 := model.Material{
-		Title: "第二章课件", MajorID: cs.ID, CourseName: "操作系统", Grade: 3,
+		Title: "第二章课件", MajorID: &cs.ID, CourseName: "操作系统", Grade: 3,
 		FileName: "ch2.pdf", FileSize: 200, FileExt: "pdf", BucketID: "b1", StorageKey: "k2",
 		UploaderID: u1.ID, Status: model.MaterialStatusActive,
 	}
 	mOther := model.Material{
-		Title: "他人资料", MajorID: cs.ID, CourseName: "操作系统", Grade: 3,
+		Title: "他人资料", MajorID: &cs.ID, CourseName: "操作系统", Grade: 3,
 		FileName: "other.pdf", FileSize: 300, FileExt: "pdf", BucketID: "b1", StorageKey: "k3",
 		UploaderID: u2.ID, Status: model.MaterialStatusActive,
 	}
@@ -513,7 +513,7 @@ func TestCourseSharingUploadAndZeroDuplicateLinking(t *testing.T) {
 
 	// 4) Zero-upload linking of a legacy material-only course (CourseID == nil) via course_name
 	db.Create(&model.Material{
-		Title: "运筹学课件", MajorID: cs.ID, CourseName: "运筹学", Grade: 3,
+		Title: "运筹学课件", MajorID: &cs.ID, CourseName: "运筹学", Grade: 3,
 		FileName: "or.pdf", FileSize: 512, FileExt: "pdf", BucketID: "b-test", StorageKey: "k-or",
 		UploaderID: uCS.ID, Status: model.MaterialStatusActive,
 	})
@@ -564,5 +564,148 @@ func TestCourseSharingUploadAndZeroDuplicateLinking(t *testing.T) {
 	db.First(&reloadedOR, linkResp.Item.ID)
 	if reloadedOR.ShareScope != model.CourseShareMajor {
 		t.Fatalf("expected share_scope reverted to major after unlinking only extra major, got %q", reloadedOR.ShareScope)
+	}
+}
+
+func TestMajorCategoryAndPublicCollections(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AutoMigrate(&model.User{}, &model.Major{}, &model.Course{}, &model.CourseMajor{}, &model.Material{}, &model.Collection{}, &model.CollectionItem{}, &model.MaterialLike{}, &model.MaterialFavorite{}); err != nil {
+		t.Fatal(err)
+	}
+
+	major := model.Major{College: "计算机学院", Code: "CS", Name: "计算机科学与技术"}
+	db.Create(&major)
+	u1 := model.User{Email: "u1@test.cn", PasswordHash: "x", Nickname: "Alice", IsVerified: true}
+	u2 := model.User{Email: "u2@test.cn", PasswordHash: "x", Nickname: "Bob", IsVerified: true}
+	db.Create(&u1)
+	db.Create(&u2)
+
+	courseMat := model.Material{
+		Category: model.MaterialCategoryCourse, Title: "操作系统课件", MajorID: &major.ID, CourseName: "操作系统", Grade: 2,
+		FileName: "os.pdf", FileSize: 100, FileExt: "pdf", BucketID: "b1", StorageKey: "k1", UploaderID: u1.ID, Status: model.MaterialStatusActive,
+	}
+	majorMat := model.Material{
+		Category: model.MaterialCategoryMajor, Title: "408王道笔记", MajorID: nil, CourseName: "", Grade: 0,
+		FileName: "408.pdf", FileSize: 200, FileExt: "pdf", BucketID: "b1", StorageKey: "k2", UploaderID: u2.ID, Status: model.MaterialStatusActive,
+	}
+	db.Create(&courseMat)
+	db.Create(&majorMat)
+
+	cfg := &config.Config{}
+	matH := NewMaterialHandler(db, cfg, nil)
+	colH := NewCollectionHandler(db, matH)
+
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	var activeUser *model.User = &u1
+	r.Use(func(c *gin.Context) {
+		if activeUser != nil {
+			c.Set(middleware.ContextUserKey, activeUser)
+		}
+		c.Next()
+	})
+	r.GET("/major-collections", colH.ListPublicMajorCollections)
+	r.POST("/major-collections", colH.CreatePublicMajorCollection)
+	r.GET("/my/collections", colH.ListMine)
+	r.POST("/my/collections", colH.Create)
+	r.GET("/materials", matH.List)
+	r.POST("/materials/presign-upload", matH.PresignUpload)
+
+	// 1) Create public collection and verify dedup on same title
+	w1 := httptest.NewRecorder()
+	req1 := httptest.NewRequest(http.MethodPost, "/major-collections", bytes.NewBufferString(`{"title":"408 考研精讲","description":"公共合集"}`))
+	req1.Header.Set("Content-Type", "application/json")
+	r.ServeHTTP(w1, req1)
+	if w1.Code != http.StatusCreated {
+		t.Fatalf("create public collection status=%d body=%s", w1.Code, w1.Body.String())
+	}
+	var pubRes1 struct {
+		Existed bool          `json:"existed"`
+		Item    collectionDTO `json:"item"`
+	}
+	_ = json.Unmarshal(w1.Body.Bytes(), &pubRes1)
+	if pubRes1.Existed || pubRes1.Item.Scope != model.CollectionScopePublic {
+		t.Fatalf("unexpected public collection response: %+v", pubRes1)
+	}
+
+	activeUser = &u2
+	w2 := httptest.NewRecorder()
+	req2 := httptest.NewRequest(http.MethodPost, "/major-collections", bytes.NewBufferString(`{"title":"408 考研精讲"}`))
+	req2.Header.Set("Content-Type", "application/json")
+	r.ServeHTTP(w2, req2)
+	if w2.Code != http.StatusOK {
+		t.Fatalf("dedup public collection status=%d body=%s", w2.Code, w2.Body.String())
+	}
+	var pubRes2 struct {
+		Existed bool          `json:"existed"`
+		Item    collectionDTO `json:"item"`
+	}
+	_ = json.Unmarshal(w2.Body.Bytes(), &pubRes2)
+	if !pubRes2.Existed || pubRes2.Item.ID != pubRes1.Item.ID {
+		t.Fatalf("expected existed=true with same id=%d, got %+v", pubRes1.Item.ID, pubRes2)
+	}
+
+	// 2) Personal /my/collections must not include public collections
+	activeUser = &u1
+	wMine := httptest.NewRecorder()
+	r.ServeHTTP(wMine, httptest.NewRequest(http.MethodGet, "/my/collections", nil))
+	if wMine.Code != http.StatusOK {
+		t.Fatalf("my collections status=%d", wMine.Code)
+	}
+	var mineResp struct {
+		Items []collectionDTO `json:"items"`
+	}
+	_ = json.Unmarshal(wMine.Body.Bytes(), &mineResp)
+	if len(mineResp.Items) != 0 {
+		t.Fatalf("expected 0 personal collections, got %+v", mineResp.Items)
+	}
+
+	// 3) Create a personal collection and verify major-category presign rejects it
+	wPers := httptest.NewRecorder()
+	reqPers := httptest.NewRequest(http.MethodPost, "/my/collections", bytes.NewBufferString(`{"title":"我的私人合集"}`))
+	reqPers.Header.Set("Content-Type", "application/json")
+	r.ServeHTTP(wPers, reqPers)
+	if wPers.Code != http.StatusCreated {
+		t.Fatalf("create personal collection status=%d", wPers.Code)
+	}
+	var persRes struct {
+		Item collectionDTO `json:"item"`
+	}
+	_ = json.Unmarshal(wPers.Body.Bytes(), &persRes)
+
+	wBadMajorNoCol := httptest.NewRecorder()
+	r.ServeHTTP(wBadMajorNoCol, httptest.NewRequest(http.MethodPost, "/materials/presign-upload", bytes.NewBufferString(`{"category":"major","file_name":"a.pdf","file_size":100}`)))
+	if wBadMajorNoCol.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 when major upload missing collection_id, got %d", wBadMajorNoCol.Code)
+	}
+
+	wBadMajorPersCol := httptest.NewRecorder()
+	r.ServeHTTP(wBadMajorPersCol, httptest.NewRequest(http.MethodPost, "/materials/presign-upload", bytes.NewBufferString(fmt.Sprintf(`{"category":"major","collection_id":%d,"file_name":"a.pdf","file_size":100}`, persRes.Item.ID))))
+	if wBadMajorPersCol.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 when major upload uses personal collection, got %d", wBadMajorPersCol.Code)
+	}
+
+	// 4) GET /materials?category=course vs category=major strict separation
+	wCourse := httptest.NewRecorder()
+	r.ServeHTTP(wCourse, httptest.NewRequest(http.MethodGet, "/materials?category=course", nil))
+	var courseList struct {
+		Items []materialPublicDTO `json:"items"`
+	}
+	_ = json.Unmarshal(wCourse.Body.Bytes(), &courseList)
+	if len(courseList.Items) != 1 || courseList.Items[0].ID != courseMat.ID {
+		t.Fatalf("expected only courseMat, got %+v", courseList.Items)
+	}
+
+	wMajor := httptest.NewRecorder()
+	r.ServeHTTP(wMajor, httptest.NewRequest(http.MethodGet, "/materials?category=major", nil))
+	var majorList struct {
+		Items []materialPublicDTO `json:"items"`
+	}
+	_ = json.Unmarshal(wMajor.Body.Bytes(), &majorList)
+	if len(majorList.Items) != 1 || majorList.Items[0].ID != majorMat.ID {
+		t.Fatalf("expected only majorMat, got %+v", majorList.Items)
 	}
 }

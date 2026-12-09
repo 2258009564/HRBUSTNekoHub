@@ -34,7 +34,7 @@ func TestUnverifiedUserCommentAndReportAppealFlow(t *testing.T) {
 	db.Create(&adminUser)
 
 	mat := model.Material{
-		Title: "高数复习提纲", MajorID: major.ID, CourseName: "高等数学", Grade: 1,
+		Title: "高数复习提纲", MajorID: &major.ID, CourseName: "高等数学", Grade: 1,
 		FileName: "m.pdf", FileSize: 100, FileExt: "pdf", BucketID: "b1", StorageKey: "k1",
 		UploaderID: unverifiedAuthor.ID, Status: model.MaterialStatusActive,
 	}

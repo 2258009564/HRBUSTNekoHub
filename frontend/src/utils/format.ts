@@ -41,6 +41,8 @@ export const MATERIAL_TAGS = [
   '思维导图',
   '学长笔记',
   '课程设计',
+  '教材',
+  '参考书',
 ] as const
 
 export const SEMESTER_OPTIONS = [

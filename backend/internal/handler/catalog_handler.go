@@ -950,8 +950,7 @@ func (h *CatalogHandler) LinkCourseMajors(c *gin.Context) {
 		err := h.db.Where("status = ? AND LOWER(TRIM(course_name)) = LOWER(TRIM(?))", model.MaterialStatusActive, courseName).
 			Order("created_at ASC").First(&mat).Error
 		if err == nil {
-			mid := mat.MajorID
-			anchorMajorID = &mid
+			anchorMajorID = mat.MajorID
 			if req.Grade == nil {
 				gradeVal = mat.Grade
 			}

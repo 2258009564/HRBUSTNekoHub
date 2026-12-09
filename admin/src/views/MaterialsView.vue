@@ -325,7 +325,10 @@ onMounted(() => list.load())
           />
           <span class="font-medium text-on-surface">{{ row.title }}</span>
         </div>
-        <div class="typescale-body-sm text-on-surface-variant">{{ row.course_name }} · {{ row.file_name }}</div>
+        <div class="typescale-body-sm text-on-surface-variant">
+          <template v-if="row.category === 'major'">专业资料 · {{ row.file_name }}</template>
+          <template v-else>{{ row.course_name }} · {{ row.file_name }}</template>
+        </div>
         <div v-if="row.is_outdated && row.outdated_reason" class="mt-0.5 typescale-body-sm text-warning">
           过时说明：{{ row.outdated_reason }}
         </div>
@@ -335,7 +338,8 @@ onMounted(() => list.load())
       </template>
 
       <template #cell-major_name="{ row }">
-        {{ row.major_name }} · {{ gradeLabel(row.grade) }}
+        <span v-if="row.category === 'major'" class="text-on-surface-variant">专业资料（专业专题）</span>
+        <template v-else>{{ row.major_name }} · {{ gradeLabel(row.grade) }}</template>
       </template>
 
       <template #cell-uploader_nickname="{ row }">

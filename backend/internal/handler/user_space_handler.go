@@ -97,7 +97,7 @@ func (h *UserSpaceHandler) GetSpace(c *gin.Context) {
 
 	var collectionCount int64
 	_ = h.db.Model(&model.Collection{}).
-		Where("user_id = ? AND (status = ? OR status = '')", target.ID, model.CollectionStatusActive).
+		Where("user_id = ? AND (scope = ? OR scope = '') AND (status = ? OR status = '')", target.ID, model.CollectionScopePersonal, model.CollectionStatusActive).
 		Count(&collectionCount).Error
 
 	var dynamicCount int64
@@ -195,7 +195,7 @@ func (h *UserSpaceHandler) ListCollections(c *gin.Context) {
 	}
 
 	var cols []model.Collection
-	if err := h.db.Where("user_id = ? AND (status = ? OR status = '')", target.ID, model.CollectionStatusActive).
+	if err := h.db.Where("user_id = ? AND (scope = ? OR scope = '') AND (status = ? OR status = '')", target.ID, model.CollectionScopePersonal, model.CollectionStatusActive).
 		Order("updated_at DESC, id DESC").
 		Find(&cols).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "获取用户合集失败"})

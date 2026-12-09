@@ -277,17 +277,17 @@ func TestAdminDashboardFeaturedAndCommentReports(t *testing.T) {
 	}
 
 	lowMat := model.Material{
-		Title: "普通资料", MajorID: major.ID, CourseName: "高数", Grade: 1,
+		Title: "普通资料", MajorID: &major.ID, CourseName: "高数", Grade: 1,
 		FileName: "a.pdf", FileSize: 100, FileExt: "pdf", BucketID: "r2-1", StorageKey: "k1",
 		UploaderID: user.ID, DownloadCount: 1, LikeCount: 0, FavoriteCount: 0, Status: model.MaterialStatusActive,
 	}
 	hotMat := model.Material{
-		Title: "高赞笔记", MajorID: major.ID, CourseName: "操作系统", Grade: 2,
+		Title: "高赞笔记", MajorID: &major.ID, CourseName: "操作系统", Grade: 2,
 		FileName: "b.docx", FileSize: 250, FileExt: "docx", BucketID: "r2-1", StorageKey: "k2",
 		UploaderID: user.ID, DownloadCount: 20, LikeCount: 15, FavoriteCount: 10, CommentCount: 1, Status: model.MaterialStatusActive,
 	}
 	pendingMat := model.Material{
-		Title: "待确认", MajorID: major.ID, CourseName: "高数", Grade: 1,
+		Title: "待确认", MajorID: &major.ID, CourseName: "高数", Grade: 1,
 		FileName: "c.pdf", FileSize: 50, FileExt: "pdf", BucketID: "r2-1", StorageKey: "k3",
 		UploaderID: user.ID, Status: model.MaterialStatusPending,
 	}
@@ -461,7 +461,7 @@ func TestAdminCoursesListUpdateSharingAndImport(t *testing.T) {
 	adminUser := model.User{Email: "adm3@qq.com", PasswordHash: "x", Nickname: "超管", Role: model.RoleAdmin, IsVerified: true}
 	db.Create(&adminUser)
 	db.Create(&model.Material{
-		Title: "算法导论笔记", MajorID: cs.ID, CourseName: "算法设计与分析", Grade: 3,
+		Title: "算法导论笔记", MajorID: &cs.ID, CourseName: "算法设计与分析", Grade: 3,
 		FileName: "algo.pdf", FileSize: 120, FileExt: "pdf", BucketID: "r2-1", StorageKey: "k-algo",
 		UploaderID: adminUser.ID, Status: model.MaterialStatusActive,
 	})

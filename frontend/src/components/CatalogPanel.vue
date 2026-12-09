@@ -124,25 +124,6 @@ onMounted(() => {
       </div>
 
       <template v-else>
-        <button
-          type="button"
-          :aria-current="!selectedMajorId && !selectedCollege ? 'true' : undefined"
-          :class="[
-            'flex min-h-10 w-full cursor-pointer items-center gap-3 rounded-full px-3 py-2 text-left transition-colors spring-effects-fast',
-            !selectedMajorId && !selectedCollege
-              ? 'bg-secondary-container font-medium text-on-secondary-container'
-              : 'text-on-surface hover:bg-on-surface/8',
-          ]"
-          @click="emit('selectAll')"
-        >
-          <MIcon
-            name="folder_open"
-            :size="20"
-            :filled="!selectedMajorId && !selectedCollege"
-          />
-          <span class="min-w-0 flex-1 truncate typescale-body-md">全校全部专业</span>
-        </button>
-
         <p
           v-if="groups.length === 0"
           class="px-3 py-6 text-center typescale-body-sm text-on-surface-variant"
@@ -150,7 +131,7 @@ onMounted(() => {
           {{ isFiltering ? '没有匹配的学院或专业' : '暂无专业目录' }}
         </p>
 
-        <ul v-else role="list" class="mt-1 space-y-0.5">
+        <ul v-else role="list" class="space-y-0.5">
           <li v-for="group in groups" :key="group.college" class="list-none">
             <button
               type="button"

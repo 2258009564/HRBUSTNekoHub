@@ -52,6 +52,9 @@ func main() {
 	); err != nil {
 		log.Fatalf("auto migrate failed: %v", err)
 	}
+	if db.Dialector.Name() == "postgres" {
+		_ = db.Exec("ALTER TABLE materials ALTER COLUMN major_id DROP NOT NULL").Error
+	}
 
 	if err := seed.Run(db, cfg); err != nil {
 		log.Fatalf("seed database failed: %v", err)

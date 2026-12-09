@@ -26,7 +26,7 @@ import {
 } from '../m3'
 import { useAuthStore } from '../stores/auth'
 import { useCatalogStore } from '../stores/catalog'
-import type { CollectionPublic, CommentItem, Course, Material, MaterialPage } from '../types'
+import type { CollectionPublic, CommentItem, Course, Material, MaterialCategory, MaterialPage } from '../types'
 import { formatCourseShareLabel, isCourseVisibleToMajor } from '../utils/catalog'
 import { downloadMaterialDirect } from '../utils/download'
 import { canPreviewExt, formatBytes, gradeLabel } from '../utils/format'
@@ -73,6 +73,9 @@ function parseOptionalInt(raw: unknown): number | null {
 }
 
 /* ---------------------------------------------- 筛选条件以路由 query 为准 */
+const activeCategory = computed<MaterialCategory>(() =>
+  route.query.category === 'major' ? 'major' : 'course',
+)
 const college = computed(() => (typeof route.query.college === 'string' ? route.query.college : ''))
 const majorId = computed(() => {
   const n = parseOptionalInt(route.query.major)
@@ -254,6 +257,9 @@ async function loadCollectionMeta() {
   try {
     const res = await apiRequest<{ collection: CollectionPublic }>(`/api/collections/${collectionId.value}`)
     activeCollection.value = res.collection
+    if (res.collection.scope === 'public' && activeCategory.value !== 'major') {
+      setQuery({ category: 'major', college: null, major: null, course: null, grade: null, page: null })
+    }
   } catch {
     activeCollection.value = null
   }
@@ -263,12 +269,18 @@ async function loadMaterials() {
   loading.value = true
   catalog.materialsLoading = true
   loadError.value = ''
-  const params = new URLSearchParams({ page: String(page.value), page_size: String(pageSize) })
+  const params = new URLSearchParams({
+    page: String(page.value),
+    page_size: String(pageSize),
+    category: activeCategory.value,
+  })
   if (collectionId.value) params.set('collection_id', String(collectionId.value))
-  if (courseName.value) params.set('course', courseName.value)
-  else if (majorId.value) params.set('major_id', String(majorId.value))
-  else if (college.value) params.set('college', college.value)
-  if (grade.value !== null) params.set('grade', String(grade.value))
+  if (activeCategory.value === 'course') {
+    if (courseName.value) params.set('course', courseName.value)
+    else if (majorId.value) params.set('major_id', String(majorId.value))
+    else if (college.value) params.set('college', college.value)
+    if (grade.value !== null) params.set('grade', String(grade.value))
+  }
   if (activeTag.value) params.set('tag', activeTag.value)
   if (activeSemester.value) params.set('semester', activeSemester.value)
   if (featuredOnly.value) params.set('featured', '1')
@@ -305,7 +317,7 @@ function selectCollection(colId: number | null) {
 }
 
 function resetAllFilters() {
-  router.replace({ query: {} })
+  router.replace({ query: activeCategory.value === 'major' ? { category: 'major' } : {} })
 }
 
 function goPage(next: number) {
@@ -659,36 +671,48 @@ onUnmounted(() => {
     >
       <div class="min-w-0 space-y-1">
         <div class="flex flex-wrap items-center gap-2">
-          <MIcon name="collections_bookmark" :size="20" class="text-primary" />
+          <MIcon
+            :name="activeCollection.scope === 'public' ? 'folder_open' : 'collections_bookmark'"
+            :size="20"
+            class="text-primary"
+          />
           <h2 class="typescale-title-md font-semibold text-on-surface">{{ activeCollection.title }}</h2>
-          <MTag :label="`合集 · ${activeCollection.item_count} 份资料`" tone="tertiary" />
           <MTag
-            v-if="activeCollection.creator_major_name"
+            :label="`${activeCollection.scope === 'public' ? '专业专题' : '个人合集'} · ${activeCollection.item_count} 份资料`"
+            :tone="activeCollection.scope === 'public' ? 'secondary' : 'tertiary'"
+          />
+          <MTag
+            v-if="activeCollection.scope !== 'public' && activeCollection.creator_major_name"
             :label="activeCollection.creator_major_name"
             tone="secondary"
             icon="school"
           />
         </div>
         <p class="typescale-body-sm text-on-surface-variant">
-          由
-          <button
-            type="button"
-            class="cursor-pointer font-medium text-primary hover:underline"
-            @click="router.push(`/users/${activeCollection.user_id}`)"
-          >
-            {{ activeCollection.creator_nickname }}
-          </button>
-          整理<template v-if="activeCollection.description"> · {{ activeCollection.description }}</template>
+          <template v-if="activeCollection.scope === 'public'">
+            公共专业专题 · 所有同学均可向本专题投递资料<template v-if="activeCollection.description"> · {{ activeCollection.description }}</template>
+          </template>
+          <template v-else>
+            由
+            <button
+              type="button"
+              class="cursor-pointer font-medium text-primary hover:underline"
+              @click="router.push(`/users/${activeCollection.user_id}`)"
+            >
+              {{ activeCollection.creator_nickname }}
+            </button>
+            整理<template v-if="activeCollection.description"> · {{ activeCollection.description }}</template>
+          </template>
         </p>
       </div>
       <MButton variant="tonal" size="s" icon="close" @click="selectCollection(null)">
-        退出合集视图
+        {{ activeCollection.scope === 'public' ? '退出专题视图' : '退出合集视图' }}
       </MButton>
     </div>
 
     <!-- 跨专业同课程快速筛选条 -->
     <div
-      v-else-if="majorId || courseName"
+      v-else-if="activeCategory === 'course' && (majorId || courseName)"
       class="space-y-2 rounded-2xl border border-outline-variant/40 bg-surface-container-low/60 px-4 py-3"
     >
       <div class="flex flex-wrap items-center justify-between gap-2">
@@ -868,36 +892,50 @@ onUnmounted(() => {
 
         <div
           class="mt-3 flex flex-wrap items-center gap-x-1.5 gap-y-1 typescale-body-sm text-on-surface-variant"
-          :title="`${item.major_name} · ${gradeLabel(item.grade)} · ${item.course_name} · ${formatBytes(item.file_size)} · ${item.download_count} 次下载${item.semester ? ` · ${item.semester}` : ''}`"
+          :title="
+            item.category === 'major'
+              ? `专业资料 · ${formatBytes(item.file_size)} · ${item.download_count} 次下载${item.semester ? ` · ${item.semester}` : ''}`
+              : `${item.major_name} · ${gradeLabel(item.grade)} · ${item.course_name} · ${formatBytes(item.file_size)} · ${item.download_count} 次下载${item.semester ? ` · ${item.semester}` : ''}`
+          "
         >
-          <MTooltip
-            :text="
-              item.uploader_major_name && item.uploader_major_name !== item.major_name
-                ? `${item.college ? `${item.college} · ` : ''}${item.major_name}（上传者：${item.uploader_major_name}）`
-                : item.college
-                  ? `${item.college} · ${item.major_name}`
-                  : item.major_name
-            "
-            placement="top"
-          >
+          <template v-if="item.category === 'major'">
             <MTag
-              :label="item.major_name"
+              label="专业资料"
               tone="secondary"
-              icon="school"
-              class="max-w-44 truncate"
+              icon="folder_open"
+              class="shrink-0"
             />
-          </MTooltip>
-          <span aria-hidden="true">·</span>
-          <span>{{ gradeLabel(item.grade) }}</span>
-          <span aria-hidden="true">·</span>
-          <button
-            type="button"
-            class="cursor-pointer rounded-md px-1 py-0.5 font-medium text-primary transition-colors hover:bg-primary/10"
-            title="点击查看全校各专业该课程的全部资料"
-            @click="selectCourse(item.course_name)"
-          >
-            {{ item.course_name }}
-          </button>
+          </template>
+          <template v-else>
+            <MTooltip
+              :text="
+                item.uploader_major_name && item.uploader_major_name !== item.major_name
+                  ? `${item.college ? `${item.college} · ` : ''}${item.major_name}（上传者：${item.uploader_major_name}）`
+                  : item.college
+                    ? `${item.college} · ${item.major_name}`
+                    : item.major_name
+              "
+              placement="top"
+            >
+              <MTag
+                :label="item.major_name"
+                tone="secondary"
+                icon="school"
+                class="max-w-44 truncate"
+              />
+            </MTooltip>
+            <span aria-hidden="true">·</span>
+            <span>{{ gradeLabel(item.grade) }}</span>
+            <span aria-hidden="true">·</span>
+            <button
+              type="button"
+              class="cursor-pointer rounded-md px-1 py-0.5 font-medium text-primary transition-colors hover:bg-primary/10"
+              title="点击查看全校各专业该课程的全部资料"
+              @click="selectCourse(item.course_name)"
+            >
+              {{ item.course_name }}
+            </button>
+          </template>
           <span aria-hidden="true">·</span>
           <span>{{ formatBytes(item.file_size) }}</span>
           <span aria-hidden="true">·</span>
@@ -917,12 +955,25 @@ onUnmounted(() => {
             :key="`col-${col.id}`"
             type="button"
             class="cursor-pointer rounded-sm transition-opacity hover:opacity-85"
-            title="点击查看该合集全部资料"
+            :title="col.scope === 'public' ? '点击查看该专业专题全部资料' : '点击查看该个人合集全部资料'"
             @click="selectCollection(col.id)"
           >
-            <MTag :label="`合集 · ${col.title}`" tone="tertiary" icon="collections_bookmark" />
+            <MTag
+              :label="`${col.scope === 'public' ? '专题' : '个人合集'} · ${col.title}`"
+              :tone="col.scope === 'public' ? 'secondary' : 'tertiary'"
+              :icon="col.scope === 'public' ? 'folder_open' : 'collections_bookmark'"
+            />
           </button>
-          <MTag v-for="tag in item.tags" :key="tag" :label="tag" tone="neutral" />
+          <button
+            v-for="tag in item.tags"
+            :key="tag"
+            type="button"
+            class="cursor-pointer rounded-sm transition-opacity hover:opacity-85"
+            title="点击按该标签筛选"
+            @click="setQuery({ tag: activeTag === tag ? null : tag, page: null })"
+          >
+            <MTag :label="tag" :tone="activeTag === tag ? 'primary' : 'neutral'" />
+          </button>
         </div>
 
         <div class="mt-auto pt-4 space-y-2.5">

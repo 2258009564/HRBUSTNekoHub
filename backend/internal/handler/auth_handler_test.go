@@ -107,11 +107,12 @@ func TestUserDTOIncludesAcademicFields(t *testing.T) {
 }
 
 func TestToMaterialPublicDTOIncludesStatus(t *testing.T) {
+	mid := uint(1)
 	m := model.Material{
 		ID:         12,
 		Title:      "高数期中",
-		MajorID:    1,
-		Major:      model.Major{College: "理学院", Name: "信息与计算科学"},
+		MajorID:    &mid,
+		Major:      &model.Major{College: "理学院", Name: "信息与计算科学"},
 		CourseName: "高等数学",
 		Grade:      1,
 		FileName:   "exam.pdf",

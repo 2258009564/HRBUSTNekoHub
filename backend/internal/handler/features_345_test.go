@@ -91,7 +91,7 @@ func TestOfficePreviewContentTypesAndPresign(t *testing.T) {
 
 	for ext, wantCT := range expectedMIME {
 		mat := model.Material{
-			Title: "Office-" + ext, MajorID: major.ID, CourseName: "软件工程", Grade: 2,
+			Title: "Office-" + ext, MajorID: &major.ID, CourseName: "软件工程", Grade: 2,
 			FileName: "doc." + ext, FileSize: 1024, FileExt: ext,
 			BucketID: bucket.ID, StorageKey: "materials/1/2/test." + ext,
 			UploaderID: user.ID, Status: model.MaterialStatusActive,
@@ -128,7 +128,7 @@ func TestOfficePreviewContentTypesAndPresign(t *testing.T) {
 
 	// Hidden material blocks preview/download/get
 	hiddenMat := model.Material{
-		Title: "HiddenDoc", MajorID: major.ID, CourseName: "软件工程", Grade: 2,
+		Title: "HiddenDoc", MajorID: &major.ID, CourseName: "软件工程", Grade: 2,
 		FileName: "hidden.docx", FileSize: 1024, FileExt: "docx",
 		BucketID: bucket.ID, StorageKey: "materials/1/2/hidden.docx",
 		UploaderID: user.ID, Status: model.MaterialStatusHidden,
@@ -152,7 +152,7 @@ func TestOfficePreviewContentTypesAndPresign(t *testing.T) {
 
 	// Non-previewable zip returns 400
 	zipMat := model.Material{
-		Title: "Archive", MajorID: major.ID, CourseName: "软件工程", Grade: 2,
+		Title: "Archive", MajorID: &major.ID, CourseName: "软件工程", Grade: 2,
 		FileName: "code.zip", FileSize: 1024, FileExt: "zip",
 		BucketID: bucket.ID, StorageKey: "materials/1/2/code.zip",
 		UploaderID: user.ID, Status: model.MaterialStatusActive,
@@ -180,12 +180,12 @@ func TestMaterialOutdatedTagAndFeedbackFlow(t *testing.T) {
 	}
 
 	mat1 := model.Material{
-		Title: "2022版期末试卷", MajorID: major.ID, CourseName: "自动控制原理", Grade: 3,
+		Title: "2022版期末试卷", MajorID: &major.ID, CourseName: "自动控制原理", Grade: 3,
 		FileName: "2022.pdf", FileSize: 2048, FileExt: "pdf", BucketID: "b1", StorageKey: "k1",
 		UploaderID: uploader.ID, Status: model.MaterialStatusActive,
 	}
 	mat2 := model.Material{
-		Title: "2026最新版大纲", MajorID: major.ID, CourseName: "自动控制原理", Grade: 3,
+		Title: "2026最新版大纲", MajorID: &major.ID, CourseName: "自动控制原理", Grade: 3,
 		FileName: "2026.pdf", FileSize: 2048, FileExt: "pdf", BucketID: "b1", StorageKey: "k2",
 		UploaderID: uploader.ID, Status: model.MaterialStatusActive,
 	}
@@ -346,7 +346,7 @@ func TestDynamicsAndUnifiedTemporaryHideRestoreFlow(t *testing.T) {
 	}
 
 	mat := model.Material{
-		Title: "模电复习提纲", MajorID: major.ID, CourseName: "模拟电子技术", Grade: 2,
+		Title: "模电复习提纲", MajorID: &major.ID, CourseName: "模拟电子技术", Grade: 2,
 		FileName: "analog.docx", FileSize: 5000, FileExt: "docx",
 		BucketID: bucket.ID, StorageKey: "materials/analog.docx",
 		UploaderID: author.ID, CommentCount: 2, Status: model.MaterialStatusActive,

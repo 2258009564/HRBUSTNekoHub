@@ -124,7 +124,7 @@ func TestUsageLoggingAndReportReview(t *testing.T) {
 	db.Create(&u)
 	maj := model.Major{College: "C", Code: "C", Name: "N"}
 	db.Create(&maj)
-	mat := model.Material{Title: "高数", MajorID: maj.ID, CourseName: "高数", FileName: "a.pdf", FileExt: "PDF", BucketID: "b", StorageKey: "k", UploaderID: u.ID, Status: model.MaterialStatusActive, CommentCount: 1}
+	mat := model.Material{Title: "高数", MajorID: &maj.ID, CourseName: "高数", FileName: "a.pdf", FileExt: "PDF", BucketID: "b", StorageKey: "k", UploaderID: u.ID, Status: model.MaterialStatusActive, CommentCount: 1}
 	db.Create(&mat)
 	cmt := model.Comment{MaterialID: mat.ID, UserID: u.ID, Content: "加微信代考包过", Status: model.CommentStatusActive}
 	db.Create(&cmt)

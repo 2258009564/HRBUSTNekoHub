@@ -13,6 +13,7 @@ export interface PersistedUploadTask {
 
 export interface PersistedUploadSession {
   id: 'active'
+  category?: 'course' | 'major'
   college: string
   majorId: number
   grade: number
@@ -21,6 +22,7 @@ export interface PersistedUploadSession {
   shareScope?: 'major' | 'college' | 'shared' | 'all'
   sharedMajorIds?: number[]
   collectionId?: number
+  personalCollectionId?: number
   semester: string
   tags: string[]
   tasks: PersistedUploadTask[]

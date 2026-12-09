@@ -22,7 +22,8 @@ import {
   useDebouncedFn,
   useSnackbar,
 } from '../m3'
-import type { CollectionSummary, Course, Major, Material } from '../types'
+import { useCatalogStore } from '../stores/catalog'
+import type { CollectionSummary, Course, Major, Material, MaterialCategory } from '../types'
 import {
   ACADEMIC_GRADES,
   filterMajorsByCollege,
@@ -58,9 +59,16 @@ const emit = defineEmits<{
 }>()
 
 const snackbar = useSnackbar()
+const catalog = useCatalogStore()
 
 const steps = ['选择归属目录', '选择文件', '上传完成']
 const step = ref(1)
+
+const uploadCategory = ref<MaterialCategory>('course')
+const categoryOptions: Array<{ value: MaterialCategory; label: string }> = [
+  { value: 'course', label: '课程资料' },
+  { value: 'major', label: '专业资料' },
+]
 
 interface UploadTask {
   file: File
@@ -91,7 +99,9 @@ const sharedMajorIds = ref<number[]>([])
 const linkingExistingCourse = ref(false)
 
 const myCollections = ref<CollectionSummary[]>([])
+const publicCollections = ref<CollectionSummary[]>([])
 const selectedCollectionId = ref<number | ''>('')
+const selectedPublicCollectionId = ref<number | ''>('')
 const showAddCollection = ref(false)
 const newCollectionTitle = ref('')
 const newCollectionDesc = ref('')
@@ -104,10 +114,14 @@ const showAddCourse = ref(false)
 const newCourseName = ref('')
 const semester = ref<string>('通用')
 const selectedTags = ref<string[]>([])
+const customTagInput = ref('')
 const checkingDuplicate = ref(false)
 const duplicateMatches = ref<Array<{ fileName: string; matches: Material[] }>>([])
 
 const semesterOptions = SEMESTER_OPTIONS.map((s) => ({ value: s, label: s }))
+const customSelectedTags = computed(() =>
+  selectedTags.value.filter((t) => !(MATERIAL_TAGS as readonly string[]).includes(t)),
+)
 
 function toggleTag(tag: string) {
   if (selectedTags.value.includes(tag)) {
@@ -115,6 +129,25 @@ function toggleTag(tag: string) {
   } else if (selectedTags.value.length < 5) {
     selectedTags.value = [...selectedTags.value, tag]
   }
+}
+
+function addCustomTag() {
+  const tag = customTagInput.value.replace(/,/g, '').trim()
+  if (!tag) return
+  if (Array.from(tag).length > 16) {
+    snackbar.error('单个标签不能超过 16 个字符')
+    return
+  }
+  if (selectedTags.value.includes(tag)) {
+    customTagInput.value = ''
+    return
+  }
+  if (selectedTags.value.length >= 5) {
+    snackbar.error('最多只能选择 5 个标签')
+    return
+  }
+  selectedTags.value = [...selectedTags.value, tag]
+  customTagInput.value = ''
 }
 
 const uploading = ref(false)
@@ -260,15 +293,31 @@ const collectionOptions = computed(() =>
   })),
 )
 
+const publicCollectionOptions = computed(() =>
+  publicCollections.value.map((col) => ({
+    value: col.id,
+    label: col.title,
+    hint: `${col.item_count} 份资料`,
+  })),
+)
+
 const selectedCollectionTitle = computed(
   () => myCollections.value.find((c) => c.id === Number(selectedCollectionId.value))?.title ?? '',
+)
+
+const selectedPublicCollectionTitle = computed(
+  () => publicCollections.value.find((c) => c.id === Number(selectedPublicCollectionId.value))?.title ?? '',
 )
 
 const selectedMajorName = computed(
   () => props.majors.find((major) => major.id === majorId.value)?.name ?? '',
 )
 
-const step1Valid = computed(() => !!majorId.value && !!courseName.value.trim())
+const step1Valid = computed(() =>
+  uploadCategory.value === 'major'
+    ? Boolean(selectedPublicCollectionId.value)
+    : !!majorId.value && !!courseName.value.trim(),
+)
 const titleText = computed(() => `上传学习资料 · ${steps[step.value - 1]}`)
 
 function deriveTitle(fileName: string): string {
@@ -298,6 +347,15 @@ async function loadMyCollections() {
     myCollections.value = res.items
   } catch {
     myCollections.value = []
+  }
+}
+
+async function loadPublicCollections() {
+  try {
+    const res = await apiRequest<{ items: CollectionSummary[] }>('/api/major-collections')
+    publicCollections.value = res.items
+  } catch {
+    publicCollections.value = []
   }
 }
 
@@ -359,6 +417,7 @@ watch(
     if (!open) return
     syncingDefaults = true
     step.value = 1
+    uploadCategory.value = catalog.activeCategory
     files.value = []
     fileHashes.value = new Map()
     uploadTasks.value = []
@@ -372,6 +431,7 @@ watch(
     sharedMajorIds.value = []
     linkingExistingCourse.value = false
     selectedCollectionId.value = ''
+    selectedPublicCollectionId.value = ''
     showAddCollection.value = false
     newCollectionTitle.value = ''
     newCollectionDesc.value = ''
@@ -382,6 +442,7 @@ watch(
     showAddCourse.value = false
     semester.value = '通用'
     selectedTags.value = []
+    customTagInput.value = ''
     duplicateMatches.value = []
     grade.value =
       props.defaultGrade !== undefined &&
@@ -413,7 +474,7 @@ watch(
     if (isSelectedGeneralMajor.value) {
       shareMode.value = 'all'
     }
-    await Promise.all([loadCourses(), loadMyCollections()])
+    await Promise.all([loadCourses(), loadMyCollections(), loadPublicCollections()])
 
     pendingResumeSession.value = await loadUploadSession()
   },
@@ -422,6 +483,7 @@ watch(
 async function persistSession() {
   if (uploadTasks.value.length === 0) return
   await saveUploadSession({
+    category: uploadCategory.value,
     college: selectedCollege.value,
     majorId: majorId.value,
     grade: grade.value,
@@ -429,7 +491,18 @@ async function persistSession() {
     courseName: courseName.value.trim(),
     shareScope: shareMode.value,
     sharedMajorIds: [...sharedMajorIds.value],
-    collectionId: selectedCollectionId.value ? Number(selectedCollectionId.value) : undefined,
+    collectionId:
+      uploadCategory.value === 'major'
+        ? selectedPublicCollectionId.value
+          ? Number(selectedPublicCollectionId.value)
+          : undefined
+        : selectedCollectionId.value
+          ? Number(selectedCollectionId.value)
+          : undefined,
+    personalCollectionId:
+      uploadCategory.value === 'major' && selectedCollectionId.value
+        ? Number(selectedCollectionId.value)
+        : undefined,
     semester: semester.value,
     tags: [...selectedTags.value],
     tasks: uploadTasks.value.map((t) => ({
@@ -446,6 +519,7 @@ async function resumeFromSession() {
   if (!saved) return
   pendingResumeSession.value = null
   syncingDefaults = true
+  uploadCategory.value = saved.category ?? 'course'
   selectedCollege.value = saved.college
   majorId.value = saved.majorId
   grade.value = saved.grade
@@ -453,7 +527,13 @@ async function resumeFromSession() {
   courseName.value = saved.courseName
   shareMode.value = saved.shareScope ?? 'major'
   sharedMajorIds.value = [...(saved.sharedMajorIds || [])]
-  selectedCollectionId.value = saved.collectionId ?? ''
+  if (uploadCategory.value === 'major') {
+    selectedPublicCollectionId.value = saved.collectionId ?? ''
+    selectedCollectionId.value = saved.personalCollectionId ?? ''
+  } else {
+    selectedCollectionId.value = saved.collectionId ?? ''
+    selectedPublicCollectionId.value = ''
+  }
   semester.value = saved.semester || '通用'
   selectedTags.value = [...(saved.tags || [])]
   files.value = saved.tasks.map((t) => t.file)
@@ -632,20 +712,44 @@ async function createCollectionInline() {
   creatingCollection.value = true
   error.value = ''
   try {
-    const res = await apiRequest<{ item: CollectionSummary }>('/api/my/collections', {
-      method: 'POST',
-      body: JSON.stringify({
-        title,
-        description: newCollectionDesc.value.trim(),
-      }),
-    })
-    myCollections.value = [res.item, ...myCollections.value]
-    selectedCollectionId.value = res.item.id
-    showAddCollection.value = false
-    newCollectionTitle.value = ''
-    newCollectionDesc.value = ''
-    emit('collectionCreated')
-    snackbar.show(`已创建合集「${res.item.title}」并为你选中`)
+    if (uploadCategory.value === 'major') {
+      const res = await apiRequest<{ item: CollectionSummary; existed?: boolean }>('/api/major-collections', {
+        method: 'POST',
+        body: JSON.stringify({
+          title,
+          description: newCollectionDesc.value.trim(),
+        }),
+      })
+      if (!publicCollections.value.some((c) => c.id === res.item.id)) {
+        publicCollections.value = [res.item, ...publicCollections.value]
+      }
+      selectedPublicCollectionId.value = res.item.id
+      showAddCollection.value = false
+      newCollectionTitle.value = ''
+      newCollectionDesc.value = ''
+      emit('collectionCreated')
+      catalog.loadPublicCollections(true)
+      snackbar.show(
+        res.existed
+          ? `专业专题「${res.item.title}」已存在，已为你选中`
+          : `已创建专业专题「${res.item.title}」并为你选中`,
+      )
+    } else {
+      const res = await apiRequest<{ item: CollectionSummary }>('/api/my/collections', {
+        method: 'POST',
+        body: JSON.stringify({
+          title,
+          description: newCollectionDesc.value.trim(),
+        }),
+      })
+      myCollections.value = [res.item, ...myCollections.value]
+      selectedCollectionId.value = res.item.id
+      showAddCollection.value = false
+      newCollectionTitle.value = ''
+      newCollectionDesc.value = ''
+      emit('collectionCreated')
+      snackbar.show(`已创建合集「${res.item.title}」并为你选中`)
+    }
   } catch (e) {
     error.value = (e as Error).message || '创建合集失败'
   } finally {
@@ -749,27 +853,44 @@ async function runTasks(retryOnlyFailed = false) {
     task.error = undefined
     try {
       const contentType = task.file.type || 'application/octet-stream'
+      const presignPayload =
+        uploadCategory.value === 'major'
+          ? {
+              category: 'major',
+              collection_id: Number(selectedPublicCollectionId.value),
+              personal_collection_id: selectedCollectionId.value ? Number(selectedCollectionId.value) : undefined,
+              title: deriveTitle(task.file.name),
+              description: '',
+              file_name: task.file.name,
+              file_size: task.file.size,
+              content_type: contentType,
+              file_hash: task.hash || undefined,
+              semester: semester.value === '通用' ? '' : semester.value,
+              tags: selectedTags.value,
+            }
+          : {
+              category: 'course',
+              major_id: majorId.value,
+              course_id: selectedCourseId.value,
+              course_name: courseName.value.trim(),
+              grade: grade.value,
+              share_scope: effectiveUploadSharePayload.value.share_scope,
+              shared_major_ids: effectiveUploadSharePayload.value.shared_major_ids,
+              title: deriveTitle(task.file.name),
+              description: '',
+              file_name: task.file.name,
+              file_size: task.file.size,
+              content_type: contentType,
+              file_hash: task.hash || undefined,
+              semester: semester.value === '通用' ? '' : semester.value,
+              tags: selectedTags.value,
+              collection_id: selectedCollectionId.value ? Number(selectedCollectionId.value) : undefined,
+            }
       const presign = await apiRequest<{ material_id: number; upload_url: string }>(
         '/api/materials/presign-upload',
         {
           method: 'POST',
-          body: JSON.stringify({
-            major_id: majorId.value,
-            course_id: selectedCourseId.value,
-            course_name: courseName.value.trim(),
-            grade: grade.value,
-            share_scope: effectiveUploadSharePayload.value.share_scope,
-            shared_major_ids: effectiveUploadSharePayload.value.shared_major_ids,
-            title: deriveTitle(task.file.name),
-            description: '',
-            file_name: task.file.name,
-            file_size: task.file.size,
-            content_type: contentType,
-            file_hash: task.hash || undefined,
-            semester: semester.value === '通用' ? '' : semester.value,
-            tags: selectedTags.value,
-            collection_id: selectedCollectionId.value ? Number(selectedCollectionId.value) : undefined,
-          }),
+          body: JSON.stringify(presignPayload),
         },
       )
 
@@ -884,6 +1005,17 @@ async function submitUpload() {
 
     <!-- 步骤 1：选择归属目录 -->
     <div v-if="step === 1" class="space-y-4">
+      <div class="space-y-2">
+        <span class="typescale-label-lg text-on-surface">资料分类</span>
+        <MSegmentedButton
+          v-model="uploadCategory"
+          :items="categoryOptions"
+          aria-label="选择资料分类"
+          @update:model-value="showAddCollection = false; error = ''"
+        />
+      </div>
+
+      <template v-if="uploadCategory === 'course'">
       <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <MSelect v-model="selectedCollege" label="学院" required :options="collegeOptions" />
 
@@ -1053,7 +1185,7 @@ async function submitUpload() {
         <div class="space-y-1.5">
           <MSelect
             v-model="selectedCollectionId"
-            label="加入合集（可选）"
+            label="加入个人合集（可选）"
             placeholder="暂不加入合集，或在个人空间整理"
             empty-text="你还没有创建过合集"
             searchable
@@ -1062,18 +1194,59 @@ async function submitUpload() {
             :options="collectionOptions"
           />
           <MButton variant="text" size="xs" icon="create_new_folder" @click="showAddCollection = !showAddCollection; error = ''">
-            新建一个合集
+            新建一个个人合集
           </MButton>
         </div>
 
         <MSelect v-model="semester" label="学年学期（可选）" :options="semesterOptions" />
       </div>
+      </template>
+
+      <template v-else>
+        <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <div class="space-y-1.5">
+            <MSelect
+              v-model="selectedPublicCollectionId"
+              label="所属专业专题（公共）"
+              required
+              placeholder="请选择已有专业专题，或下方新建"
+              empty-text="暂无专业专题，请先新建一个"
+              searchable
+              search-placeholder="搜索专业专题..."
+              :options="publicCollectionOptions"
+            />
+            <MButton variant="text" size="xs" icon="create_new_folder" @click="showAddCollection = !showAddCollection; error = ''">
+              没有合适专题？新建专业专题
+            </MButton>
+          </div>
+
+          <MSelect
+            v-model="selectedCollectionId"
+            label="同时加入个人合集（可选）"
+            placeholder="可选：同步收录到你的个人合集"
+            empty-text="你还没有创建过个人合集"
+            searchable
+            search-placeholder="搜索我的个人合集..."
+            clearable
+            :options="collectionOptions"
+          />
+        </div>
+
+        <MSelect v-model="semester" label="学年学期（可选）" :options="semesterOptions" />
+      </template>
 
       <div v-if="showAddCollection" class="space-y-3 rounded-xl border border-outline-variant/60 bg-surface-container-low p-4">
-        <p class="typescale-title-sm text-on-surface">快速新建合集</p>
+        <p class="typescale-title-sm text-on-surface">
+          {{ uploadCategory === 'major' ? '新建专业专题（公共可见、所有同学可投递）' : '快速新建个人合集' }}
+        </p>
         <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <MTextField v-model="newCollectionTitle" label="合集名称" placeholder="如：高数上期末真题合集" :maxlength="80" />
-          <MTextField v-model="newCollectionDesc" label="简介（可选）" placeholder="简单描述合集内容" :maxlength="500" />
+          <MTextField
+            v-model="newCollectionTitle"
+            :label="uploadCategory === 'major' ? '专题名称' : '合集名称'"
+            :placeholder="uploadCategory === 'major' ? '如：408 考研专业课 / 英语六级' : '如：高数上期末真题合集'"
+            :maxlength="80"
+          />
+          <MTextField v-model="newCollectionDesc" label="简介（可选）" :placeholder="uploadCategory === 'major' ? '简单描述专题内容' : '简单描述合集内容'" :maxlength="500" />
         </div>
         <div class="flex justify-end gap-2">
           <MButton variant="text" size="s" :disabled="creatingCollection" @click="showAddCollection = false">取消</MButton>
@@ -1081,8 +1254,8 @@ async function submitUpload() {
         </div>
       </div>
 
-      <div class="space-y-1.5">
-        <span class="typescale-label-lg text-on-surface">资料标签（最多 5 个）</span>
+      <div class="space-y-2">
+        <span class="typescale-label-lg text-on-surface">资料标签（最多 5 个，支持自定义）</span>
         <div class="flex flex-wrap gap-1.5">
           <MChip
             v-for="tag in MATERIAL_TAGS"
@@ -1092,6 +1265,32 @@ async function submitUpload() {
             :selected="selectedTags.includes(tag)"
             @update:selected="toggleTag(tag)"
           />
+          <MChip
+            v-for="tag in customSelectedTags"
+            :key="`custom-${tag}`"
+            variant="filter"
+            :label="tag"
+            selected
+            @update:selected="toggleTag(tag)"
+          />
+        </div>
+        <div class="flex items-center gap-2 pt-1">
+          <MTextField
+            v-model="customTagInput"
+            placeholder="输入自定义标签（最多 16 字，回车添加）"
+            :maxlength="16"
+            class="max-w-xs flex-1"
+            @keydown.enter.prevent="addCustomTag"
+          />
+          <MButton
+            type="button"
+            variant="tonal"
+            size="s"
+            :disabled="!customTagInput.trim() || selectedTags.length >= 5"
+            @click="addCustomTag"
+          >
+            添加标签
+          </MButton>
         </div>
       </div>
 
@@ -1103,11 +1302,16 @@ async function submitUpload() {
       <div class="flex flex-wrap items-center gap-2 rounded-xl bg-surface-container-low px-4 py-3 typescale-body-sm text-on-surface-variant">
         <MIcon name="folder_open" :size="18" class="text-primary" />
         <span>上传目录：</span>
-        <span class="font-medium text-on-surface">
-          {{ selectedCollege }} · {{ selectedMajorName }} · {{ gradeLabel(grade) }} · {{ courseName.trim() }}
-          <template v-if="selectedCollectionTitle"> · 合集「{{ selectedCollectionTitle }}」</template>
+        <span v-if="uploadCategory === 'major'" class="font-medium text-on-surface">
+          专业资料 · 专业专题「{{ selectedPublicCollectionTitle }}」<template v-if="selectedCollectionTitle"> · 个人合集「{{ selectedCollectionTitle }}」</template>
         </span>
-        <MTag :label="`可见：${shareScopeSummaryText}`" tone="secondary" />
+        <template v-else>
+          <span class="font-medium text-on-surface">
+            {{ selectedCollege }} · {{ selectedMajorName }} · {{ gradeLabel(grade) }} · {{ courseName.trim() }}
+            <template v-if="selectedCollectionTitle"> · 合集「{{ selectedCollectionTitle }}」</template>
+          </span>
+          <MTag :label="`可见：${shareScopeSummaryText}`" tone="secondary" />
+        </template>
       </div>
 
       <MFileDropzone
@@ -1143,7 +1347,7 @@ async function submitUpload() {
                 相同
               </div>
               <MButton
-                v-if="entry.matches[0] && entry.matches[0].major_id !== majorId"
+                v-if="uploadCategory === 'course' && entry.matches[0] && entry.matches[0].major_id !== majorId"
                 type="button"
                 variant="tonal"
                 size="xs"
@@ -1166,7 +1370,12 @@ async function submitUpload() {
           共 {{ uploadTasks.length }} 个文件 · 已完成 {{ succeededCount }} 个
         </p>
         <p class="mt-1 typescale-body-sm text-on-surface-variant">
-          {{ selectedMajorName }} · {{ gradeLabel(grade) }} · {{ courseName.trim() }} · 可见范围：{{ shareScopeSummaryText }}
+          <template v-if="uploadCategory === 'major'">
+            专业资料 · 专业专题「{{ selectedPublicCollectionTitle }}」<template v-if="selectedCollectionTitle"> · 个人合集「{{ selectedCollectionTitle }}」</template>
+          </template>
+          <template v-else>
+            {{ selectedMajorName }} · {{ gradeLabel(grade) }} · {{ courseName.trim() }} · 可见范围：{{ shareScopeSummaryText }}
+          </template>
         </p>
       </div>
 

@@ -69,14 +69,18 @@ export interface Course {
   is_custom: boolean
 }
 
+export type MaterialCategory = 'course' | 'major'
+
 export interface CollectionRef {
   id: number
   title: string
+  scope?: 'personal' | 'public'
 }
 
 export interface CollectionSummary {
   id: number
   user_id: number
+  scope?: 'personal' | 'public'
   title: string
   description: string
   status?: 'active' | 'hidden'
@@ -93,6 +97,7 @@ export interface CollectionSummary {
 export interface CollectionPublic {
   id: number
   user_id: number
+  scope?: 'personal' | 'public'
   title: string
   description: string
   creator_nickname: string
@@ -107,9 +112,10 @@ export interface CollectionPublic {
 
 export interface Material {
   id: number
+  category?: MaterialCategory
   title: string
   description: string
-  major_id: number
+  major_id: number | null
   college: string
   major_name: string
   course_id?: number

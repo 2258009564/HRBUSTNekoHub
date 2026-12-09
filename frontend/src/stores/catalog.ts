@@ -1,7 +1,7 @@
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
 import { apiRequest } from '../api/client'
-import type { BadgeKind, CommentItem, Major, Material } from '../types'
+import type { BadgeKind, CollectionSummary, CommentItem, Major, Material, MaterialCategory } from '../types'
 
 export interface ViewingSpaceState {
   userId: number
@@ -28,6 +28,10 @@ export const useCatalogStore = defineStore('catalog', () => {
   const majorsLoading = ref(false)
   const expanded = ref<Record<string, boolean>>({})
   const autoExpandedCollege = ref<string | null>(null)
+  const activeCategory = ref<MaterialCategory>('course')
+  const publicCollections = ref<CollectionSummary[]>([])
+  const publicCollectionsLoaded = ref(false)
+  const publicCollectionsLoading = ref(false)
 
   const drawerOpen = ref(false)
   const sidebarCollapsed = ref(false)
@@ -86,6 +90,29 @@ export const useCatalogStore = defineStore('catalog', () => {
     return pendingLoad
   }
 
+  let pendingPublicColsLoad: Promise<void> | null = null
+
+  async function loadPublicCollections(force = false) {
+    if (publicCollectionsLoaded.value && !force) return
+    if (pendingPublicColsLoad) return pendingPublicColsLoad
+
+    publicCollectionsLoading.value = true
+    pendingPublicColsLoad = apiRequest<{ items: CollectionSummary[] }>('/api/major-collections')
+      .then((res) => {
+        publicCollections.value = res.items
+        publicCollectionsLoaded.value = true
+      })
+      .catch(() => {
+        if (!publicCollectionsLoaded.value) publicCollections.value = []
+      })
+      .finally(() => {
+        publicCollectionsLoading.value = false
+        pendingPublicColsLoad = null
+      })
+
+    return pendingPublicColsLoad
+  }
+
   function addMajor(major: Major) {
     if (!majors.value.some((item) => item.id === major.id)) {
       majors.value.push(major)
@@ -119,10 +146,12 @@ export const useCatalogStore = defineStore('catalog', () => {
 
   function notifyUploaded() {
     uploadSeq.value += 1
+    loadPublicCollections(true)
   }
 
   function notifyCollectionsChanged() {
     collectionSeq.value += 1
+    loadPublicCollections(true)
   }
 
   function openComments(material: Material, commentId: number | null = null) {
@@ -181,6 +210,9 @@ export const useCatalogStore = defineStore('catalog', () => {
     majorsLoaded,
     majorsLoading,
     expanded,
+    activeCategory,
+    publicCollections,
+    publicCollectionsLoading,
     drawerOpen,
     sidebarCollapsed,
     previewMaterial,
@@ -197,6 +229,7 @@ export const useCatalogStore = defineStore('catalog', () => {
     shareCommentSeq,
     viewingSpace,
     loadMajors,
+    loadPublicCollections,
     addMajor,
     toggleCollege,
     expandCollege,

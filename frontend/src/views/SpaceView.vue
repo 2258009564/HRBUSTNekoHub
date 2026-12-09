@@ -99,6 +99,7 @@ function openPreview(item: Material) {
 }
 
 function openCourseSharing(item: Material) {
+  if (!item.major_id || item.category === 'major') return
   catalog.loadMajors()
   sharingTarget.value = {
     courseName: item.course_name,

@@ -452,7 +452,13 @@ func (h *AdminHandler) ListMaterials(c *gin.Context) {
 		"recommend":               "(materials.like_count * 3 + materials.favorite_count * 3 + materials.download_count)",
 	}, "created_at")
 
+	category := strings.TrimSpace(c.Query("category"))
 	query := h.db.Model(&model.Material{}).Preload("Major").Preload("Uploader").Preload("Uploader.Major")
+	if category == model.MaterialCategoryCourse {
+		query = query.Where("(category = ? OR category = '')", model.MaterialCategoryCourse)
+	} else if category == model.MaterialCategoryMajor {
+		query = query.Where("category = ?", model.MaterialCategoryMajor)
+	}
 	if status != "" {
 		query = query.Where("status = ?", status)
 	} else {
@@ -495,6 +501,7 @@ func (h *AdminHandler) ListMaterials(c *gin.Context) {
 		dto := toMaterialPublicDTO(&rows[i])
 		items = append(items, gin.H{
 			"id":                  dto.ID,
+			"category":            dto.Category,
 			"title":               dto.Title,
 			"description":         dto.Description,
 			"major_id":            dto.MajorID,
@@ -1582,12 +1589,11 @@ func (h *AdminHandler) ListCourses(c *gin.Context) {
 				continue
 			}
 			seenNorm[key] = true
-			mid := m.MajorID
 			uid := m.UploaderID
 			_ = h.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 				_, _, err := ensureAndSyncCourseSharingTx(tx, syncCourseSharingParams{
 					CourseName:    m.CourseName,
-					AnchorMajorID: &mid,
+					AnchorMajorID: m.MajorID,
 					Grade:         m.Grade,
 					UserID:        &uid,
 					IsCustom:      true,

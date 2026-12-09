@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { computed, onMounted, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
+import { MButton, MIcon, MSegmentedButton, MSkeleton } from '../m3'
 import { useAuthStore } from '../stores/auth'
 import { useCatalogStore } from '../stores/catalog'
-import type { Major } from '../types'
+import type { Major, MaterialCategory } from '../types'
 import CatalogPanel from './CatalogPanel.vue'
 
 withDefaults(defineProps<{ inDrawer?: boolean }>(), { inDrawer: false })
@@ -15,12 +16,103 @@ const catalog = useCatalogStore()
 
 const isHome = computed(() => route.path === '/')
 
+const categoryOptions: Array<{ value: MaterialCategory; label: string }> = [
+  { value: 'course', label: '课程资料' },
+  { value: 'major', label: '专业资料' },
+]
+
+const currentCategory = computed<MaterialCategory>(() => {
+  if (isHome.value) {
+    return route.query.category === 'major' ? 'major' : 'course'
+  }
+  return catalog.activeCategory
+})
+
+watch(
+  () => [isHome.value, route.query.category] as const,
+  ([home, cat]) => {
+    if (home) {
+      catalog.activeCategory = cat === 'major' ? 'major' : 'course'
+    }
+  },
+  { immediate: true },
+)
+
+function switchCategory(next: string | number) {
+  const cat: MaterialCategory = next === 'major' ? 'major' : 'course'
+  catalog.activeCategory = cat
+  catalog.drawerOpen = false
+  if (isHome.value) {
+    const query: Record<string, string> = {}
+    for (const [key, value] of Object.entries(route.query)) {
+      if (
+        key === 'category' ||
+        key === 'college' ||
+        key === 'major' ||
+        key === 'course' ||
+        key === 'grade' ||
+        key === 'collection' ||
+        key === 'page'
+      ) {
+        continue
+      }
+      if (typeof value === 'string' && value) query[key] = value
+    }
+    if (cat === 'major') query.category = 'major'
+    router.replace({ query })
+  } else {
+    router.push({ path: '/', query: cat === 'major' ? { category: 'major' } : {} })
+  }
+}
+
 const selectedCollege = computed(() =>
   isHome.value && typeof route.query.college === 'string' ? route.query.college : '',
 )
 const selectedMajorId = computed(() =>
   isHome.value && route.query.major ? Number(route.query.major) : null,
 )
+const selectedCollectionId = computed(() =>
+  isHome.value && route.query.collection ? Number(route.query.collection) : null,
+)
+const topicFilterText = ref('')
+const filteredPublicCollections = computed(() => {
+  const q = topicFilterText.value.trim().toLowerCase()
+  if (!q) return catalog.publicCollections
+  return catalog.publicCollections.filter(
+    (c) => c.title.toLowerCase().includes(q) || (c.description && c.description.toLowerCase().includes(q)),
+  )
+})
+
+function selectAllMajorMaterials() {
+  catalog.drawerOpen = false
+  if (isHome.value) {
+    const query: Record<string, string> = {}
+    for (const [key, value] of Object.entries(route.query)) {
+      if (key === 'collection' || key === 'page') continue
+      if (typeof value === 'string' && value) query[key] = value
+    }
+    query.category = 'major'
+    router.replace({ query })
+  } else {
+    router.push({ path: '/', query: { category: 'major' } })
+  }
+}
+
+function selectPublicCollection(colId: number) {
+  catalog.drawerOpen = false
+  if (isHome.value) {
+    const query: Record<string, string> = {}
+    for (const [key, value] of Object.entries(route.query)) {
+      if (key === 'page' || key === 'college' || key === 'major' || key === 'course' || key === 'grade') continue
+      if (typeof value === 'string' && value) query[key] = value
+    }
+    query.category = 'major'
+    query.collection = String(colId)
+    router.replace({ query })
+  } else {
+    router.push({ path: '/', query: { category: 'major', collection: String(colId) } })
+  }
+}
 
 function selectAll() {
   catalog.drawerOpen = false
@@ -63,6 +155,7 @@ watch(
 
 onMounted(() => {
   catalog.loadMajors()
+  catalog.loadPublicCollections()
 })
 </script>
 
@@ -92,8 +185,20 @@ onMounted(() => {
       </RouterLink>
     </div>
 
+    <div class="px-3 pt-2">
+      <MSegmentedButton
+        :model-value="currentCategory"
+        :items="categoryOptions"
+        density="compact"
+        aria-label="资料分类切换"
+        class="w-full"
+        @update:model-value="switchCategory"
+      />
+    </div>
+
     <div class="flex min-h-0 flex-1 flex-col pt-3">
       <CatalogPanel
+        v-if="currentCategory === 'course'"
         :majors="catalog.majors"
         :selected-college="selectedCollege"
         :selected-major-id="selectedMajorId"
@@ -104,6 +209,93 @@ onMounted(() => {
         @select-major="selectMajor"
         @toggle-college="catalog.toggleCollege"
       />
+
+      <nav
+        v-else
+        aria-label="专业专题目录"
+        class="flex min-h-0 flex-1 flex-col gap-2"
+      >
+        <div class="flex items-center justify-between px-3">
+          <span class="typescale-label-lg text-on-surface-variant">专业专题目录</span>
+          <MButton
+            v-if="selectedCollectionId"
+            variant="text"
+            size="xs"
+            @click="selectAllMajorMaterials"
+          >
+            查看全部
+          </MButton>
+        </div>
+
+        <div class="px-3">
+          <div
+            class="flex h-9 cursor-text items-center gap-2 rounded-full border border-outline-variant/70 bg-surface px-3 transition-colors spring-effects-fast focus-within:border-primary"
+            @click="($event.currentTarget as HTMLElement).querySelector('input')?.focus()"
+          >
+            <MIcon name="search" :size="18" class="select-none text-on-surface-variant" />
+            <input
+              v-model="topicFilterText"
+              type="search"
+              placeholder="筛选专业专题..."
+              aria-label="筛选专业专题"
+              class="min-w-0 flex-1 bg-transparent typescale-body-sm text-on-surface outline-none placeholder:select-none placeholder:text-on-surface-variant/70"
+            />
+            <button
+              v-if="topicFilterText"
+              type="button"
+              aria-label="清空专题筛选"
+              class="inline-flex h-5 w-5 cursor-pointer items-center justify-center rounded-full text-on-surface-variant transition-colors hover:bg-on-surface/10"
+              @click="topicFilterText = ''"
+            >
+              <MIcon name="close" :size="14" />
+            </button>
+          </div>
+        </div>
+
+        <div class="scrollbar-inset-rounded min-h-0 flex-1 overflow-y-auto overscroll-contain px-2">
+          <div v-if="catalog.publicCollectionsLoading && catalog.publicCollections.length === 0" class="space-y-2 px-2 py-2">
+            <MSkeleton v-for="n in 4" :key="n" variant="text" :lines="1" />
+          </div>
+
+          <template v-else>
+            <p
+              v-if="filteredPublicCollections.length === 0"
+              class="px-3 py-6 text-center typescale-body-sm text-on-surface-variant"
+            >
+              {{ topicFilterText.trim() ? '没有匹配的专业专题' : '暂无专业专题' }}
+            </p>
+
+            <ul v-else role="list" class="space-y-0.5">
+              <li v-for="col in filteredPublicCollections" :key="col.id" class="list-none">
+                <button
+                  type="button"
+                  :aria-current="selectedCollectionId === col.id ? 'true' : undefined"
+                  :class="[
+                    'flex min-h-9 w-full cursor-pointer items-center gap-2 rounded-full px-3 py-1.5 text-left transition-colors spring-effects-fast',
+                    selectedCollectionId === col.id
+                      ? 'bg-secondary-container font-medium text-on-secondary-container'
+                      : 'text-on-surface-variant hover:bg-on-surface/8 hover:text-on-surface',
+                  ]"
+                  @click="selectPublicCollection(col.id)"
+                >
+                  <span
+                    :class="[
+                      'h-1.5 w-1.5 shrink-0 rounded-full transition-colors spring-effects-fast',
+                      selectedCollectionId === col.id ? 'bg-primary' : 'bg-outline-variant',
+                    ]"
+                  />
+                  <span class="min-w-0 flex-1 truncate leading-snug typescale-body-md">
+                    {{ col.title }}
+                  </span>
+                  <span class="shrink-0 typescale-label-sm tabular-nums text-on-surface-variant">
+                    {{ col.item_count }}
+                  </span>
+                </button>
+              </li>
+            </ul>
+          </template>
+        </div>
+      </nav>
     </div>
   </div>
 </template>

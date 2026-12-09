@@ -300,10 +300,9 @@ func (h *DynamicHandler) Create(c *gin.Context) {
 		if courseName == "" {
 			courseName = mat.CourseName
 		}
-		if req.MajorID == nil {
-			mid := mat.MajorID
-			req.MajorID = &mid
-			major = &mat.Major
+		if req.MajorID == nil && mat.MajorID != nil {
+			req.MajorID = mat.MajorID
+			major = mat.Major
 		}
 	}
 

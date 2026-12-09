@@ -2,6 +2,8 @@ export interface BetterHRBUSTBridge {
   getPlatform?: () => string
   getClientDetectToken?: () => string
   getQuickLoginToken?: () => string
+  /** 仅在 Android 客户端提供：控制外壳左上角原生返回按钮的显示 */
+  setShellBackVisible?: (visible: boolean) => void
 }
 
 declare global {
@@ -65,6 +67,21 @@ export function getQuickLoginToken(): string {
     return activeBridge()?.getQuickLoginToken?.() || ''
   } catch {
     return ''
+  }
+}
+
+/**
+ * 告知 Android 客户端外壳是否显示左上角原生返回按钮。
+ *
+ * 仅在网页自身没有返回控件（如首页）时显示；进入二级页面或打开文件预览时隐藏，
+ * 避免与网页顶栏的返回箭头重复。旧版客户端没有该桥方法，调用静默忽略。
+ */
+export function setShellBackVisible(visible: boolean): void {
+  if (typeof window === 'undefined') return
+  try {
+    window.BetterHRBUSTAndroidBridge?.setShellBackVisible?.(visible)
+  } catch {
+    // 旧版客户端无此方法，忽略
   }
 }
 

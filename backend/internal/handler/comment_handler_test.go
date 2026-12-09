@@ -126,7 +126,7 @@ func TestCommentReportAndCascadeDelete(t *testing.T) {
 	db.Create(&u1)
 	db.Create(&u2)
 	mat := model.Material{
-		Title: "测试资料", MajorID: major.ID, CourseName: "高数", Grade: 1,
+		Title: "测试资料", MajorID: &major.ID, CourseName: "高数", Grade: 1,
 		FileName: "a.pdf", FileSize: 100, FileExt: "pdf", BucketID: "r2", StorageKey: "k",
 		UploaderID: u1.ID, CommentCount: 2, Status: model.MaterialStatusActive,
 	}
@@ -210,7 +210,7 @@ func TestVerifiedCommentPermissionAndAutoHideImmuneFlow(t *testing.T) {
 
 	major := model.Major{College: "计算机", Code: "CS", Name: "计科"}
 	db.Create(&major)
-	mat := model.Material{Title: "操作系统", MajorID: major.ID, CourseName: "OS", FileName: "os.pdf", FileExt: "PDF", BucketID: "b1", StorageKey: "k1", UploaderID: author.ID, Status: model.MaterialStatusActive}
+	mat := model.Material{Title: "操作系统", MajorID: &major.ID, CourseName: "OS", FileName: "os.pdf", FileExt: "PDF", BucketID: "b1", StorageKey: "k1", UploaderID: author.ID, Status: model.MaterialStatusActive}
 	db.Create(&mat)
 
 	cmtH := NewCommentHandler(db).WithModeration(nil, 3)
@@ -342,7 +342,7 @@ func TestCommentCreateRequiresResendWhenModerationTimesOut(t *testing.T) {
 	user := model.User{Email: "u@test.com", PasswordHash: "x", Nickname: "作者", Role: model.RoleUser}
 	db.Create(&user)
 	mat := model.Material{
-		Title: "测试资料", MajorID: major.ID, CourseName: "高数", Grade: 1,
+		Title: "测试资料", MajorID: &major.ID, CourseName: "高数", Grade: 1,
 		FileName: "a.pdf", FileSize: 100, FileExt: "pdf", BucketID: "r2", StorageKey: "k",
 		UploaderID: user.ID, Status: model.MaterialStatusActive,
 	}

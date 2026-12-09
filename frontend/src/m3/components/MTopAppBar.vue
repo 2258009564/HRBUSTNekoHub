@@ -31,6 +31,7 @@ const classes = computed(() => [
       :class="[
         'flex w-full items-center justify-between gap-1.5 pr-3 sm:gap-2 sm:pr-6',
         'pl-[calc(0.75rem+var(--bth-android-leading-avoid,0px))] sm:pl-[calc(1.5rem+var(--bth-android-leading-avoid,0px))]',
+        'transition-[padding-left] duration-200 ease-emphasized',
         variant === 'large' ? 'min-h-16' : 'min-h-16',
         fullWidth ? '' : 'mx-auto max-w-7xl',
       ]"

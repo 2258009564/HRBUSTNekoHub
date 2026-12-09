@@ -64,6 +64,7 @@ func New(db *gorm.DB, cfg *config.Config, m *mailer.Mailer, pool *s3util.Pool) *
 		// Public catalog (guests can browse directory & comments, no download links exposed)
 		api.GET("/majors", catalogH.ListMajors)
 		api.GET("/courses", catalogH.ListCourses)
+		api.GET("/major-collections", colH.ListPublicMajorCollections)
 
 		publicWithUser := api.Group("")
 		publicWithUser.Use(middleware.OptionalAuth(db, cfg.JWTSecret))
@@ -167,6 +168,7 @@ func New(db *gorm.DB, cfg *config.Config, m *mailer.Mailer, pool *s3util.Pool) *
 			{
 				uploaders.POST("/majors", catalogH.CreateMajor)
 				uploaders.POST("/courses", catalogH.CreateCourse)
+				uploaders.POST("/major-collections", colH.CreatePublicMajorCollection)
 				uploaders.POST("/courses/link-majors", catalogH.LinkCourseMajors)
 				uploaders.DELETE("/courses/:id/majors/:majorId", catalogH.UnlinkCourseMajor)
 				uploaders.POST("/materials/check-duplicate", matH.CheckDuplicate)
@@ -222,6 +224,8 @@ func New(db *gorm.DB, cfg *config.Config, m *mailer.Mailer, pool *s3util.Pool) *
 			agent.GET("/limits", func(c *gin.Context) {
 				c.JSON(http.StatusOK, gin.H{"max_file_size_bytes": cfg.MaxUploadSizeBytes})
 			})
+			agent.GET("/collections", colH.ListPublicMajorCollections)
+			agent.POST("/collections", colH.CreatePublicMajorCollection)
 			agent.POST("/check-duplicate", matH.CheckDuplicate)
 			agent.POST("/presign", matH.PresignAgentUpload)
 			agent.POST("/:id/confirm", matH.ConfirmAgentUpload)

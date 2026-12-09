@@ -92,7 +92,7 @@ func TestUserSpacePrivacyAndActivity(t *testing.T) {
 
 	mat := model.Material{
 		Title:      "数据结构复习笔记",
-		MajorID:    major.ID,
+		MajorID:    &major.ID,
 		CourseName: "数据结构",
 		Grade:      2,
 		FileName:   "ds.pdf",
