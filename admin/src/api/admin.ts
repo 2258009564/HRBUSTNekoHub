@@ -316,7 +316,12 @@ export function listAdminCourses(params: ListParams = {}) {
 
 export function updateCourseSharing(
   id: number,
-  payload: { share_scope: CourseShareScope; shared_major_ids: number[] },
+  payload: {
+    share_scope: CourseShareScope
+    shared_major_ids: number[]
+    grade?: number
+    major_grades?: Record<number, number>
+  },
 ) {
   return apiRequest<{ message: string; item: AdminCourse }>(`/api/admin/courses/${id}/sharing`, {
     method: 'PUT',

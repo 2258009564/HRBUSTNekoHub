@@ -1496,11 +1496,12 @@ func (h *AdminHandler) RecalculateBucket(c *gin.Context) {
 }
 
 type importCourseItem struct {
-	MajorCode        string   `json:"major_code"`
-	Grade            int      `json:"grade"`
-	Name             string   `json:"name" binding:"required"`
-	ShareScope       string   `json:"share_scope"`
-	SharedMajorCodes []string `json:"shared_major_codes"`
+	MajorCode        string         `json:"major_code"`
+	Grade            int            `json:"grade"`
+	Name             string         `json:"name" binding:"required"`
+	ShareScope       string         `json:"share_scope"`
+	SharedMajorCodes []string       `json:"shared_major_codes"`
+	MajorGrades      map[string]int `json:"major_grades"`
 }
 
 func (h *AdminHandler) ImportCourses(c *gin.Context) {
@@ -1544,19 +1545,34 @@ func (h *AdminHandler) ImportCourses(c *gin.Context) {
 				sharedMajorIDs = append(sharedMajorIDs, id)
 			}
 		}
+		var majorGrades map[uint]int
+		if len(item.MajorGrades) > 0 {
+			majorGrades = make(map[uint]int, len(item.MajorGrades))
+			for code, g := range item.MajorGrades {
+				if g < 0 || g > 4 {
+					continue
+				}
+				if id, ok := codeToID[strings.TrimSpace(code)]; ok {
+					majorGrades[id] = g
+				}
+			}
+		}
 
 		var existingCheck model.Course
 		already := h.db.Where("LOWER(TRIM(name)) = LOWER(TRIM(?))", name).First(&existingCheck).Error == nil
 
 		if err := h.db.Transaction(func(tx *gorm.DB) error {
 			_, _, err := ensureAndSyncCourseSharingTx(tx, syncCourseSharingParams{
-				CourseName:     name,
-				AnchorMajorID:  mid,
-				Grade:          item.Grade,
-				ShareScope:     shareScope,
-				SharedMajorIDs: sharedMajorIDs,
-				IsCustom:       false,
-				BackfillMats:   true,
+				CourseName:       name,
+				AnchorMajorID:    mid,
+				Grade:            item.Grade,
+				HasGrade:         item.Grade > 0 || len(majorGrades) > 0,
+				ForceGradeUpdate: len(majorGrades) > 0,
+				MajorGrades:      majorGrades,
+				ShareScope:       shareScope,
+				SharedMajorIDs:   sharedMajorIDs,
+				IsCustom:         false,
+				BackfillMats:     true,
 			})
 			return err
 		}); err == nil && !already {
@@ -1671,8 +1687,10 @@ func (h *AdminHandler) ListCourses(c *gin.Context) {
 }
 
 type adminUpdateCourseSharingReq struct {
-	ShareScope     string `json:"share_scope" binding:"required"`
-	SharedMajorIDs []uint `json:"shared_major_ids"`
+	ShareScope     string       `json:"share_scope" binding:"required"`
+	SharedMajorIDs []uint       `json:"shared_major_ids"`
+	Grade          *int         `json:"grade"`
+	MajorGrades    map[uint]int `json:"major_grades"`
 }
 
 func (h *AdminHandler) UpdateCourseSharing(c *gin.Context) {
@@ -1691,6 +1709,10 @@ func (h *AdminHandler) UpdateCourseSharing(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "不支持的共享范围类型"})
 		return
 	}
+	if req.Grade != nil && (*req.Grade < 0 || *req.Grade > 4) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "年级必须为 0（通用）或 1~4（大一~大四）"})
+		return
+	}
 
 	var course model.Course
 	if err := h.db.First(&course, id).Error; err != nil {
@@ -1707,10 +1729,16 @@ func (h *AdminHandler) UpdateCourseSharing(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
-	if hasGeneral {
+	cleanMajorGrades, gradeMajorIDs, hasGeneralInGrades, err := validateMajorGradesMap(h.db, req.MajorGrades)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	if hasGeneral || hasGeneralInGrades {
 		scope = model.CourseShareAll
 	}
-	if scope == model.CourseShareShared && len(sharedIDs) == 0 {
+	allTargetSharedIDs := dedupePositiveUintIDs(append(append([]uint{}, sharedIDs...), gradeMajorIDs...))
+	if scope == model.CourseShareShared && len(allTargetSharedIDs) == 0 {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "多专业共享至少需要选择 1 个专业"})
 		return
 	}
@@ -1729,7 +1757,15 @@ func (h *AdminHandler) UpdateCourseSharing(c *gin.Context) {
 			siblingIDs = []uint{course.ID}
 		}
 
+		prevGrades := make(map[uint]int)
 		if tx.Migrator().HasTable(&model.CourseMajor{}) {
+			var prevLinks []model.CourseMajor
+			_ = tx.Where("course_id IN ?", siblingIDs).Find(&prevLinks).Error
+			for _, pl := range prevLinks {
+				if pl.Grade > 0 && (prevGrades[pl.MajorID] == 0 || pl.CourseID == course.ID) {
+					prevGrades[pl.MajorID] = pl.Grade
+				}
+			}
 			if err := tx.Where("course_id IN ?", siblingIDs).Delete(&model.CourseMajor{}).Error; err != nil {
 				return err
 			}
@@ -1739,20 +1775,32 @@ func (h *AdminHandler) UpdateCourseSharing(c *gin.Context) {
 		// to the first selected major so GENERAL doesn't force it back to "all".
 		targetPrimaryMajorID := course.MajorID
 		if scope != model.CourseShareAll && (targetPrimaryMajorID == nil || (generalID > 0 && *targetPrimaryMajorID == generalID)) {
-			if len(sharedIDs) > 0 {
-				first := sharedIDs[0]
+			if len(allTargetSharedIDs) > 0 {
+				first := allTargetSharedIDs[0]
 				targetPrimaryMajorID = &first
 			}
 		}
 
 		effScope := scope
-		if scope == model.CourseShareShared && len(sharedIDs) == 1 && targetPrimaryMajorID != nil && sharedIDs[0] == *targetPrimaryMajorID {
+		if scope == model.CourseShareShared && len(allTargetSharedIDs) == 1 && targetPrimaryMajorID != nil && allTargetSharedIDs[0] == *targetPrimaryMajorID {
 			effScope = model.CourseShareMajor
+		}
+
+		targetGrade := course.Grade
+		if targetPrimaryMajorID != nil {
+			if g, ok := cleanMajorGrades[*targetPrimaryMajorID]; ok {
+				targetGrade = g
+			} else if effScope == model.CourseShareMajor && req.Grade != nil {
+				targetGrade = *req.Grade
+			}
+		} else if effScope == model.CourseShareMajor && req.Grade != nil {
+			targetGrade = *req.Grade
 		}
 
 		if err := tx.Model(&model.Course{}).Where("id = ?", course.ID).Updates(map[string]any{
 			"share_scope": effScope,
 			"major_id":    targetPrimaryMajorID,
+			"grade":       targetGrade,
 		}).Error; err != nil {
 			return err
 		}
@@ -1760,14 +1808,35 @@ func (h *AdminHandler) UpdateCourseSharing(c *gin.Context) {
 			_ = tx.Model(&model.Course{}).Where("id IN ? AND id != ?", siblingIDs, course.ID).Updates(map[string]any{
 				"share_scope": effScope,
 				"major_id":    targetPrimaryMajorID,
+				"grade":       targetGrade,
 			}).Error
 		}
 		course.ShareScope = effScope
 		course.MajorID = targetPrimaryMajorID
+		course.Grade = targetGrade
 
-		if effScope == model.CourseShareShared && tx.Migrator().HasTable(&model.CourseMajor{}) {
-			for _, mid := range sharedIDs {
+		if tx.Migrator().HasTable(&model.CourseMajor{}) {
+			var linkTargets []uint
+			if effScope == model.CourseShareShared {
+				linkTargets = allTargetSharedIDs
+			} else if effScope == model.CourseShareAll {
+				if len(cleanMajorGrades) > 0 {
+					linkTargets = gradeMajorIDs
+				} else if req.Grade != nil && len(sharedIDs) > 0 {
+					linkTargets = sharedIDs
+				}
+			}
+			for _, mid := range linkTargets {
 				if targetPrimaryMajorID != nil && *targetPrimaryMajorID == mid {
+					continue
+				}
+				linkGrade := prevGrades[mid]
+				if g, ok := cleanMajorGrades[mid]; ok {
+					linkGrade = g
+				} else if req.Grade != nil {
+					linkGrade = *req.Grade
+				}
+				if effScope == model.CourseShareAll && linkGrade == 0 {
 					continue
 				}
 				if err := tx.Clauses(clause.OnConflict{
@@ -1776,6 +1845,7 @@ func (h *AdminHandler) UpdateCourseSharing(c *gin.Context) {
 				}).Create(&model.CourseMajor{
 					CourseID:  course.ID,
 					MajorID:   mid,
+					Grade:     linkGrade,
 					CreatedBy: adminUID,
 				}).Error; err != nil {
 					return err

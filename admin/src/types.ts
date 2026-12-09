@@ -187,6 +187,7 @@ export interface CourseMajorBrief {
   id: number
   name: string
   college: string
+  grade?: number
 }
 
 export interface AdminCourse {
@@ -199,6 +200,7 @@ export interface AdminCourse {
   share_scope: CourseShareScope
   shared_major_ids?: number[]
   shared_majors?: CourseMajorBrief[]
+  major_grades?: Record<number, number>
   material_count: number
   is_custom: boolean
   created_at: string
@@ -210,6 +212,7 @@ export interface CourseImportItem {
   name: string
   share_scope?: CourseShareScope
   shared_major_codes?: string[]
+  major_grades?: Record<string, number>
 }
 
 export interface DashboardBucketStat {

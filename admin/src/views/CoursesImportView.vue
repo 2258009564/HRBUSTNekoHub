@@ -78,7 +78,23 @@ function shareScopeTag(scope: CourseShareScope): { label: string; tone: 'primary
 }
 
 function formatSharedMajorNames(row: AdminCourse): string {
-  return row.shared_majors?.map((m) => m.name).join('、') ?? ''
+  return (
+    row.shared_majors
+      ?.map((m) => (m.grade && m.grade > 0 ? `${m.name}（${gradeLabel(m.grade)}）` : m.name))
+      .join('、') ?? ''
+  )
+}
+
+function formatAllOverrideNames(row: AdminCourse): string {
+  if (!row.major_grades) return ''
+  const entries = Object.entries(row.major_grades).filter(([, g]) => g > 0)
+  if (entries.length === 0) return ''
+  return entries
+    .map(([mid, g]) => {
+      const m = majorMap.value.get(Number(mid))
+      return `${m ? m.name : `#${mid}`}（${gradeLabel(g)}）`
+    })
+    .join('、')
 }
 
 // 编辑共享弹窗
@@ -86,8 +102,19 @@ const editDialogOpen = ref(false)
 const editingCourse = ref<AdminCourse | null>(null)
 const editScope = ref<CourseShareScope>('major')
 const editMajorIds = ref<number[]>([])
+const editMajorGrades = ref<Record<number, number>>({})
+const overrideMajorIdInput = ref<number>(0)
+const overrideGradeInput = ref<number>(2)
 const majorSearch = ref('')
 const savingSharing = ref(false)
+
+const gradeOverrideOptions = [
+  { value: 0, label: '跟随默认' },
+  { value: 1, label: '大一' },
+  { value: 2, label: '大二' },
+  { value: 3, label: '大三' },
+  { value: 4, label: '大四' },
+]
 
 const selectableMajors = computed(() => majors.value.filter((m) => m.code !== 'GENERAL'))
 const majorMap = computed(() => new Map(majors.value.map((m) => [m.id, m])))
@@ -113,8 +140,32 @@ function openEditSharing(course: AdminCourse) {
     if (m && m.code !== 'GENERAL') initIds.add(course.major_id)
   }
   editMajorIds.value = Array.from(initIds)
+  const grades: Record<number, number> = {}
+  if (course.major_grades) {
+    for (const [mid, g] of Object.entries(course.major_grades)) {
+      if (g > 0) grades[Number(mid)] = g
+    }
+  }
+  for (const m of course.shared_majors ?? []) {
+    if (m.grade && m.grade > 0) grades[m.id] = m.grade
+  }
+  editMajorGrades.value = grades
+  overrideMajorIdInput.value = selectableMajors.value[0]?.id ?? 0
+  overrideGradeInput.value = course.grade > 0 ? course.grade : 2
   majorSearch.value = ''
   editDialogOpen.value = true
+}
+
+function setMajorGradeOverride(mid: number, g: number) {
+  const next = { ...editMajorGrades.value }
+  if (g > 0 && g <= 4) next[mid] = g
+  else delete next[mid]
+  editMajorGrades.value = next
+}
+
+function addAllScopeGradeOverride() {
+  if (!overrideMajorIdInput.value || overrideGradeInput.value < 1 || overrideGradeInput.value > 4) return
+  setMajorGradeOverride(overrideMajorIdInput.value, overrideGradeInput.value)
 }
 
 function toggleEditMajor(id: number, checked: boolean) {
@@ -138,11 +189,26 @@ async function submitEditSharing() {
     snackbar.error('多专业共享至少需要选择 1 个专业')
     return
   }
+  const majorGradesPayload: Record<number, number> = {}
+  if (editScope.value === 'shared') {
+    for (const mid of editMajorIds.value) {
+      const g = editMajorGrades.value[mid] ?? 0
+      if (g >= 0 && g <= 4) majorGradesPayload[mid] = g
+    }
+  } else if (editScope.value === 'all') {
+    for (const [midStr, g] of Object.entries(editMajorGrades.value)) {
+      const mid = Number(midStr)
+      if (g >= 1 && g <= 4) {
+        majorGradesPayload[mid] = g
+      }
+    }
+  }
   savingSharing.value = true
   try {
     const res = await updateCourseSharing(editingCourse.value.id, {
       share_scope: editScope.value,
       shared_major_ids: editScope.value === 'shared' ? editMajorIds.value : [],
+      major_grades: Object.keys(majorGradesPayload).length > 0 ? majorGradesPayload : undefined,
     })
     snackbar.show(res.message || '已更新课程共享设置')
     editDialogOpen.value = false
@@ -264,12 +330,30 @@ function parse() {
         sharedCodes.push(sc.trim())
       }
     }
+    let majorGrades: Record<string, number> | undefined
+    if (record.major_grades && typeof record.major_grades === 'object' && !Array.isArray(record.major_grades)) {
+      majorGrades = {}
+      for (const [k, v] of Object.entries(record.major_grades as Record<string, unknown>)) {
+        const sc = k.trim()
+        const g = Number(v)
+        if (!majorNames.value.has(sc)) {
+          problems.push(`第 ${row} 项 major_grades 包含未知代码「${sc}」`)
+          return
+        }
+        if (!Number.isInteger(g) || g < 0 || g > 4) {
+          problems.push(`第 ${row} 项 major_grades[${sc}] 年级需为 0~4`)
+          return
+        }
+        majorGrades[sc] = g
+      }
+    }
     items.push({
       major_code: code || undefined,
       grade,
       name,
       share_scope: (rawScope as CourseShareScope) || undefined,
       shared_major_codes: sharedCodes,
+      major_grades: majorGrades,
     })
   })
 
@@ -380,6 +464,13 @@ onMounted(async () => {
             >
               {{ formatSharedMajorNames(row as AdminCourse) }}
             </div>
+            <div
+              v-else-if="row.share_scope === 'all' && formatAllOverrideNames(row as AdminCourse)"
+              class="max-w-md truncate typescale-body-sm text-on-surface-variant"
+              :title="formatAllOverrideNames(row as AdminCourse)"
+            >
+              差异化年级：{{ formatAllOverrideNames(row as AdminCourse) }}
+            </div>
           </div>
         </template>
 
@@ -423,7 +514,7 @@ onMounted(async () => {
       <MCard variant="outlined" class="space-y-3">
         <p class="typescale-body-md text-on-surface-variant">
           传入 JSON 数组，每项包含 <code>name</code>（必填）、<code>grade</code>（0 通用 / 1~4）、<code>major_code</code>（留空表示公共课），可选
-          <code>share_scope</code>（<code>major</code> / <code>shared</code> / <code>all</code>）与 <code>shared_major_codes</code>。
+          <code>share_scope</code>（<code>major</code> / <code>shared</code> / <code>all</code>）、<code>shared_major_codes</code> 与 <code>major_grades</code>（如 <code>{"080902": 2}</code>）。
         </p>
 
         <MTextarea
@@ -526,9 +617,52 @@ onMounted(async () => {
           仅保留主归属专业（{{ editingCourse.major_name || '首个关联专业' }}），已有的其他专业关联将被清除。
         </MBanner>
 
-        <MBanner v-else-if="editScope === 'all'" tone="info">
-          设为全校通用后，全校所有专业目录下均可直接查看该课程及其全部资料。
-        </MBanner>
+        <div v-else-if="editScope === 'all'" class="space-y-3">
+          <MBanner tone="info">
+            设为全校通用后，全校所有专业目录下均可直接查看该课程及其全部资料。
+          </MBanner>
+          <div class="space-y-2.5 rounded-xl border border-outline-variant/60 bg-surface-container-low p-3.5">
+            <span class="block typescale-label-lg text-on-surface">按专业覆盖开课年级（可选）</span>
+            <p class="typescale-body-sm text-on-surface-variant">
+              如果某专业培养方案开课年级与默认年级（{{ gradeLabel(editingCourse.grade) }}）不同，可单独指定该专业的显示年级：
+            </p>
+            <div class="flex flex-wrap items-center gap-2">
+              <select
+                v-model.number="overrideMajorIdInput"
+                aria-label="选择需要覆盖年级的专业"
+                class="h-9 min-w-44 rounded-lg border border-outline-variant bg-surface px-2.5 typescale-body-sm text-on-surface"
+              >
+                <option v-for="m in selectableMajors" :key="m.id" :value="m.id">
+                  {{ m.college }} · {{ m.name }}
+                </option>
+              </select>
+              <select
+                v-model.number="overrideGradeInput"
+                aria-label="选择覆盖年级"
+                class="h-9 rounded-lg border border-outline-variant bg-surface px-2.5 typescale-body-sm text-on-surface"
+              >
+                <option :value="1">大一</option>
+                <option :value="2">大二</option>
+                <option :value="3">大三</option>
+                <option :value="4">大四</option>
+              </select>
+              <MButton type="button" variant="tonal" size="s" icon="add" @click="addAllScopeGradeOverride">
+                添加覆盖
+              </MButton>
+            </div>
+            <div v-if="Object.keys(editMajorGrades).length > 0" class="flex flex-wrap gap-1.5 pt-1">
+              <MChip
+                v-for="(g, midStr) in editMajorGrades"
+                :key="midStr"
+                variant="input"
+                :label="`${majorMap.get(Number(midStr))?.name ?? `#${midStr}`} · ${gradeLabel(g)}`"
+                selected
+                removable
+                @remove="setMajorGradeOverride(Number(midStr), 0)"
+              />
+            </div>
+          </div>
+        </div>
 
         <div v-else class="space-y-3 rounded-xl border border-outline-variant/60 bg-surface-container-low p-3.5">
           <div class="flex flex-wrap items-center justify-between gap-2">
@@ -540,16 +674,32 @@ onMounted(async () => {
             </MButton>
           </div>
 
-          <div v-if="editMajorIds.length > 0" class="flex flex-wrap gap-1.5">
-            <MChip
+          <div v-if="editMajorIds.length > 0" class="flex flex-wrap gap-2">
+            <div
               v-for="mid in editMajorIds"
               :key="mid"
-              variant="input"
-              :label="majorMap.get(mid)?.name ?? `#${mid}`"
-              selected
-              removable
-              @remove="toggleEditMajor(mid, false)"
-            />
+              class="inline-flex items-center gap-1.5 rounded-full border border-outline-variant/60 bg-surface px-2.5 py-1"
+            >
+              <span class="typescale-label-md text-on-surface">{{ majorMap.get(mid)?.name ?? `#${mid}` }}</span>
+              <select
+                :value="editMajorGrades[mid] ?? 0"
+                :aria-label="`${majorMap.get(mid)?.name ?? `#${mid}`} 开课年级`"
+                class="rounded-md bg-surface-container px-1.5 py-0.5 typescale-label-sm text-on-surface-variant outline-none"
+                @change="setMajorGradeOverride(mid, Number(($event.target as HTMLSelectElement).value))"
+              >
+                <option v-for="opt in gradeOverrideOptions" :key="opt.value" :value="opt.value">
+                  {{ opt.label }}
+                </option>
+              </select>
+              <button
+                type="button"
+                aria-label="移除该专业"
+                class="inline-flex h-4 w-4 cursor-pointer items-center justify-center rounded-full text-on-surface-variant hover:bg-on-surface/10"
+                @click="toggleEditMajor(mid, false)"
+              >
+                <MIcon name="close" :size="12" />
+              </button>
+            </div>
           </div>
 
           <div class="flex h-9 items-center gap-2 rounded-full border border-outline-variant/70 bg-surface px-3">

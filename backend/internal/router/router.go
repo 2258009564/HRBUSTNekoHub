@@ -135,6 +135,7 @@ func New(db *gorm.DB, cfg *config.Config, m *mailer.Mailer, pool *s3util.Pool) *
 			authed.DELETE("/my/collections/:id", colH.Delete)
 			authed.POST("/my/collections/:id/items", colH.AddItems)
 			authed.POST("/my/collections/:id/items/remove", colH.RemoveItems)
+			authed.PATCH("/materials/:id", matH.Update)
 			authed.DELETE("/materials/:id", matH.DeleteMine)
 			authed.PATCH("/materials/:id/outdated", matH.SetOutdated)
 			authed.GET("/materials/:id/outdated-feedbacks", matH.ListOutdatedFeedbacks)
@@ -229,11 +230,14 @@ func New(db *gorm.DB, cfg *config.Config, m *mailer.Mailer, pool *s3util.Pool) *
 			agent.GET("/limits", func(c *gin.Context) {
 				c.JSON(http.StatusOK, gin.H{"max_file_size_bytes": cfg.MaxUploadSizeBytes})
 			})
+			agent.GET("/mine", matH.ListMine)
 			agent.GET("/collections", colH.ListPublicMajorCollections)
 			agent.POST("/collections", colH.CreatePublicMajorCollection)
 			agent.POST("/check-duplicate", matH.CheckDuplicate)
 			agent.POST("/presign", matH.PresignAgentUpload)
 			agent.POST("/:id/confirm", matH.ConfirmAgentUpload)
+			agent.PATCH("/:id", matH.UpdateAgentUpload)
+			agent.DELETE("/:id", matH.DeleteAgentUpload)
 		}
 	}
 

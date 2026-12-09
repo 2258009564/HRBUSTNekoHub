@@ -33,7 +33,7 @@ description: 当用户要求把本机或指定目录的学习资料按内容分�
 
 ### 情况 A：课程资料（`category: "course"`）
 
-1. 用公开接口 `GET /api/majors` 和 `GET /api/courses?major_id=<ID>&grade=<年级>&q=<课程关键词>` 查目录，读取返回的 `items`。优先使用用户指定的归属，再根据内容匹配现有专业和课程。确属公共基础或通识的资料可匹配 `code: GENERAL` 的目录。年级用 1 至 4，确属通用时用 0；接口在 `grade=0` 时会返回多个年级的课程，需检查响应中每个候选的年级。
+1. 用公开接口 `GET /api/majors` 和 `GET /api/courses?major_id=<ID>&grade=<年级>&q=<课程关键词>` 查目录，读取返回的 `items`。优先使用用户指定的归属，再根据内容匹配现有专业和课程。确属公共基础或通识的资料可匹配 `code: GENERAL` 的目录。年级用 1 至 4，确属通用时用 0；接口在 `grade=0` 时会返回多个年级的课程，需检查响应中每个候选的年级。注意同一门跨专业课程在不同专业可能对应不同开课年级，传入 `major_id` 后返回的 `grade` 会优先体现该专业对应的覆盖年级。
 2. 课程匹配时填站点实际的 `course_id` 与 `course_name`，检查候选的专业、年级和课程内容是否与该文件相符。课程名称明确而站点暂缺该课程时，像普通上传一样在已确定的专业下填写 `course_name` 并省略 `course_id`。遇到同名课程、跨专业或多课程而无法确定归属时，把该文件列为待确认。
 
 ### 情况 B：专业资料（`category: "major"`）
@@ -97,4 +97,14 @@ API 基地址默认是本指南所在站点的 HTTPS 源。如果用户明确提
 4. 向该条目响应给出的 HTTPS `upload_url` 发出 `PUT`。请求体是对应脱敏文件的原始字节，按 `upload_headers` 发送签名要求的头。如果没有签名的 `Content-Type`，填写与申请时相同的类型。准确设置文件长度，避免分块传输，拒绝重定向。这个请求只用预签名 URL 的签名认证，禁止发送站点密钥或 Cookie。预签名 URL 有效期为 15 分钟，避免在聊天里输出。
 5. PUT 成功后用上传密钥发出 `POST /api/agent/uploads/<material_id>/confirm`。每份资料成功后记录它的标题、所属分类（课程名或专业专题名）和 `/#/?material=<material_id>` 链接。完成后提供已发布、重复、待确认和失败的清单。单个文件失败时保留已完成的结果，并继续处理其他符合条件的文件。凭证失效时暂停余下的待提交文件。
 
-如确认请求超时，可对相同资料 ID 重试确认。遇到 PUT 超时，先尝试确认同一个 ID，再判断是否需要使用同一个预签名 URL 重传该文件。重复 PUT 可能因对象已存在而返回 412，此时核实刚才的上传并确认同一个 ID。申请上传超时时避免盲目新建记录，由用户在「我上传的资料」检查。截至确认成功前，说明资料仍未确认发布。站点 Agent 接口返回 401 时请用户在个人中心重新签发密钥，返回 403 时请用户检查校园认证及禁言状态。
+### 查询、修改与撤回已上传资料
+
+1. `GET /api/agent/uploads/mine` 返回当前密钥对应账号上传的非删除状态资料列表（`items`，含 `id`、`status`、`category`、`title`、`description`、`major_id`、`course_id`、`course_name`、`grade`、`semester`、`tags`、`collections` 等），可直接获取资料 ID 与当前元数据，也用于核查未完成确认的 `pending` 记录。
+2. `PATCH /api/agent/uploads/<material_id>` 支持就地局部修改**已发布（`status == "active"`）且属于当前账号**的资料元数据，无需重新上传文件到对象存储。所有字段均为可选（每次至少提供 1 个字段）：
+   - 通用字段：`title`（非空且不超过 200 字符）、`description`、`semester`（不超过 32 字符）、`tags`（字符串数组，最多 5 个，单个不超过 16 字符，去逗号）、`category`（`"course"` 或 `"major"`，支持互转）
+   - `category` 为 `"course"` 时：`major_id`、`course_id`、`course_name`、`grade`（`0~4`）、`share_scope`（`major` / `shared` / `all`）、`shared_major_ids`、`collection_id`（个人合集 ID，传 `0` 可移出个人合集）
+   - `category` 为 `"major"` 时：`collection_id`（公开专业专题 ID，从课程资料转为专业资料时必填）、`personal_collection_id`（个人合集 ID，传 `0` 可移出个人合集）
+   - 不可修改字段：`file_name`、`file_size`、`file_ext`、`file_hash`、`bucket_id`、`storage_key`、`uploader_id`。
+3. `DELETE /api/agent/uploads/<material_id>` 可撤回并删除**属于当前账号**的上传记录（含 `active`、`hidden`、`pending`），同步清理对象存储文件并释放存储配额。
+
+如确认请求超时，可对相同资料 ID 重试确认。遇到 PUT 超时，先尝试确认同一个 ID，再判断是否需要使用同一个预签名 URL 重传该文件。重复 PUT 可能因对象已存在而返回 412，此时核实刚才的上传并确认同一个 ID。申请上传超时时避免盲目新建记录，可先调用 `GET /api/agent/uploads/mine` 检查。截至确认成功前，说明资料仍未确认发布。站点 Agent 接口返回 401 时请用户在个人中心重新签发密钥，返回 403 时请用户检查校园认证及禁言状态。
