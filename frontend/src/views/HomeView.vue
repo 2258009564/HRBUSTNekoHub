@@ -988,77 +988,99 @@ onUnmounted(() => {
           </button>
         </div>
 
-        <div class="mt-auto pt-4 space-y-2.5">
-          <div class="flex items-center justify-between gap-2">
-            <div class="flex min-w-0 flex-1 flex-wrap items-center gap-1.5 typescale-body-sm text-on-surface-variant">
-              <button
-                type="button"
-                class="group/user inline-flex min-w-0 cursor-pointer items-center gap-1.5 rounded-full py-0.5 pr-1 text-left transition-colors hover:text-primary"
-                title="查看该用户的个人主页"
-                @click="router.push(`/users/${item.uploader_id}`)"
+        <div class="mt-auto pt-4 space-y-2">
+          <!-- 作者行：头像、名称、徽章与「精选作者」保持在同一行 -->
+          <div class="flex min-w-0 items-center gap-1.5 typescale-body-sm text-on-surface-variant">
+            <button
+              type="button"
+              class="group/user inline-flex min-w-0 cursor-pointer items-center gap-1.5 rounded-full py-0.5 pr-1 text-left transition-colors hover:text-primary"
+              title="查看该用户的个人主页"
+              @click="router.push(`/users/${item.uploader_id}`)"
+            >
+              <MAvatar
+                :src="resolveApiUrl(item.uploader_avatar_url)"
+                :name="item.uploader_nickname"
+                size="s"
+                class="!h-6 !w-6 shrink-0 !typescale-label-sm"
+              />
+              <span class="truncate group-hover/user:underline">{{ item.uploader_nickname }}</span>
+            </button>
+            <span class="inline-flex shrink-0 items-center gap-1">
+              <MStatusPill
+                icon-only
+                :badge="item.uploader_badge_kind"
+                :label="item.uploader_badge"
+                :role="item.uploader_role"
+              />
+              <span
+                v-if="item.uploader_badge_kind === 'featured_author' && item.uploader_role !== 'admin'"
+                class="featured-author-home-label inline-flex items-center rounded-full px-1.5 py-0.5 typescale-label-sm font-medium whitespace-nowrap"
               >
-                <MAvatar
-                  :src="resolveApiUrl(item.uploader_avatar_url)"
-                  :name="item.uploader_nickname"
-                  size="s"
-                  class="!h-6 !w-6 !typescale-label-sm"
-                />
-                <span class="truncate group-hover/user:underline">{{ item.uploader_nickname }}</span>
-              </button>
-              <span class="inline-flex shrink-0 items-center gap-1">
-                <MStatusPill
-                  icon-only
-                  :badge="item.uploader_badge_kind"
-                  :label="item.uploader_badge"
-                  :role="item.uploader_role"
-                />
-                <span
-                  v-if="item.uploader_badge_kind === 'featured_author' && item.uploader_role !== 'admin'"
-                  class="featured-author-home-label inline-flex items-center rounded-full px-1.5 py-0.5 typescale-label-sm font-medium whitespace-nowrap"
-                >
-                  精选作者
-                </span>
+                精选作者
               </span>
+            </span>
+          </div>
+
+          <!-- 互动与管理操作行 -->
+          <div class="flex flex-wrap items-center justify-between gap-1">
+            <div class="flex flex-wrap items-center gap-0.5">
+              <MTooltip :text="`点赞 (${item.like_count})`" placement="top">
+                <MButton
+                  variant="text"
+                  size="xs"
+                  :icon="item.liked_by_me ? 'favorite' : 'favorite_border'"
+                  :icon-filled="Boolean(item.liked_by_me)"
+                  :tone="item.liked_by_me ? 'error' : 'neutral'"
+                  :aria-label="`点赞 (${item.like_count})`"
+                  class="!px-2 !gap-1 tabular-nums"
+                  @click="handleToggleLike(item)"
+                >
+                  {{ item.like_count ?? 0 }}
+                </MButton>
+              </MTooltip>
+              <MTooltip :text="`评论 (${item.comment_count})`" placement="top">
+                <MButton
+                  variant="text"
+                  size="xs"
+                  icon="chat_bubble_outline"
+                  tone="neutral"
+                  :aria-label="`评论 (${item.comment_count})`"
+                  class="!px-2 !gap-1 tabular-nums"
+                  @click="openComments(item)"
+                >
+                  {{ item.comment_count ?? 0 }}
+                </MButton>
+              </MTooltip>
+              <MTooltip :text="`收藏 (${item.favorite_count})`" placement="top">
+                <MButton
+                  variant="text"
+                  size="xs"
+                  :icon="item.favorited_by_me ? 'bookmark' : 'bookmark_border'"
+                  :icon-filled="Boolean(item.favorited_by_me)"
+                  :tone="item.favorited_by_me ? 'favorite' : 'neutral'"
+                  :aria-label="`收藏 (${item.favorite_count})`"
+                  class="!px-2 !gap-1 tabular-nums"
+                  @click="handleToggleFavorite(item)"
+                >
+                  {{ item.favorite_count ?? 0 }}
+                </MButton>
+              </MTooltip>
+              <MTooltip :text="`分享 (${item.share_count})`" placement="top">
+                <MButton
+                  variant="text"
+                  size="xs"
+                  icon="share"
+                  tone="neutral"
+                  :aria-label="`分享 (${item.share_count})`"
+                  class="!px-2 !gap-1 tabular-nums"
+                  @click="openMaterialShare(item)"
+                >
+                  {{ item.share_count ?? 0 }}
+                </MButton>
+              </MTooltip>
             </div>
 
             <div class="flex shrink-0 items-center gap-0.5">
-              <MTooltip :text="`点赞 (${item.like_count})`" placement="top">
-                <MIconButton
-                  :icon="item.liked_by_me ? 'favorite' : 'favorite_border'"
-                  :filled="Boolean(item.liked_by_me)"
-                  :tone="item.liked_by_me ? 'error' : 'default'"
-                  size="xs"
-                  :aria-label="`点赞 (${item.like_count})`"
-                  @click="handleToggleLike(item)"
-                />
-              </MTooltip>
-              <MTooltip :text="`评论 (${item.comment_count})`" placement="top">
-                <MIconButton
-                  icon="chat_bubble_outline"
-                  size="xs"
-                  :aria-label="`评论 (${item.comment_count})`"
-                  @click="openComments(item)"
-                />
-              </MTooltip>
-              <MTooltip :text="`收藏 (${item.favorite_count})`" placement="top">
-                <MIconButton
-                  :icon="item.favorited_by_me ? 'bookmark' : 'bookmark_border'"
-                  :filled="Boolean(item.favorited_by_me)"
-                  :tone="item.favorited_by_me ? 'favorite' : 'default'"
-                  size="xs"
-                  :aria-label="`收藏 (${item.favorite_count})`"
-                  @click="handleToggleFavorite(item)"
-                />
-              </MTooltip>
-              <MTooltip :text="`分享 (${item.share_count})`" placement="top">
-                <MIconButton
-                  icon="share"
-                  size="xs"
-                  :aria-label="`分享 (${item.share_count})`"
-                  class="text-on-surface-variant"
-                  @click="openMaterialShare(item)"
-                />
-              </MTooltip>
               <MTooltip
                 v-if="canManageOutdated(item)"
                 :text="

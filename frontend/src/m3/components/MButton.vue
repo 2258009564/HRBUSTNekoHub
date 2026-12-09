@@ -10,7 +10,7 @@ const props = withDefaults(
   defineProps<{
     variant?: MButtonVariant
     size?: MButtonSize
-    tone?: 'primary' | 'error' | 'neutral'
+    tone?: 'primary' | 'error' | 'neutral' | 'favorite'
     icon?: IconName
     iconFilled?: boolean
     trailingIcon?: IconName
@@ -48,6 +48,14 @@ const NEUTRAL_VARIANT: Record<MButtonVariant, string> = {
   text: 'bg-transparent text-on-surface-variant',
 }
 
+const FAVORITE_VARIANT: Record<MButtonVariant, string> = {
+  filled: 'bg-[#D99B1E] text-on-primary dark:bg-[#FFD24C] dark:text-surface',
+  tonal: 'bg-[#D99B1E]/15 text-[#D99B1E] dark:bg-[#FFD24C]/15 dark:text-[#FFD24C]',
+  elevated: 'bg-surface-container-low text-[#D99B1E] dark:text-[#FFD24C] shadow-xs hover:shadow-sm',
+  outlined: 'border border-[#D99B1E] dark:border-[#FFD24C] bg-transparent text-[#D99B1E] dark:text-[#FFD24C]',
+  text: 'bg-transparent text-[#D99B1E] dark:text-[#FFD24C]',
+}
+
 const DISABLED_VARIANT: Record<MButtonVariant, string> = {
   filled: 'bg-on-surface/12 text-on-surface/38 border-transparent shadow-none',
   tonal: 'bg-on-surface/12 text-on-surface/38 border-transparent shadow-none',
@@ -79,9 +87,11 @@ const classes = computed(() => [
     : `${
         props.tone === 'error'
           ? ERROR_VARIANT[props.variant]
-          : props.tone === 'neutral'
-            ? NEUTRAL_VARIANT[props.variant]
-            : VARIANT[props.variant]
+          : props.tone === 'favorite'
+            ? FAVORITE_VARIANT[props.variant]
+            : props.tone === 'neutral'
+              ? NEUTRAL_VARIANT[props.variant]
+              : VARIANT[props.variant]
       } cursor-pointer`,
 ])
 </script>
