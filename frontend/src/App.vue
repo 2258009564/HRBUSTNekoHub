@@ -7,6 +7,7 @@ import CommentSheet from './components/CommentSheet.vue'
 import FilePreviewPane from './components/FilePreviewPane.vue'
 import PrivacyConsentDialog from './components/PrivacyConsentDialog.vue'
 import QuickLoginDialog from './components/QuickLoginDialog.vue'
+import ReportDialog from './components/ReportDialog.vue'
 import ShareDialog from './components/ShareDialog.vue'
 import UploadDialog from './components/UploadDialog.vue'
 import {
@@ -160,7 +161,10 @@ const previewExtLabel = computed(() =>
   (catalog.previewMaterial?.file_ext || '').toUpperCase().replace(/^\./, ''),
 )
 const previewDownloading = ref(false)
+const previewLikeBusy = ref(false)
+const previewFavoriteBusy = ref(false)
 const previewShareOpen = ref(false)
+const previewReportingOpen = ref(false)
 const previewShareUrl = computed(() =>
   catalog.previewMaterial
     ? `${window.location.origin}${window.location.pathname}#/?material=${catalog.previewMaterial.id}`
@@ -177,6 +181,63 @@ async function handlePreviewDownload() {
   } finally {
     previewDownloading.value = false
   }
+}
+
+async function handlePreviewToggleLike() {
+  const item = catalog.previewMaterial
+  if (!item || previewLikeBusy.value) return
+  if (!auth.isLoggedIn) {
+    snackbar.show('登录后即可点赞资料')
+    router.push({ path: '/auth', query: { redirect: route.fullPath } })
+    return
+  }
+  previewLikeBusy.value = true
+  try {
+    const res = await apiRequest<{ liked: boolean; like_count: number }>(
+      `/api/materials/${item.id}/like`,
+      { method: 'POST' },
+    )
+    item.liked_by_me = res.liked
+    item.like_count = res.like_count
+  } catch (e) {
+    snackbar.error((e as Error).message || '点赞失败')
+  } finally {
+    previewLikeBusy.value = false
+  }
+}
+
+async function handlePreviewToggleFavorite() {
+  const item = catalog.previewMaterial
+  if (!item || previewFavoriteBusy.value) return
+  if (!auth.isLoggedIn) {
+    snackbar.show('登录后即可收藏资料')
+    router.push({ path: '/auth', query: { redirect: route.fullPath } })
+    return
+  }
+  previewFavoriteBusy.value = true
+  try {
+    const res = await apiRequest<{ favorited: boolean; favorite_count: number }>(
+      `/api/materials/${item.id}/favorite`,
+      { method: 'POST' },
+    )
+    item.favorited_by_me = res.favorited
+    item.favorite_count = res.favorite_count
+    snackbar.show(res.favorited ? '已加入我的收藏' : '已取消收藏')
+  } catch (e) {
+    snackbar.error((e as Error).message || '收藏失败')
+  } finally {
+    previewFavoriteBusy.value = false
+  }
+}
+
+function handlePreviewReport() {
+  if (!catalog.previewMaterial) return
+  if (!auth.isLoggedIn) {
+    snackbar.show('请先登录后再提交举报')
+    router.push({ path: '/auth', query: { redirect: route.fullPath } })
+    return
+  }
+  previewReportingOpen.value = true
 }
 
 /* ------------------------------------------------------ 首页顶栏筛选与搜索 */
@@ -1094,8 +1155,89 @@ onUnmounted(() => {
 
         <template #trailing>
           <Transition name="topbar-action" mode="out-in">
-            <!-- 预览页：独立分享与下载小按钮 -->
-            <div v-if="isPreview && catalog.previewMaterial" key="preview-actions" class="flex items-center gap-1 sm:gap-2">
+            <!-- 预览页：点赞、收藏、举报、分享与下载 -->
+            <div v-if="isPreview && catalog.previewMaterial" key="preview-actions" class="flex items-center gap-1 sm:gap-1.5">
+              <span class="hidden sm:inline-flex">
+                <MButton
+                  :variant="catalog.previewMaterial.liked_by_me ? 'tonal' : 'text'"
+                  size="s"
+                  :icon="catalog.previewMaterial.liked_by_me ? 'favorite' : 'favorite_border'"
+                  :icon-filled="Boolean(catalog.previewMaterial.liked_by_me)"
+                  :tone="catalog.previewMaterial.liked_by_me ? 'error' : 'neutral'"
+                  :loading="previewLikeBusy"
+                  :aria-label="`点赞 (${catalog.previewMaterial.like_count ?? 0})`"
+                  class="!px-2.5 !gap-1.5 tabular-nums"
+                  @click="handlePreviewToggleLike"
+                >
+                  {{ catalog.previewMaterial.like_count ?? 0 }}
+                </MButton>
+              </span>
+              <MTooltip :text="`点赞 (${catalog.previewMaterial.like_count ?? 0})`" placement="bottom" class="sm:hidden">
+                <MIconButton
+                  :variant="catalog.previewMaterial.liked_by_me ? 'tonal' : 'standard'"
+                  size="xs"
+                  :icon="catalog.previewMaterial.liked_by_me ? 'favorite' : 'favorite_border'"
+                  :filled="Boolean(catalog.previewMaterial.liked_by_me)"
+                  :tone="catalog.previewMaterial.liked_by_me ? 'error' : 'default'"
+                  :disabled="previewLikeBusy"
+                  :aria-label="`点赞 (${catalog.previewMaterial.like_count ?? 0})`"
+                  @click="handlePreviewToggleLike"
+                />
+              </MTooltip>
+
+              <span class="hidden sm:inline-flex">
+                <MButton
+                  :variant="catalog.previewMaterial.favorited_by_me ? 'tonal' : 'text'"
+                  size="s"
+                  :icon="catalog.previewMaterial.favorited_by_me ? 'bookmark' : 'bookmark_border'"
+                  :icon-filled="Boolean(catalog.previewMaterial.favorited_by_me)"
+                  :tone="catalog.previewMaterial.favorited_by_me ? 'favorite' : 'neutral'"
+                  :loading="previewFavoriteBusy"
+                  :aria-label="`收藏 (${catalog.previewMaterial.favorite_count ?? 0})`"
+                  class="!px-2.5 !gap-1.5 tabular-nums"
+                  @click="handlePreviewToggleFavorite"
+                >
+                  {{ catalog.previewMaterial.favorite_count ?? 0 }}
+                </MButton>
+              </span>
+              <MTooltip :text="`收藏 (${catalog.previewMaterial.favorite_count ?? 0})`" placement="bottom" class="sm:hidden">
+                <MIconButton
+                  :variant="catalog.previewMaterial.favorited_by_me ? 'tonal' : 'standard'"
+                  size="xs"
+                  :icon="catalog.previewMaterial.favorited_by_me ? 'bookmark' : 'bookmark_border'"
+                  :filled="Boolean(catalog.previewMaterial.favorited_by_me)"
+                  :tone="catalog.previewMaterial.favorited_by_me ? 'favorite' : 'default'"
+                  :disabled="previewFavoriteBusy"
+                  :aria-label="`收藏 (${catalog.previewMaterial.favorite_count ?? 0})`"
+                  @click="handlePreviewToggleFavorite"
+                />
+              </MTooltip>
+
+              <template v-if="!auth.user || auth.user.id !== catalog.previewMaterial.uploader_id">
+                <span class="hidden sm:inline-flex">
+                  <MButton
+                    variant="text"
+                    size="s"
+                    tone="error"
+                    icon="flag"
+                    class="!px-2.5 !gap-1.5"
+                    @click="handlePreviewReport"
+                  >
+                    举报
+                  </MButton>
+                </span>
+                <MTooltip text="举报资料" placement="bottom" class="sm:hidden">
+                  <MIconButton
+                    variant="standard"
+                    size="xs"
+                    tone="error"
+                    icon="flag"
+                    aria-label="举报资料"
+                    @click="handlePreviewReport"
+                  />
+                </MTooltip>
+              </template>
+
               <span class="hidden sm:inline-flex">
                 <MButton
                   variant="tonal"
@@ -1648,6 +1790,12 @@ onUnmounted(() => {
       :share-api-path="`/api/materials/${catalog.previewMaterial.id}/share`"
       @update:open="previewShareOpen = $event"
       @shared="catalog.previewMaterial.share_count = $event"
+    />
+
+    <ReportDialog
+      :material="previewReportingOpen ? catalog.previewMaterial : null"
+      @close="previewReportingOpen = false"
+      @submitted="snackbar.show('举报已提交，管理员将尽快核查处理')"
     />
 
     <PrivacyConsentDialog :open="auth.needsPrivacyConsent" />
