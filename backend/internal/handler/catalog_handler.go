@@ -120,6 +120,31 @@ func validateSharedMajorIDs(db *gorm.DB, rawIDs []uint) ([]uint, bool, error) {
 	return filtered, hasGeneral, nil
 }
 
+func validateMajorGradesMap(db *gorm.DB, raw map[uint]int) (map[uint]int, []uint, bool, error) {
+	if len(raw) == 0 {
+		return nil, nil, false, nil
+	}
+	ids := make([]uint, 0, len(raw))
+	for mid, g := range raw {
+		if mid == 0 {
+			return nil, nil, false, errors.New("共享专业 ID 无效")
+		}
+		if g < 0 || g > 4 {
+			return nil, nil, false, errors.New("年级必须为 0（通用）或 1~4（大一~大四）")
+		}
+		ids = append(ids, mid)
+	}
+	filteredIDs, hasGeneral, err := validateSharedMajorIDs(db, ids)
+	if err != nil {
+		return nil, nil, false, err
+	}
+	out := make(map[uint]int, len(filteredIDs))
+	for _, mid := range filteredIDs {
+		out[mid] = raw[mid]
+	}
+	return out, filteredIDs, hasGeneral, nil
+}
+
 // resolveVisibleCourseNamesForMajors returns normalized course names visible to any of majorIDs,
 // covering major-specific courses, GENERAL/global courses, explicit CourseMajor links,
 // and active materials uploaded directly to those majors or GENERAL.
@@ -190,10 +215,125 @@ func resolveVisibleCourseNamesForMajors(db *gorm.DB, majorIDs []uint) []string {
 	return out
 }
 
+type visibleCoursesAtGrade struct {
+	FixedGradeNames      []string
+	MultiGradeNames      []string
+	OverriddenOtherNames []string
+	NonMatchedNames      []string
+}
+
+// resolveVisibleCoursesForMajorsAndGrade returns normalized course names visible to any of majorIDs
+// at a specific academic grade (1~4), honoring per-major CourseMajor.Grade overrides.
+func resolveVisibleCoursesForMajorsAndGrade(db *gorm.DB, majorIDs []uint, grade int) visibleCoursesAtGrade {
+	var res visibleCoursesAtGrade
+	if db == nil || len(majorIDs) == 0 || grade <= 0 || grade > 4 {
+		return res
+	}
+	uniqMajors := dedupePositiveUintIDs(majorIDs)
+	if len(uniqMajors) == 0 {
+		return res
+	}
+	generalID := generalMajorIDFromDB(db)
+
+	courseMajorIDs := make([]uint, 0, len(uniqMajors)+1)
+	seenMajor := make(map[uint]bool, len(uniqMajors)+1)
+	for _, mid := range uniqMajors {
+		seenMajor[mid] = true
+		courseMajorIDs = append(courseMajorIDs, mid)
+	}
+	if generalID > 0 && !seenMajor[generalID] {
+		courseMajorIDs = append(courseMajorIDs, generalID)
+	}
+
+	linksByMajorCourse := make(map[uint]map[uint]int, len(uniqMajors))
+	linkedCourseSet := make(map[uint]bool)
+	if db.Migrator().HasTable(&model.CourseMajor{}) {
+		var links []model.CourseMajor
+		_ = db.Where("major_id IN ?", uniqMajors).Find(&links).Error
+		for _, link := range links {
+			byCourse := linksByMajorCourse[link.MajorID]
+			if byCourse == nil {
+				byCourse = make(map[uint]int)
+				linksByMajorCourse[link.MajorID] = byCourse
+			}
+			byCourse[link.CourseID] = link.Grade
+			linkedCourseSet[link.CourseID] = true
+		}
+	}
+	linkedCourseIDs := make([]uint, 0, len(linkedCourseSet))
+	for cid := range linkedCourseSet {
+		linkedCourseIDs = append(linkedCourseIDs, cid)
+	}
+
+	var courses []model.Course
+	courseQuery := db.Model(&model.Course{})
+	if len(linkedCourseIDs) > 0 {
+		courseQuery = courseQuery.Where("major_id IN ? OR major_id IS NULL OR share_scope = ? OR id IN ?", courseMajorIDs, model.CourseShareAll, linkedCourseIDs)
+	} else {
+		courseQuery = courseQuery.Where("major_id IN ? OR major_id IS NULL OR share_scope = ?", courseMajorIDs, model.CourseShareAll)
+	}
+	_ = courseQuery.Find(&courses).Error
+
+	fixedSet := make(map[string]bool)
+	multiSet := make(map[string]bool)
+	overriddenSet := make(map[string]bool)
+	allSeenSet := make(map[string]bool)
+
+	for _, c := range courses {
+		key := normalizeCourseName(c.Name)
+		if key == "" {
+			continue
+		}
+		allSeenSet[key] = true
+		for _, mid := range uniqMajors {
+			isPrimary := c.MajorID != nil && *c.MajorID == mid
+			isGeneralOrAll := c.ShareScope == model.CourseShareAll || c.MajorID == nil || (generalID > 0 && *c.MajorID == generalID)
+			linkGrade, hasLink := linksByMajorCourse[mid][c.ID]
+			if !isPrimary && !isGeneralOrAll && !hasLink {
+				continue
+			}
+			if hasLink && !isPrimary {
+				if linkGrade > 0 {
+					if linkGrade == grade {
+						fixedSet[key] = true
+					} else {
+						overriddenSet[key] = true
+					}
+				} else {
+					fixedSet[key] = true
+				}
+				continue
+			}
+			if c.Grade == grade {
+				fixedSet[key] = true
+			} else if c.Grade == 0 {
+				multiSet[key] = true
+			}
+		}
+	}
+
+	for key := range allSeenSet {
+		if fixedSet[key] {
+			res.FixedGradeNames = append(res.FixedGradeNames, key)
+			continue
+		}
+		if multiSet[key] {
+			res.MultiGradeNames = append(res.MultiGradeNames, key)
+			continue
+		}
+		res.NonMatchedNames = append(res.NonMatchedNames, key)
+		if overriddenSet[key] {
+			res.OverriddenOtherNames = append(res.OverriddenOtherNames, key)
+		}
+	}
+	return res
+}
+
 type courseMajorBrief struct {
 	ID      uint   `json:"id"`
 	Name    string `json:"name"`
 	College string `json:"college"`
+	Grade   int    `json:"grade,omitempty"`
 }
 
 type courseDTO struct {
@@ -206,6 +346,7 @@ type courseDTO struct {
 	ShareScope     string             `json:"share_scope"`
 	SharedMajorIDs []uint             `json:"shared_major_ids,omitempty"`
 	SharedMajors   []courseMajorBrief `json:"shared_majors,omitempty"`
+	MajorGrades    map[uint]int       `json:"major_grades,omitempty"`
 	MaterialCount  int64              `json:"material_count"`
 	IsCustom       bool               `json:"is_custom"`
 	CreatedBy      *uint              `json:"created_by,omitempty"`
@@ -213,15 +354,18 @@ type courseDTO struct {
 }
 
 type syncCourseSharingParams struct {
-	CourseID       *uint
-	CourseName     string
-	AnchorMajorID  *uint
-	Grade          int
-	ShareScope     string
-	SharedMajorIDs []uint
-	UserID         *uint
-	IsCustom       bool
-	BackfillMats   bool
+	CourseID         *uint
+	CourseName       string
+	AnchorMajorID    *uint
+	Grade            int
+	HasGrade         bool
+	ForceGradeUpdate bool
+	MajorGrades      map[uint]int
+	ShareScope       string
+	SharedMajorIDs   []uint
+	UserID           *uint
+	IsCustom         bool
+	BackfillMats     bool
 }
 
 // ensureAndSyncCourseSharingTx finds or creates a Course record and additively merges
@@ -279,7 +423,11 @@ func ensureAndSyncCourseSharingTx(tx *gorm.DB, params syncCourseSharingParams) (
 	if err != nil {
 		return nil, nil, err
 	}
-	if hasGeneralInList {
+	cleanMajorGrades, gradeMajorIDs, hasGeneralInGrades, err := validateMajorGradesMap(tx, params.MajorGrades)
+	if err != nil {
+		return nil, nil, err
+	}
+	if hasGeneralInList || hasGeneralInGrades {
 		reqScope = model.CourseShareAll
 	}
 	if params.AnchorMajorID != nil && generalID > 0 && *params.AnchorMajorID == generalID {
@@ -294,12 +442,18 @@ func ensureAndSyncCourseSharingTx(tx *gorm.DB, params syncCourseSharingParams) (
 		if initScope == "" {
 			initScope = model.CourseShareMajor
 		}
-		if initScope == model.CourseShareShared && len(sharedIDs) == 0 {
+		if initScope == model.CourseShareShared && len(sharedIDs) == 0 && len(gradeMajorIDs) == 0 {
 			initScope = model.CourseShareMajor
+		}
+		initGrade := params.Grade
+		if params.AnchorMajorID != nil && *params.AnchorMajorID > 0 {
+			if g, ok := cleanMajorGrades[*params.AnchorMajorID]; ok {
+				initGrade = g
+			}
 		}
 		course = model.Course{
 			MajorID:    params.AnchorMajorID,
-			Grade:      params.Grade,
+			Grade:      initGrade,
 			Name:       name,
 			ShareScope: initScope,
 			IsCustom:   params.IsCustom,
@@ -318,7 +472,9 @@ func ensureAndSyncCourseSharingTx(tx *gorm.DB, params syncCourseSharingParams) (
 		effectiveScope = model.CourseShareAll
 	}
 
-	targetMajorIDs := append([]uint{}, sharedIDs...)
+	targetMajorIDs := make([]uint, 0, len(sharedIDs)+len(gradeMajorIDs)+1)
+	targetMajorIDs = append(targetMajorIDs, sharedIDs...)
+	targetMajorIDs = append(targetMajorIDs, gradeMajorIDs...)
 	if params.AnchorMajorID != nil && *params.AnchorMajorID > 0 && (generalID == 0 || *params.AnchorMajorID != generalID) {
 		if course.MajorID == nil || *course.MajorID != *params.AnchorMajorID {
 			targetMajorIDs = append(targetMajorIDs, *params.AnchorMajorID)
@@ -330,23 +486,36 @@ func ensureAndSyncCourseSharingTx(tx *gorm.DB, params syncCourseSharingParams) (
 	if tx.Migrator().HasTable(&model.CourseMajor{}) && len(targetMajorIDs) > 0 {
 		var existingLinks []model.CourseMajor
 		_ = tx.Where("course_id = ?", course.ID).Find(&existingLinks).Error
+		existingByMajor := make(map[uint]model.CourseMajor, len(existingLinks))
 		existingSet := make(map[uint]bool, len(existingLinks)+1)
 		if course.MajorID != nil && *course.MajorID > 0 {
 			existingSet[*course.MajorID] = true
 		}
 		for _, link := range existingLinks {
 			existingSet[link.MajorID] = true
+			existingByMajor[link.MajorID] = link
 		}
 
 		for _, mid := range targetMajorIDs {
 			if course.MajorID != nil && *course.MajorID == mid {
 				continue
 			}
+			explicitGrade, hasExplicitMajorGrade := cleanMajorGrades[mid]
+			desiredGrade := 0
+			hasDesiredGrade := false
+			if hasExplicitMajorGrade {
+				desiredGrade = explicitGrade
+				hasDesiredGrade = true
+			} else if params.HasGrade {
+				desiredGrade = params.Grade
+				hasDesiredGrade = true
+			}
+
 			if !existingSet[mid] {
 				link := model.CourseMajor{
 					CourseID:  course.ID,
 					MajorID:   mid,
-					Grade:     0,
+					Grade:     desiredGrade,
 					CreatedBy: params.UserID,
 				}
 				if err := tx.Clauses(clause.OnConflict{
@@ -357,6 +526,18 @@ func ensureAndSyncCourseSharingTx(tx *gorm.DB, params syncCourseSharingParams) (
 				}
 				addedMajorIDs = append(addedMajorIDs, mid)
 				existingSet[mid] = true
+			} else if prev, ok := existingByMajor[mid]; ok && hasDesiredGrade {
+				shouldUpdate := false
+				if hasExplicitMajorGrade || params.ForceGradeUpdate {
+					shouldUpdate = prev.Grade != desiredGrade
+				} else if desiredGrade > 0 && prev.Grade == 0 {
+					shouldUpdate = true
+				}
+				if shouldUpdate {
+					if err := tx.Model(&model.CourseMajor{}).Where("id = ?", prev.ID).Update("grade", desiredGrade).Error; err != nil {
+						return nil, nil, err
+					}
+				}
 			}
 		}
 
@@ -386,6 +567,10 @@ func ensureAndSyncCourseSharingTx(tx *gorm.DB, params syncCourseSharingParams) (
 }
 
 func hydrateCourseDTOs(db *gorm.DB, courses []model.Course, majorMap map[uint]model.Major, generalID uint) []courseDTO {
+	return hydrateCourseDTOsWithHint(db, courses, majorMap, generalID, 0)
+}
+
+func hydrateCourseDTOsWithHint(db *gorm.DB, courses []model.Course, majorMap map[uint]model.Major, generalID uint, hintMajorID uint) []courseDTO {
 	if len(courses) == 0 {
 		return []courseDTO{}
 	}
@@ -404,13 +589,17 @@ func hydrateCourseDTOs(db *gorm.DB, courses []model.Course, majorMap map[uint]mo
 		hasAll      bool
 		hasShared   bool
 		majorSet    map[uint]bool
+		majorGrades map[uint]int
 		matCount    int64
 	}
 	aggMap := make(map[string]*shareAgg, len(normNames))
 	ensureAgg := func(key string) *shareAgg {
 		a, ok := aggMap[key]
 		if !ok {
-			a = &shareAgg{majorSet: make(map[uint]bool)}
+			a = &shareAgg{
+				majorSet:    make(map[uint]bool),
+				majorGrades: make(map[uint]int),
+			}
 			aggMap[key] = a
 		}
 		return a
@@ -445,7 +634,7 @@ func hydrateCourseDTOs(db *gorm.DB, courses []model.Course, majorMap map[uint]mo
 
 		if len(allCourseIDs) > 0 && db.Migrator().HasTable(&model.CourseMajor{}) {
 			var links []model.CourseMajor
-			_ = db.Where("course_id IN ?", allCourseIDs).Find(&links).Error
+			_ = db.Where("course_id IN ?", allCourseIDs).Order("id ASC").Find(&links).Error
 			for _, link := range links {
 				key, ok := courseIDToKey[link.CourseID]
 				if !ok {
@@ -457,6 +646,11 @@ func hydrateCourseDTOs(db *gorm.DB, courses []model.Course, majorMap map[uint]mo
 				} else if link.MajorID > 0 {
 					a.majorSet[link.MajorID] = true
 					a.hasShared = true
+					if link.Grade > 0 {
+						if _, exists := a.majorGrades[link.MajorID]; !exists || link.CourseID == a.canonicalID {
+							a.majorGrades[link.MajorID] = link.Grade
+						}
+					}
 				}
 			}
 		}
@@ -528,22 +722,41 @@ func hydrateCourseDTOs(db *gorm.DB, courses []model.Course, majorMap map[uint]mo
 		sharedMajors := make([]courseMajorBrief, 0, len(sharedIDs))
 		for _, mid := range sharedIDs {
 			if m, ok := majorMap[mid]; ok {
-				sharedMajors = append(sharedMajors, courseMajorBrief{
+				brief := courseMajorBrief{
 					ID:      m.ID,
 					Name:    m.Name,
 					College: m.College,
-				})
+				}
+				if a != nil && a.majorGrades[mid] > 0 {
+					brief.Grade = a.majorGrades[mid]
+				}
+				sharedMajors = append(sharedMajors, brief)
+			}
+		}
+
+		effectiveGrade := course.Grade
+		if hintMajorID > 0 && a != nil && (course.MajorID == nil || *course.MajorID != hintMajorID) {
+			if ov := a.majorGrades[hintMajorID]; ov > 0 {
+				effectiveGrade = ov
+			}
+		}
+		var majorGradesCopy map[uint]int
+		if a != nil && len(a.majorGrades) > 0 {
+			majorGradesCopy = make(map[uint]int, len(a.majorGrades))
+			for mid, g := range a.majorGrades {
+				majorGradesCopy[mid] = g
 			}
 		}
 
 		dto := courseDTO{
 			ID:             dtoID,
 			MajorID:        course.MajorID,
-			Grade:          course.Grade,
+			Grade:          effectiveGrade,
 			Name:           course.Name,
 			ShareScope:     scope,
 			SharedMajorIDs: sharedIDs,
 			SharedMajors:   sharedMajors,
+			MajorGrades:    majorGradesCopy,
 			MaterialCount:  matCount,
 			IsCustom:       course.IsCustom,
 			CreatedBy:      course.CreatedBy,
@@ -647,50 +860,107 @@ func (h *CatalogHandler) ListCourses(c *gin.Context) {
 	linkedSet := make(map[uint]bool)
 	linkedIDs := make([]uint, 0)
 	gradeLinkedIDs := make([]uint, 0)
+	excludedGradeLinkedIDs := make([]uint, 0)
+	linkGradeByCourseID := make(map[uint]int)
 	if hintMajorID > 0 && h.db != nil && h.db.Migrator().HasTable(&model.CourseMajor{}) {
 		var links []model.CourseMajor
 		_ = h.db.Where("major_id = ?", hintMajorID).Find(&links).Error
 		for _, link := range links {
 			linkedSet[link.CourseID] = true
 			linkedIDs = append(linkedIDs, link.CourseID)
-			if hintGrade > 0 && (link.Grade == 0 || link.Grade == hintGrade) {
-				gradeLinkedIDs = append(gradeLinkedIDs, link.CourseID)
+			linkGradeByCourseID[link.CourseID] = link.Grade
+			if hintGrade > 0 {
+				if link.Grade == 0 || link.Grade == hintGrade {
+					gradeLinkedIDs = append(gradeLinkedIDs, link.CourseID)
+				} else {
+					excludedGradeLinkedIDs = append(excludedGradeLinkedIDs, link.CourseID)
+				}
 			}
 		}
 	}
 
 	var courses []model.Course
-	if !onlyMaterials {
-		query := h.db.Model(&model.Course{})
-		if scope != "all" {
-			if hintMajorID > 0 {
-				switch {
-				case generalID > 0 && len(linkedIDs) > 0:
-					query = query.Where("(major_id = ? OR major_id = ? OR major_id IS NULL OR share_scope = ? OR id IN ?)", hintMajorID, generalID, model.CourseShareAll, linkedIDs)
-				case generalID > 0:
-					query = query.Where("(major_id = ? OR major_id = ? OR major_id IS NULL OR share_scope = ?)", hintMajorID, generalID, model.CourseShareAll)
-				case len(linkedIDs) > 0:
-					query = query.Where("(major_id = ? OR major_id IS NULL OR share_scope = ? OR id IN ?)", hintMajorID, model.CourseShareAll, linkedIDs)
-				default:
-					query = query.Where("(major_id = ? OR major_id IS NULL OR share_scope = ?)", hintMajorID, model.CourseShareAll)
-				}
+	query := h.db.Model(&model.Course{})
+	if scope != "all" {
+		if hintMajorID > 0 {
+			switch {
+			case generalID > 0 && len(linkedIDs) > 0:
+				query = query.Where("(major_id = ? OR major_id = ? OR major_id IS NULL OR share_scope = ? OR id IN ?)", hintMajorID, generalID, model.CourseShareAll, linkedIDs)
+			case generalID > 0:
+				query = query.Where("(major_id = ? OR major_id = ? OR major_id IS NULL OR share_scope = ?)", hintMajorID, generalID, model.CourseShareAll)
+			case len(linkedIDs) > 0:
+				query = query.Where("(major_id = ? OR major_id IS NULL OR share_scope = ? OR id IN ?)", hintMajorID, model.CourseShareAll, linkedIDs)
+			default:
+				query = query.Where("(major_id = ? OR major_id IS NULL OR share_scope = ?)", hintMajorID, model.CourseShareAll)
 			}
-			if hintGrade > 0 {
-				if len(gradeLinkedIDs) > 0 {
-					query = query.Where("(grade = ? OR grade = 0 OR id IN ?)", hintGrade, gradeLinkedIDs)
+		}
+		if hintGrade > 0 {
+			if len(gradeLinkedIDs) > 0 {
+				query = query.Where("(grade = ? OR grade = 0 OR id IN ?)", hintGrade, gradeLinkedIDs)
+			} else {
+				query = query.Where("grade = ? OR grade = 0", hintGrade)
+			}
+			if len(excludedGradeLinkedIDs) > 0 {
+				if hintMajorID > 0 {
+					query = query.Where("(id NOT IN ? OR major_id = ?)", excludedGradeLinkedIDs, hintMajorID)
 				} else {
-					query = query.Where("grade = ? OR grade = 0", hintGrade)
+					query = query.Where("id NOT IN ?", excludedGradeLinkedIDs)
 				}
 			}
 		}
-		if q != "" {
-			query = query.Where("LOWER(name) LIKE LOWER(?)", "%"+escapeLike(q)+"%")
+	}
+	if q != "" {
+		query = query.Where("LOWER(name) LIKE LOWER(?)", "%"+escapeLike(q)+"%")
+	}
+
+	if err := query.Order("is_custom ASC, name ASC, id ASC").Limit(400).Find(&courses).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "获取课程列表失败"})
+		return
+	}
+
+	if onlyMaterials && len(courses) > 0 {
+		var matGradeRows []struct {
+			NormName string
+			Grade    int
+		}
+		_ = h.db.Model(&model.Material{}).
+			Select("LOWER(TRIM(course_name)) AS norm_name, grade").
+			Where("status = ? AND course_name != ''", model.MaterialStatusActive).
+			Group("LOWER(TRIM(course_name)), grade").
+			Scan(&matGradeRows).Error
+		activeCourseSet := make(map[string]bool, len(matGradeRows))
+		activeCourseGrades := make(map[string]map[int]bool, len(matGradeRows))
+		for _, r := range matGradeRows {
+			if r.NormName == "" {
+				continue
+			}
+			activeCourseSet[r.NormName] = true
+			if activeCourseGrades[r.NormName] == nil {
+				activeCourseGrades[r.NormName] = make(map[int]bool)
+			}
+			activeCourseGrades[r.NormName][r.Grade] = true
 		}
 
-		if err := query.Order("is_custom ASC, name ASC, id ASC").Limit(400).Find(&courses).Error; err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "获取课程列表失败"})
-			return
+		filteredCourses := make([]model.Course, 0, len(courses))
+		for _, course := range courses {
+			key := normalizeCourseName(course.Name)
+			if key == "" || !activeCourseSet[key] {
+				continue
+			}
+			if scope != "all" && hintGrade > 0 && course.Grade == 0 {
+				linkGrade, hasLink := linkGradeByCourseID[course.ID]
+				isPrimary := hintMajorID > 0 && course.MajorID != nil && *course.MajorID == hintMajorID
+				matchedByLink := hasLink && !isPrimary && (linkGrade == 0 || linkGrade == hintGrade)
+				if !matchedByLink {
+					grades := activeCourseGrades[key]
+					if !grades[hintGrade] && !grades[0] {
+						continue
+					}
+				}
+			}
+			filteredCourses = append(filteredCourses, course)
 		}
+		courses = filteredCourses
 	}
 
 	var majors []model.Major
@@ -709,7 +979,13 @@ func (h *CatalogHandler) ListCourses(c *gin.Context) {
 		} else if course.ShareScope == model.CourseShareAll || course.MajorID == nil || (generalID > 0 && *course.MajorID == generalID) {
 			score += 50
 		}
-		if hintGrade >= 0 && (course.Grade == hintGrade || course.Grade == 0) {
+		effectiveGrade := course.Grade
+		if hintMajorID > 0 && (course.MajorID == nil || *course.MajorID != hintMajorID) {
+			if lg, ok := linkGradeByCourseID[course.ID]; ok && lg > 0 {
+				effectiveGrade = lg
+			}
+		}
+		if hintGrade >= 0 && (effectiveGrade == hintGrade || effectiveGrade == 0) {
 			score += 20
 		}
 		if !course.IsCustom {
@@ -733,6 +1009,17 @@ func (h *CatalogHandler) ListCourses(c *gin.Context) {
 	// Include course names from actual active materials so real user-uploaded courses
 	// appear cleanly even without preset/seeded course rows.
 	if includeMaterials {
+		var overriddenSet map[string]bool
+		if scope != "all" && hintMajorID > 0 && hintGrade > 0 {
+			vis := resolveVisibleCoursesForMajorsAndGrade(h.db, []uint{hintMajorID}, hintGrade)
+			if len(vis.OverriddenOtherNames) > 0 {
+				overriddenSet = make(map[string]bool, len(vis.OverriddenOtherNames))
+				for _, n := range vis.OverriddenOtherNames {
+					overriddenSet[n] = true
+				}
+			}
+		}
+
 		var matCourses []struct {
 			MajorID    uint
 			CourseName string
@@ -740,17 +1027,25 @@ func (h *CatalogHandler) ListCourses(c *gin.Context) {
 		}
 		matQuery := h.db.Model(&model.Material{}).
 			Select("major_id, course_name, MIN(grade) AS grade").
-			Where("status = ?", model.MaterialStatusActive)
+			Where("status = ? AND course_name != ''", model.MaterialStatusActive)
 		if scope != "all" && hintMajorID > 0 {
-			normShared := resolveVisibleCourseNamesForMajors(h.db, []uint{hintMajorID})
-			if generalID > 0 && len(normShared) > 0 {
-				matQuery = matQuery.Where("(major_id = ? OR major_id = ? OR LOWER(TRIM(course_name)) IN ?)", hintMajorID, generalID, normShared)
-			} else if generalID > 0 {
-				matQuery = matQuery.Where("(major_id = ? OR major_id = ?)", hintMajorID, generalID)
-			} else if len(normShared) > 0 {
-				matQuery = matQuery.Where("(major_id = ? OR LOWER(TRIM(course_name)) IN ?)", hintMajorID, normShared)
+			if hintGrade > 0 {
+				if generalID > 0 {
+					matQuery = matQuery.Where("(major_id = ? OR major_id = ?)", hintMajorID, generalID)
+				} else {
+					matQuery = matQuery.Where("major_id = ?", hintMajorID)
+				}
 			} else {
-				matQuery = matQuery.Where("major_id = ?", hintMajorID)
+				normShared := resolveVisibleCourseNamesForMajors(h.db, []uint{hintMajorID})
+				if generalID > 0 && len(normShared) > 0 {
+					matQuery = matQuery.Where("(major_id = ? OR major_id = ? OR LOWER(TRIM(course_name)) IN ?)", hintMajorID, generalID, normShared)
+				} else if generalID > 0 {
+					matQuery = matQuery.Where("(major_id = ? OR major_id = ?)", hintMajorID, generalID)
+				} else if len(normShared) > 0 {
+					matQuery = matQuery.Where("(major_id = ? OR LOWER(TRIM(course_name)) IN ?)", hintMajorID, normShared)
+				} else {
+					matQuery = matQuery.Where("major_id = ?", hintMajorID)
+				}
 			}
 		}
 		if scope != "all" && hintGrade > 0 {
@@ -766,6 +1061,9 @@ func (h *CatalogHandler) ListCourses(c *gin.Context) {
 			if key == "" {
 				continue
 			}
+			if overriddenSet[key] && (hintMajorID == 0 || mc.MajorID != hintMajorID) {
+				continue
+			}
 			mid := mc.MajorID
 			cand := model.Course{
 				MajorID:  &mid,
@@ -773,7 +1071,7 @@ func (h *CatalogHandler) ListCourses(c *gin.Context) {
 				Name:     trimmed,
 				IsCustom: true,
 			}
-			if prev, exists := byNormName[key]; !exists || (onlyMaterials && coursePriority(cand) > coursePriority(prev)) {
+			if prev, exists := byNormName[key]; !exists || (onlyMaterials && prev.ID == 0 && coursePriority(cand) > coursePriority(prev)) {
 				byNormName[key] = cand
 			}
 		}
@@ -800,7 +1098,11 @@ func (h *CatalogHandler) ListCourses(c *gin.Context) {
 		deduped = deduped[:200]
 	}
 
-	items := hydrateCourseDTOs(h.db, deduped, majorMap, generalID)
+	hintMajorForDTO := uint(0)
+	if scope != "all" || hintMajorID > 0 {
+		hintMajorForDTO = hintMajorID
+	}
+	items := hydrateCourseDTOsWithHint(h.db, deduped, majorMap, generalID, hintMajorForDTO)
 	c.JSON(http.StatusOK, gin.H{"items": items})
 }
 
@@ -856,6 +1158,7 @@ func (h *CatalogHandler) CreateCourse(c *gin.Context) {
 			CourseName:     name,
 			AnchorMajorID:  req.MajorID,
 			Grade:          req.Grade,
+			HasGrade:       req.Grade > 0,
 			ShareScope:     shareScope,
 			SharedMajorIDs: req.SharedMajorIDs,
 			UserID:         uid,
@@ -878,7 +1181,11 @@ func (h *CatalogHandler) CreateCourse(c *gin.Context) {
 	for _, m := range majors {
 		majorMap[m.ID] = m
 	}
-	dtos := hydrateCourseDTOs(h.db, []model.Course{*synced}, majorMap, h.generalMajorID())
+	hintMID := uint(0)
+	if req.MajorID != nil {
+		hintMID = *req.MajorID
+	}
+	dtos := hydrateCourseDTOsWithHint(h.db, []model.Course{*synced}, majorMap, h.generalMajorID(), hintMID)
 	status := http.StatusCreated
 	if existed {
 		status = http.StatusOK
@@ -887,12 +1194,13 @@ func (h *CatalogHandler) CreateCourse(c *gin.Context) {
 }
 
 type linkCourseMajorsReq struct {
-	CourseID       *uint  `json:"course_id"`
-	CourseName     string `json:"course_name"`
-	AnchorMajorID  *uint  `json:"anchor_major_id"`
-	Grade          *int   `json:"grade"`
-	ShareScope     string `json:"share_scope"`
-	SharedMajorIDs []uint `json:"shared_major_ids"`
+	CourseID       *uint        `json:"course_id"`
+	CourseName     string       `json:"course_name"`
+	AnchorMajorID  *uint        `json:"anchor_major_id"`
+	Grade          *int         `json:"grade"`
+	MajorGrades    map[uint]int `json:"major_grades"`
+	ShareScope     string       `json:"share_scope"`
+	SharedMajorIDs []uint       `json:"shared_major_ids"`
 }
 
 func (h *CatalogHandler) LinkCourseMajors(c *gin.Context) {
@@ -915,7 +1223,17 @@ func (h *CatalogHandler) LinkCourseMajors(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "年级参数无效"})
 		return
 	}
-	if shareScope != model.CourseShareAll && len(dedupePositiveUintIDs(req.SharedMajorIDs)) == 0 {
+	for mid, g := range req.MajorGrades {
+		if mid == 0 {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "共享专业 ID 无效"})
+			return
+		}
+		if g < 0 || g > 4 {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "年级参数无效"})
+			return
+		}
+	}
+	if shareScope != model.CourseShareAll && len(dedupePositiveUintIDs(req.SharedMajorIDs)) == 0 && len(req.MajorGrades) == 0 {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "请至少选择一个需要关联的专业，或设为全校通用"})
 		return
 	}
@@ -942,8 +1260,12 @@ func (h *CatalogHandler) LinkCourseMajors(c *gin.Context) {
 
 	var anchorMajorID *uint
 	gradeVal := 0
+	hasGrade := false
+	forceGradeUpdate := false
 	if req.Grade != nil {
 		gradeVal = *req.Grade
+		hasGrade = true
+		forceGradeUpdate = true
 	}
 	if !hasCourse {
 		var mat model.Material
@@ -951,8 +1273,9 @@ func (h *CatalogHandler) LinkCourseMajors(c *gin.Context) {
 			Order("created_at ASC").First(&mat).Error
 		if err == nil {
 			anchorMajorID = mat.MajorID
-			if req.Grade == nil {
+			if req.Grade == nil && mat.Grade > 0 {
 				gradeVal = mat.Grade
+				hasGrade = true
 			}
 			courseName = strings.TrimSpace(mat.CourseName)
 		} else if req.AnchorMajorID != nil && *req.AnchorMajorID > 0 {
@@ -966,9 +1289,16 @@ func (h *CatalogHandler) LinkCourseMajors(c *gin.Context) {
 			c.JSON(http.StatusNotFound, gin.H{"error": "未找到对应的已有课程"})
 			return
 		}
+	} else if req.AnchorMajorID != nil && *req.AnchorMajorID > 0 {
+		var m model.Major
+		if err := h.db.First(&m, *req.AnchorMajorID).Error; err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "所选专业不存在"})
+			return
+		}
+		anchorMajorID = req.AnchorMajorID
 	}
 
-	if shareScope == "" && len(req.SharedMajorIDs) > 0 {
+	if shareScope == "" && (len(req.SharedMajorIDs) > 0 || len(req.MajorGrades) > 0) {
 		shareScope = model.CourseShareShared
 	}
 
@@ -986,15 +1316,18 @@ func (h *CatalogHandler) LinkCourseMajors(c *gin.Context) {
 			cid = &existingCourse.ID
 		}
 		cRow, added, err := ensureAndSyncCourseSharingTx(tx, syncCourseSharingParams{
-			CourseID:       cid,
-			CourseName:     courseName,
-			AnchorMajorID:  anchorMajorID,
-			Grade:          gradeVal,
-			ShareScope:     shareScope,
-			SharedMajorIDs: req.SharedMajorIDs,
-			UserID:         uid,
-			IsCustom:       true,
-			BackfillMats:   true,
+			CourseID:         cid,
+			CourseName:       courseName,
+			AnchorMajorID:    anchorMajorID,
+			Grade:            gradeVal,
+			HasGrade:         hasGrade,
+			ForceGradeUpdate: forceGradeUpdate,
+			MajorGrades:      req.MajorGrades,
+			ShareScope:       shareScope,
+			SharedMajorIDs:   req.SharedMajorIDs,
+			UserID:           uid,
+			IsCustom:         true,
+			BackfillMats:     true,
 		})
 		if err != nil {
 			return err
@@ -1013,12 +1346,25 @@ func (h *CatalogHandler) LinkCourseMajors(c *gin.Context) {
 	for _, m := range majors {
 		majorMap[m.ID] = m
 	}
-	dtos := hydrateCourseDTOs(h.db, []model.Course{*synced}, majorMap, h.generalMajorID())
+	hintMID := uint(0)
+	if len(req.SharedMajorIDs) == 1 {
+		hintMID = req.SharedMajorIDs[0]
+	} else if anchorMajorID != nil && *anchorMajorID > 0 {
+		hintMID = *anchorMajorID
+	}
+	dtos := hydrateCourseDTOsWithHint(h.db, []model.Course{*synced}, majorMap, h.generalMajorID(), hintMID)
 	msg := "已关联课程到目标专业目录"
 	if synced.ShareScope == model.CourseShareAll {
 		msg = "已将课程设为全校通用，全部专业目录均可查看"
+		if len(addedMajorIDs) > 0 || req.Grade != nil || len(req.MajorGrades) > 0 {
+			msg = "已更新课程目录与专业年级设置"
+		}
 	} else if len(addedMajorIDs) == 0 {
-		msg = "目标专业已在共享目录中"
+		if req.Grade != nil || len(req.MajorGrades) > 0 {
+			msg = "已更新目标专业的课程年级设置"
+		} else {
+			msg = "目标专业已在共享目录中"
+		}
 	}
 	c.JSON(http.StatusOK, gin.H{
 		"message":         msg,

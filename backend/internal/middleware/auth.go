@@ -40,6 +40,11 @@ func AuthRequired(db *gorm.DB, jwtSecret string) gin.HandlerFunc {
 // OptionalAuth parses a Bearer JWT if present and sets currentUser without aborting guests.
 func OptionalAuth(db *gorm.DB, jwtSecret string) gin.HandlerFunc {
 	return func(c *gin.Context) {
+		if u := PreAuthenticatedAgentUser(c.Request.Context()); u != nil {
+			c.Set(ContextUserKey, u)
+			c.Next()
+			return
+		}
 		header := c.GetHeader("Authorization")
 		if strings.HasPrefix(header, "Bearer ") && db != nil {
 			tokenStr := strings.TrimSpace(strings.TrimPrefix(header, "Bearer "))

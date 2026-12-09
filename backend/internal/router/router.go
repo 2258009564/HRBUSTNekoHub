@@ -3,6 +3,7 @@ package router
 import (
 	"hrbust-nekohub/internal/config"
 	"hrbust-nekohub/internal/handler"
+	"hrbust-nekohub/internal/mcp"
 	"hrbust-nekohub/internal/middleware"
 	"hrbust-nekohub/internal/moderation"
 	"hrbust-nekohub/internal/pkg/mailer"
@@ -58,7 +59,11 @@ func New(db *gorm.DB, cfg *config.Config, m *mailer.Mailer, pool *s3util.Pool) *
 	api := r.Group("/api")
 	{
 		api.GET("/health", func(c *gin.Context) {
-			c.JSON(http.StatusOK, gin.H{"status": "ok", "service": "hrbust-nekohub"})
+			c.JSON(http.StatusOK, gin.H{
+				"status":      "ok",
+				"service":     "hrbust-nekohub",
+				"mcp_enabled": cfg.MCPEnabled,
+			})
 		})
 
 		// Public catalog (guests can browse directory & comments, no download links exposed)
@@ -112,6 +117,9 @@ func New(db *gorm.DB, cfg *config.Config, m *mailer.Mailer, pool *s3util.Pool) *
 			authed.POST("/auth/privacy/agree", authH.AgreePrivacy)
 			authed.GET("/auth/agent-upload-key", agentKeyH.Status)
 			authed.DELETE("/auth/agent-upload-key", agentKeyH.Revoke)
+			authed.GET("/auth/agent-key", agentKeyH.Status)
+			authed.POST("/auth/agent-key", agentKeyH.Issue)
+			authed.DELETE("/auth/agent-key", agentKeyH.Revoke)
 			authed.PATCH("/auth/profile", authH.UpdateProfile)
 			authed.PATCH("/auth/space-privacy", authH.UpdateSpacePrivacy)
 			authed.POST("/auth/password/change", authH.ChangePassword)
@@ -135,6 +143,7 @@ func New(db *gorm.DB, cfg *config.Config, m *mailer.Mailer, pool *s3util.Pool) *
 			authed.DELETE("/my/collections/:id", colH.Delete)
 			authed.POST("/my/collections/:id/items", colH.AddItems)
 			authed.POST("/my/collections/:id/items/remove", colH.RemoveItems)
+			authed.PATCH("/materials/:id", matH.Update)
 			authed.DELETE("/materials/:id", matH.DeleteMine)
 			authed.PATCH("/materials/:id/outdated", matH.SetOutdated)
 			authed.GET("/materials/:id/outdated-feedbacks", matH.ListOutdatedFeedbacks)
@@ -223,19 +232,78 @@ func New(db *gorm.DB, cfg *config.Config, m *mailer.Mailer, pool *s3util.Pool) *
 			}
 		}
 
-		agent := api.Group("/agent/uploads")
-		agent.Use(middleware.AgentUploadAuth(db), middleware.VerifiedAndNotBanned())
-		{
-			agent.GET("/limits", func(c *gin.Context) {
-				c.JSON(http.StatusOK, gin.H{"max_file_size_bytes": cfg.MaxUploadSizeBytes})
-			})
-			agent.GET("/collections", colH.ListPublicMajorCollections)
-			agent.POST("/collections", colH.CreatePublicMajorCollection)
-			agent.POST("/check-duplicate", matH.CheckDuplicate)
-			agent.POST("/presign", matH.PresignAgentUpload)
-			agent.POST("/:id/confirm", matH.ConfirmAgentUpload)
-		}
+		registerAgentRoutes(api, db, cfg, agentKeyH, matH, colH)
+
+		mcpDispatcher := newMCPDispatcher(db, cfg, agentKeyH, catalogH, matH, colH, cmtH, dynH)
+		mcpServer := mcp.NewServer(db, cfg, mcpDispatcher)
+		api.POST("/mcp", mcpServer.HandlePost)
+		api.GET("/mcp", mcpServer.HandleGet)
+		api.DELETE("/mcp", mcpServer.HandleDelete)
 	}
 
 	return r
+}
+
+func registerAgentRoutes(
+	api *gin.RouterGroup,
+	db *gorm.DB,
+	cfg *config.Config,
+	agentKeyH *handler.AgentUploadKeyHandler,
+	matH *handler.MaterialHandler,
+	colH *handler.CollectionHandler,
+) {
+	agentBasic := api.Group("/agent")
+	agentBasic.Use(middleware.AgentUploadAuth(db))
+	{
+		agentBasic.GET("/me", agentKeyH.Me)
+		agentBasic.POST("/materials/:id/download", matH.Download)
+		agentBasic.POST("/materials/:id/preview", matH.Preview)
+	}
+
+	agent := api.Group("/agent/uploads")
+	agent.Use(middleware.AgentUploadAuth(db), middleware.VerifiedAndNotBanned())
+	{
+		agent.GET("/limits", func(c *gin.Context) {
+			c.JSON(http.StatusOK, gin.H{"max_file_size_bytes": cfg.MaxUploadSizeBytes})
+		})
+		agent.GET("/mine", matH.ListMine)
+		agent.GET("/collections", colH.ListPublicMajorCollections)
+		agent.POST("/collections", colH.CreatePublicMajorCollection)
+		agent.POST("/check-duplicate", matH.CheckDuplicate)
+		agent.POST("/presign", matH.PresignAgentUpload)
+		agent.POST("/:id/confirm", matH.ConfirmAgentUpload)
+		agent.PATCH("/:id", matH.UpdateAgentUpload)
+		agent.DELETE("/:id", matH.DeleteAgentUpload)
+	}
+}
+
+func newMCPDispatcher(
+	db *gorm.DB,
+	cfg *config.Config,
+	agentKeyH *handler.AgentUploadKeyHandler,
+	catalogH *handler.CatalogHandler,
+	matH *handler.MaterialHandler,
+	colH *handler.CollectionHandler,
+	cmtH *handler.CommentHandler,
+	dynH *handler.DynamicHandler,
+) *gin.Engine {
+	d := gin.New()
+	d.Use(gin.Recovery())
+	api := d.Group("/api")
+	api.GET("/majors", catalogH.ListMajors)
+	api.GET("/courses", catalogH.ListCourses)
+	api.GET("/major-collections", colH.ListPublicMajorCollections)
+
+	publicWithUser := api.Group("")
+	publicWithUser.Use(middleware.OptionalAuth(db, cfg.JWTSecret))
+	{
+		publicWithUser.GET("/materials", matH.List)
+		publicWithUser.GET("/materials/:id", matH.Get)
+		publicWithUser.GET("/materials/:id/comments", cmtH.ListByMaterial)
+		publicWithUser.GET("/collections/:id", colH.GetPublic)
+		publicWithUser.GET("/dynamics", dynH.List)
+	}
+
+	registerAgentRoutes(api, db, cfg, agentKeyH, matH, colH)
+	return d
 }

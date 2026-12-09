@@ -9,17 +9,19 @@ import {
   MEmptyState,
   MIcon,
   MLoadingIndicator,
+  MSegmentedButton,
   MTag,
   useDebouncedFn,
   useSnackbar,
 } from '../m3'
 import { useAuthStore } from '../stores/auth'
 import type { Course, Major } from '../types'
-import { formatCourseShareLabel, isCourseVisibleToMajor } from '../utils/catalog'
+import { ACADEMIC_GRADES, formatCourseShareLabel, isCourseVisibleToMajor } from '../utils/catalog'
 
 const props = defineProps<{
   open: boolean
   targetMajor: Major | null
+  defaultGrade?: number | null
 }>()
 
 const emit = defineEmits<{
@@ -36,6 +38,12 @@ const loading = ref(false)
 const courses = ref<Course[]>([])
 const linkingKey = ref('')
 const loadError = ref('')
+const targetGrade = ref<number>(0)
+
+const targetGradeOptions = [
+  { value: 0, label: '跟随默认/通用' },
+  ...ACADEMIC_GRADES,
+]
 
 async function loadAllCourses() {
   if (!props.open) return
@@ -66,6 +74,7 @@ watch(
   (open) => {
     if (!open) return
     search.value = ''
+    targetGrade.value = props.defaultGrade && props.defaultGrade >= 1 && props.defaultGrade <= 4 ? props.defaultGrade : 0
     loadAllCourses()
   },
 )
@@ -108,6 +117,7 @@ async function linkCourse(course: Course) {
       body: JSON.stringify({
         course_id: course.id > 0 ? course.id : undefined,
         course_name: course.name,
+        grade: targetGrade.value,
         share_scope: 'shared',
         shared_major_ids: [props.targetMajor.id],
       }),
@@ -134,6 +144,18 @@ async function linkCourse(course: Course) {
       <MBanner tone="info">
         如果其他专业的同学已经上传了同修课程的资料，无需重复上传文件——在此直接关联到「{{ targetMajor?.name ?? '当前专业' }}」目录，即可同步看到该课程的全部历史与后续资料。
       </MBanner>
+
+      <div class="space-y-1.5">
+        <span class="block typescale-label-md text-on-surface-variant">
+          该课程在「{{ targetMajor?.name ?? '本专业' }}」的开课年级（用于区分跨专业不同学期）
+        </span>
+        <MSegmentedButton
+          v-model="targetGrade"
+          :items="targetGradeOptions"
+          density="compact"
+          aria-label="选择课程在本专业的适用年级"
+        />
+      </div>
 
       <MBanner v-if="auth.isLoggedIn && !auth.canUpload" tone="warning">
         <div class="flex flex-wrap items-center justify-between gap-2">

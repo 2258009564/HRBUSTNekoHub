@@ -5,6 +5,7 @@ import { apiRequest, resolveApiUrl } from '../api/client'
 import CourseSharingDialog from '../components/CourseSharingDialog.vue'
 import DeleteMaterialDialog from '../components/DeleteMaterialDialog.vue'
 import DynamicCard from '../components/DynamicCard.vue'
+import EditMaterialDialog from '../components/EditMaterialDialog.vue'
 import OutdatedDialog from '../components/OutdatedDialog.vue'
 import ShareDialog from '../components/ShareDialog.vue'
 import {
@@ -83,6 +84,7 @@ const loading = ref(false)
 const loadError = ref('')
 const downloadingId = ref<number | null>(null)
 const deleteTarget = ref<Material | null>(null)
+const editTarget = ref<Material | null>(null)
 const outdatedTarget = ref<Material | null>(null)
 const deletingDynamicId = ref<number | null>(null)
 const deletingDynamicBusy = ref(false)
@@ -377,6 +379,14 @@ function handleOutdatedUpdated(payload: Partial<Material> & { id: number }) {
   if (catalog.previewMaterial?.id === payload.id) {
     catalog.previewMaterial = { ...catalog.previewMaterial, ...payload }
   }
+}
+
+function onMaterialEdited(updated: Material) {
+  myMaterials.value = myMaterials.value.map((m) => (m.id === updated.id ? updated : m))
+  if (catalog.previewMaterial?.id === updated.id) {
+    catalog.previewMaterial = updated
+  }
+  loadSpaceData()
 }
 
 function onDynamicUpdated(updated: DynamicPostItem) {
@@ -967,6 +977,15 @@ onMounted(() => {
               </div>
 
               <div class="flex shrink-0 flex-wrap items-center justify-end gap-1.5 pl-8 sm:pl-0">
+                <MButton
+                  v-if="item.status === 'active'"
+                  variant="tonal"
+                  size="xs"
+                  icon="edit"
+                  @click="catalog.loadMajors(); editTarget = item"
+                >
+                  编辑
+                </MButton>
                 <MButton
                   v-if="item.status !== 'pending'"
                   :variant="item.is_outdated || item.outdated_feedback_count ? 'tonal' : 'text'"
@@ -1729,6 +1748,13 @@ onMounted(() => {
       :material="deleteTarget"
       @close="deleteTarget = null"
       @deleted="onMaterialDeleted"
+    />
+
+    <EditMaterialDialog
+      :material="editTarget"
+      :majors="catalog.majors"
+      @close="editTarget = null"
+      @updated="onMaterialEdited"
     />
 
     <OutdatedDialog

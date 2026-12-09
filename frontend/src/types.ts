@@ -58,6 +58,7 @@ export interface CourseMajorBrief {
   id: number
   name: string
   college: string
+  grade?: number
 }
 
 export interface Course {
@@ -70,6 +71,7 @@ export interface Course {
   share_scope?: CourseShareScope
   shared_major_ids?: number[]
   shared_majors?: CourseMajorBrief[]
+  major_grades?: Record<number, number>
   material_count?: number
   is_custom: boolean
 }

@@ -128,6 +128,7 @@ Copy-Item .env.example .env
 | `S3_FORCE_PATH_STYLE` / `S3_DEFAULT_QUOTA_BYTES` | `false` / `10200547328` | 是否启用 Path-Style（MinIO 常需 `true`）及默认桶配额（约 `9.5 GiB`） |
 | `MAX_UPLOAD_SIZE_MB` | `100` | 单文件上传大小上限（MB） |
 | `DOWNLOAD_URL_TTL_SECONDS` | `60` | 预签名下载链接有效期（秒，限定在 `15~600`） |
+| `MCP_ENABLED` | `true` | 是否启用远程 Streamable HTTP MCP 端点 `/api/mcp`（关闭时返回 `503` 并自动引导降级到普通 REST 接口） |
 
 > [!NOTE]
 > 配置多个 Cloudflare R2 存储桶时，可在 `S3_POOL_JSON` 中填入 JSON 数组，每项包含 `id`、`name`、`endpoint`、`region`、`bucket`、`access_key_id`、`secret_access_key`、`quota_bytes`、`enabled` 等字段。
@@ -231,17 +232,23 @@ go test ./...
 | **账号认证** | 公开 | `POST /api/auth/send-code`、`POST /api/auth/register`、`POST /api/auth/login` |
 | **登录用户** | 已登录（含禁言） | `GET /api/auth/me`、`PATCH /api/auth/profile`、`GET /api/auth/verification/methods`、`POST /api/auth/verification/edu/send-code`、`POST /api/auth/verification/verify`、`GET /api/my/materials`、`DELETE /api/materials/:id`、`POST /api/materials/:id/download`、`POST /api/materials/:id/report` |
 | **资料贡献** | 已认证且未禁言 | `POST /api/majors`、`POST /api/courses`、`POST /api/materials/presign-upload`、`POST /api/materials/:id/confirm` |
-| **Agent 上传密钥** | 登录会话，签发需要已认证且未禁言 | `GET/POST/DELETE /api/auth/agent-upload-key` |
-| **Agent 资料提交** | 上传密钥所属账号已认证且未禁言 | `GET /api/agent/uploads/limits`、`POST /api/agent/uploads/check-duplicate`、`POST /api/agent/uploads/presign`、`POST /api/agent/uploads/:id/confirm` |
+| **Agent 临时密钥** | 已登录（上传需已认证且未禁言） | `GET/POST/DELETE /api/auth/agent-key`（全量登录用户可签发）、`GET/POST/DELETE /api/auth/agent-upload-key`（兼容旧版上传密钥端点） |
+| **Agent 基础与下载** | `nh_up_…` 临时密钥（含未认证/禁言账号） | `GET /api/agent/me`、`POST /api/agent/materials/:id/download`、`POST /api/agent/materials/:id/preview` |
+| **Agent 上传与管理** | 密钥所属账号已认证且未禁言 | `GET /api/agent/uploads/limits`、`GET/POST /api/agent/uploads/collections`、`POST /api/agent/uploads/check-duplicate`、`POST /api/agent/uploads/presign`、`POST /api/agent/uploads/:id/confirm`、`GET /api/agent/uploads/mine`、`PATCH /api/agent/uploads/:id`、`DELETE /api/agent/uploads/:id` |
+| **远程 MCP 服务** | 公开检索 + `nh_up_…` 密钥鉴权操作 | `POST/GET/DELETE /api/mcp`（Streamable HTTP；不支持或关闭时降级使用 `/agent.txt` 普通接口） |
 | **管理后台** | 管理员（`admin`） | `GET /api/admin/materials`、`DELETE /api/admin/materials/:id`、`POST /api/admin/materials/batch-delete`、`GET /api/admin/reports`、`POST /api/admin/reports/:id/resolve`、`POST /api/admin/reports/batch-resolve`、`GET /api/admin/users`、`PATCH /api/admin/users/:id/verify`、`PATCH /api/admin/users/:id/ban`、`GET/POST /api/admin/buckets`、`PATCH /api/admin/buckets/:id`、`POST /api/admin/buckets/:id/recalculate`、`POST /api/admin/courses/import` |
 
 ---
 
-## 通过 Agent 上传学习资料
+## 通过 MCP 与 Agent 接入 NekoHub（搜索 / 下载 / 上传 / 自动降级）
 
-在个人中心的「Agent 上传」生成临时密钥并复制 Agent 指令，可按需补充资料目录。例如「根据 https://hrbustnekohub.vodyanitsa.top/upload.txt，读取我『期末复习』目录里的学习资料，按内容匹配课程，脱敏后逐份上传。密钥是 `nh_up_…`。」每份资料都有独立条目和链接。PDF、图片、Markdown 和纯文本支持在线预览，Office 文件可单独下载。归属不清的资料会列入待确认清单。[上传指南与接口字段](frontend/public/upload.txt)
+后端内置远程 **Streamable HTTP MCP** 端点（`/api/mcp`），并与个人中心的「Agent 与 MCP 接入」及完整引导文档深度整合：
 
-密钥有效期为 30 分钟，每个账号同时只有一把，重新生成或撤销后旧密钥即失效。资料提交复用 S3/R2 直传，确认发布时再次校验账号权限。已经签发的存储预签名 URL 最长可用 15 分钟，仅允许按声明的长度首次写入单个对象。密钥撤销后原持有者无法再调用确认接口。确认发布后资料会出现在公开目录中，登录用户可以下载文件。
+- **统一临时密钥（`nh_up_…`）**：所有已登录用户均可在个人中心签发 30 分钟有效的临时密钥（免暴露账号密码与登录 JWT），随时可重新生成或撤销。未认证/禁言账号的密钥可用于搜索与下载；已认证且未禁言账号的密钥同时解锁上传与元数据管理闭环。
+- **MCP 全能力工具**：支持登录状态管理（`auth_status` / `auth_login` / `auth_logout`）、目录与站内搜索（`list_majors` / `list_courses` / `list_major_collections` / `search_materials` / `get_material` / `get_material_comments` / `get_collection` / `search_dynamics`）、下载与预览（`download_material` / `preview_material`），以及整合原 AI 上传闭环（`get_upload_limits` / `create_major_collection` / `check_duplicate_material` / `presign_upload` / `confirm_upload` / `list_my_materials` / `update_my_material` / `delete_my_material`）。
+- **无 MCP 时无缝降级为普通网页接口**：当 Agent 客户端不支持 MCP 或服务端设置 `MCP_ENABLED=false`（`/api/mcp` 返回 `503` 并附带 `fallback_api` 清单）时，Agent 可直接使用同一把 `nh_up_…` 密钥，按 [Agent 接入与降级指南](frontend/public/agent.txt) 与 [上传指南与接口字段](frontend/public/upload.txt) 降级调用 `/api/materials`、`/api/agent/me`、`/api/agent/materials/:id/download` 与 `/api/agent/uploads/*` 等普通网页 REST 接口完成相同流程。
+
+资料上传继续复用 S3/R2 预签名直传：预签名 `PUT` URL 最长有效 15 分钟且绑定声明的精确字节长度，下载链接默认 60 秒有效并独立签发，避免密钥泄露与后端带宽中转。
 
 ## 自动化部署（GitHub Actions + 1Panel）
 

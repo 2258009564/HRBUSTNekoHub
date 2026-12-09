@@ -3,6 +3,7 @@ import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { apiRequest, resolveApiUrl } from '../api/client'
 import DeleteMaterialDialog from '../components/DeleteMaterialDialog.vue'
+import EditMaterialDialog from '../components/EditMaterialDialog.vue'
 import LinkCourseDialog from '../components/LinkCourseDialog.vue'
 import OutdatedDialog from '../components/OutdatedDialog.vue'
 import ReportDialog from '../components/ReportDialog.vue'
@@ -53,6 +54,7 @@ const cardGridRef = ref<HTMLElement | null>(null)
 const reporting = ref<Material | null>(null)
 const outdatedTarget = ref<Material | null>(null)
 const outdatedMode = ref<'manage' | 'feedback'>('feedback')
+const editingMaterial = ref<Material | null>(null)
 const deleting = ref<Material | null>(null)
 const downloadingId = ref<number | null>(null)
 const linkCourseOpen = ref(false)
@@ -219,6 +221,7 @@ async function syncViewedCourseToMyMajor() {
       body: JSON.stringify({
         course_id: viewedCourseMeta.value?.id ? viewedCourseMeta.value.id : undefined,
         course_name: courseName.value,
+        grade: grade.value !== null && grade.value >= 1 && grade.value <= 4 ? grade.value : undefined,
         share_scope: 'shared',
         shared_major_ids: [userOwnMajor.value.id],
       }),
@@ -277,8 +280,8 @@ async function loadMaterials() {
   if (collectionId.value) params.set('collection_id', String(collectionId.value))
   if (activeCategory.value === 'course') {
     if (courseName.value) params.set('course', courseName.value)
-    else if (majorId.value) params.set('major_id', String(majorId.value))
-    else if (college.value) params.set('college', college.value)
+    if (majorId.value) params.set('major_id', String(majorId.value))
+    else if (!courseName.value && college.value) params.set('college', college.value)
     if (grade.value !== null) params.set('grade', String(grade.value))
   }
   if (activeTag.value) params.set('tag', activeTag.value)
@@ -360,6 +363,15 @@ function handleOutdatedUpdated(payload: Partial<Material> & { id: number }) {
   if (catalog.previewMaterial?.id === payload.id) {
     catalog.previewMaterial = { ...catalog.previewMaterial, ...payload }
   }
+}
+
+function handleMaterialEdited(updated: Material) {
+  materials.value = materials.value.map((m) => (m.id === updated.id ? updated : m))
+  if (catalog.previewMaterial?.id === updated.id) {
+    catalog.previewMaterial = updated
+  }
+  loadMajorCourses()
+  loadMaterials()
 }
 
 function handleReport(item: Material) {
@@ -1079,6 +1091,14 @@ onUnmounted(() => {
                   @click="openOutdatedDialog(item)"
                 />
               </MTooltip>
+              <MTooltip v-if="canManageOutdated(item)" text="编辑资料信息" placement="top">
+                <MIconButton
+                  icon="edit"
+                  size="xs"
+                  aria-label="编辑资料信息"
+                  @click="catalog.loadMajors(); editingMaterial = item"
+                />
+              </MTooltip>
               <MTooltip v-if="isOwner(item)" text="删除资料" placement="top">
                 <MIconButton
                   icon="delete_outline"
@@ -1142,6 +1162,13 @@ onUnmounted(() => {
       @close="deleting = null"
     />
 
+    <EditMaterialDialog
+      :material="editingMaterial"
+      :majors="catalog.majors"
+      @close="editingMaterial = null"
+      @updated="handleMaterialEdited"
+    />
+
     <OutdatedDialog
       :material="outdatedTarget"
       :mode="outdatedMode"
@@ -1162,6 +1189,7 @@ onUnmounted(() => {
     <LinkCourseDialog
       v-model:open="linkCourseOpen"
       :target-major="activeMajorObj"
+      :default-grade="grade"
       @linked="onCourseLinked"
     />
   </div>
