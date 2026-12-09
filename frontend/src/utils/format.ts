@@ -52,7 +52,28 @@ export const SEMESTER_OPTIONS = [
   '通用',
 ] as const
 
-const PREVIEWABLE_EXTS = new Set(['pdf', 'png', 'jpg', 'jpeg', 'md', 'txt'])
+export const DYNAMIC_TAGS = [
+  '经验分享',
+  '寻资料',
+  '课程答疑',
+  '勘误提醒',
+  '期末冲刺',
+] as const
+
+const PREVIEWABLE_EXTS = new Set([
+  'pdf',
+  'png',
+  'jpg',
+  'jpeg',
+  'md',
+  'txt',
+  'doc',
+  'docx',
+  'ppt',
+  'pptx',
+  'xls',
+  'xlsx',
+])
 
 export function canPreviewExt(ext?: string): boolean {
   if (!ext) return false

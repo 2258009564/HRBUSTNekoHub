@@ -414,7 +414,7 @@ func (s *Service) ReviewReport(ctx context.Context, reportID uint) error {
 		return nil
 	}
 	var rep model.Report
-	if err := s.db.WithContext(ctx).Preload("Material").Preload("Comment").First(&rep, reportID).Error; err != nil {
+	if err := s.db.WithContext(ctx).Preload("Material").Preload("Comment").Preload("Dynamic").First(&rep, reportID).Error; err != nil {
 		return err
 	}
 
@@ -425,13 +425,20 @@ func (s *Service) ReviewReport(ctx context.Context, reportID uint) error {
 
 	var promptInput strings.Builder
 	fmt.Fprintf(&promptInput, "举报目标类型：%s\n举报原因类型：%s\n举报补充说明：%s\n", effTarget, rep.ReasonType, rep.Detail)
-	if effTarget == model.ReportTargetComment {
+	switch effTarget {
+	case model.ReportTargetComment:
 		content := rep.TargetSnippet
 		if rep.Comment != nil && rep.Comment.Content != "" {
 			content = rep.Comment.Content
 		}
 		fmt.Fprintf(&promptInput, "被举报评论内容：%s\n所属资料标题：%s\n", content, rep.Material.Title)
-	} else {
+	case model.ReportTargetDynamic:
+		content := rep.TargetSnippet
+		if rep.Dynamic != nil && rep.Dynamic.Content != "" {
+			content = rep.Dynamic.Content
+		}
+		fmt.Fprintf(&promptInput, "被举报校园动态内容：%s\n", content)
+	default:
 		fmt.Fprintf(&promptInput, "被举报资料标题：%s\n课程：%s\n简介：%s\n标签：%s\n文件名：%s\n",
 			rep.Material.Title, rep.Material.CourseName, rep.Material.Description, rep.Material.Tags, rep.Material.FileName)
 	}
@@ -476,78 +483,181 @@ func (s *Service) applyReportReviewResult(ctx context.Context, rep *model.Report
 	return nil
 }
 
-// HideCommentTx transitions an active, non-immune comment to hidden and decrements public counters.
-func HideCommentTx(db *gorm.DB, commentID uint, source, reason string) error {
-	now := time.Now()
-	return db.Transaction(func(tx *gorm.DB) error {
-		var comment model.Comment
-		if err := tx.First(&comment, commentID).Error; err != nil {
-			return err
-		}
-		if comment.Status != model.CommentStatusActive || comment.AutoHideImmune {
-			return nil
-		}
-		res := tx.Model(&model.Comment{}).
-			Where("id = ? AND status = ? AND auto_hide_immune = ?", comment.ID, model.CommentStatusActive, false).
-			Updates(map[string]any{
-				"status":            model.CommentStatusHidden,
-				"moderation_source": source,
-				"moderation_reason": reason,
-				"auto_hidden_at":    &now,
-			})
-		if res.Error != nil {
-			return res.Error
-		}
-		if res.RowsAffected == 0 {
-			return nil
-		}
-		if err := tx.Model(&model.Material{}).Where("id = ?", comment.MaterialID).
-			Update("comment_count", gorm.Expr("CASE WHEN comment_count > 1 THEN comment_count - 1 ELSE 0 END")).Error; err != nil {
-			return err
-		}
-		if comment.RootID != nil {
-			if err := tx.Model(&model.Comment{}).Where("id = ?", *comment.RootID).
-				Update("reply_count", gorm.Expr("CASE WHEN reply_count > 1 THEN reply_count - 1 ELSE 0 END")).Error; err != nil {
-				return err
-			}
-		}
-		return nil
-	})
+func truncateRunes(s string, maxLen int) string {
+	s = strings.TrimSpace(s)
+	runes := []rune(s)
+	if len(runes) <= maxLen {
+		return s
+	}
+	return string(runes[:maxLen])
 }
 
-// RestoreHiddenCommentTx restores a hidden comment back to active and marks it immune to future auto-hiding.
-func RestoreHiddenCommentTx(tx *gorm.DB, comment *model.Comment) (bool, error) {
-	if comment == nil {
+// RecordModerationLogTx writes an audit trail entry when the moderation_logs table is present.
+func RecordModerationLogTx(tx *gorm.DB, targetType string, targetID uint, snapshot, action string, operatorID *uint, operatorName, source, reason string) error {
+	if tx == nil || targetID == 0 || !tx.Migrator().HasTable(&model.ModerationLog{}) {
+		return nil
+	}
+	entry := model.ModerationLog{
+		TargetType:     targetType,
+		TargetID:       targetID,
+		TargetSnapshot: truncateRunes(snapshot, 240),
+		Action:         action,
+		OperatorID:     operatorID,
+		OperatorName:   truncateRunes(operatorName, 64),
+		Source:         source,
+		Reason:         truncateRunes(reason, 240),
+	}
+	return tx.Create(&entry).Error
+}
+
+func hideCommentInTx(tx *gorm.DB, comment *model.Comment, source, reason string, operatorID *uint, operatorName string, bypassImmune bool) (bool, error) {
+	if comment == nil || comment.Status != model.CommentStatusActive {
 		return false, nil
 	}
-	if err := tx.Model(&model.Comment{}).Where("id = ?", comment.ID).
-		Update("auto_hide_immune", true).Error; err != nil {
-		return false, err
-	}
-	if comment.Status != model.CommentStatusHidden {
+	if !bypassImmune && comment.AutoHideImmune {
 		return false, nil
 	}
-	res := tx.Model(&model.Comment{}).
-		Where("id = ? AND status = ?", comment.ID, model.CommentStatusHidden).
-		Updates(map[string]any{
-			"status":           model.CommentStatusActive,
-			"auto_hide_immune": true,
-		})
+	now := time.Now()
+	q := tx.Model(&model.Comment{}).Where("id = ? AND status = ?", comment.ID, model.CommentStatusActive)
+	if !bypassImmune {
+		q = q.Where("auto_hide_immune = ?", false)
+	}
+	updates := map[string]any{
+		"status":            model.CommentStatusHidden,
+		"moderation_source": source,
+		"moderation_reason": truncateRunes(reason, 240),
+		"auto_hidden_at":    &now,
+		"hidden_by":         operatorID,
+	}
+	res := q.Updates(updates)
 	if res.Error != nil {
 		return false, res.Error
 	}
 	if res.RowsAffected == 0 {
 		return false, nil
 	}
-	if err := tx.Model(&model.Material{}).Where("id = ?", comment.MaterialID).
-		Update("comment_count", gorm.Expr("comment_count + 1")).Error; err != nil {
+
+	var decrement int64 = 1
+	if comment.RootID == nil {
+		var activeChildren int64
+		_ = tx.Model(&model.Comment{}).
+			Where("root_id = ? AND status = ?", comment.ID, model.CommentStatusActive).
+			Count(&activeChildren).Error
+		decrement += activeChildren
+	} else {
+		var root model.Comment
+		if err := tx.Select("id, status").First(&root, *comment.RootID).Error; err == nil {
+			if root.Status != model.CommentStatusActive {
+				decrement = 0
+			}
+		}
+		if err := tx.Model(&model.Comment{}).Where("id = ?", *comment.RootID).
+			Update("reply_count", gorm.Expr("CASE WHEN reply_count > 1 THEN reply_count - 1 ELSE 0 END")).Error; err != nil {
+			return false, err
+		}
+	}
+
+	if decrement > 0 {
+		if err := tx.Model(&model.Material{}).Where("id = ?", comment.MaterialID).
+			Update("comment_count", gorm.Expr("CASE WHEN comment_count > ? THEN comment_count - ? ELSE 0 END", decrement, decrement)).Error; err != nil {
+			return false, err
+		}
+	}
+
+	if err := RecordModerationLogTx(tx, model.ModerationTargetComment, comment.ID, comment.Content, model.ModerationActionHide, operatorID, operatorName, source, reason); err != nil {
 		return false, err
 	}
-	if comment.RootID != nil {
+	return true, nil
+}
+
+// HideCommentTx transitions an active, non-immune comment to hidden and decrements public counters.
+func HideCommentTx(db *gorm.DB, commentID uint, source, reason string) error {
+	return db.Transaction(func(tx *gorm.DB) error {
+		var comment model.Comment
+		if err := tx.First(&comment, commentID).Error; err != nil {
+			return err
+		}
+		_, err := hideCommentInTx(tx, &comment, source, reason, nil, "系统自动审核", false)
+		return err
+	})
+}
+
+// ManualHideCommentTx temporarily hides an active comment by an admin regardless of AutoHideImmune.
+func ManualHideCommentTx(tx *gorm.DB, comment *model.Comment, adminID uint, adminName, source, reason string) (bool, error) {
+	if source == "" {
+		source = model.ModerationSourceAdminManual
+	}
+	return hideCommentInTx(tx, comment, source, reason, &adminID, adminName, true)
+}
+
+// RestoreCommentTx restores a hidden comment back to active, reconciles counters, and records an audit log.
+func RestoreCommentTx(tx *gorm.DB, comment *model.Comment, operatorID *uint, operatorName, reason string, grantImmune bool) (bool, error) {
+	if comment == nil {
+		return false, nil
+	}
+	if grantImmune {
+		if err := tx.Model(&model.Comment{}).Where("id = ?", comment.ID).
+			Update("auto_hide_immune", true).Error; err != nil {
+			return false, err
+		}
+	}
+	if comment.Status != model.CommentStatusHidden {
+		return false, nil
+	}
+	updates := map[string]any{
+		"status":            model.CommentStatusActive,
+		"moderation_source": "",
+		"moderation_reason": "",
+		"auto_hidden_at":    nil,
+		"hidden_by":         nil,
+	}
+	if grantImmune {
+		updates["auto_hide_immune"] = true
+	}
+	res := tx.Model(&model.Comment{}).
+		Where("id = ? AND status = ?", comment.ID, model.CommentStatusHidden).
+		Updates(updates)
+	if res.Error != nil {
+		return false, res.Error
+	}
+	if res.RowsAffected == 0 {
+		return false, nil
+	}
+
+	var increment int64 = 1
+	if comment.RootID == nil {
+		var activeChildren int64
+		_ = tx.Model(&model.Comment{}).
+			Where("root_id = ? AND status = ?", comment.ID, model.CommentStatusActive).
+			Count(&activeChildren).Error
+		increment += activeChildren
+	} else {
+		var root model.Comment
+		if err := tx.Select("id, status").First(&root, *comment.RootID).Error; err == nil {
+			if root.Status != model.CommentStatusActive {
+				increment = 0
+			}
+		}
 		if err := tx.Model(&model.Comment{}).Where("id = ?", *comment.RootID).
 			Update("reply_count", gorm.Expr("reply_count + 1")).Error; err != nil {
 			return false, err
 		}
 	}
+
+	if increment > 0 {
+		if err := tx.Model(&model.Material{}).Where("id = ?", comment.MaterialID).
+			Update("comment_count", gorm.Expr("comment_count + ?", increment)).Error; err != nil {
+			return false, err
+		}
+	}
+
+	if err := RecordModerationLogTx(tx, model.ModerationTargetComment, comment.ID, comment.Content, model.ModerationActionRestore, operatorID, operatorName, model.ModerationSourceAdminManual, reason); err != nil {
+		return false, err
+	}
 	return true, nil
+}
+
+// RestoreHiddenCommentTx restores a hidden comment back to active and marks it immune to future auto-hiding.
+func RestoreHiddenCommentTx(tx *gorm.DB, comment *model.Comment) (bool, error) {
+	return RestoreCommentTx(tx, comment, nil, "管理员", "审核放行恢复显示", true)
 }

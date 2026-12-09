@@ -36,7 +36,7 @@ const viewModeOptions = [
   { value: 'hidden_comments', label: '自动隐藏评论' },
 ]
 
-const targetFilter = ref<'' | 'material' | 'comment'>('')
+const targetFilter = ref<'' | 'material' | 'comment' | 'dynamic'>('')
 const appealFilter = ref<'' | 'has_appeal' | 'pending'>('')
 
 const list = usePagedList<ReportItem>(listReports, {
@@ -134,6 +134,7 @@ const targetOptions = [
   { value: '', label: '全部类型' },
   { value: 'material', label: '资料举报' },
   { value: 'comment', label: '评论举报' },
+  { value: 'dynamic', label: '动态举报' },
 ]
 
 const appealOptions = [
@@ -151,6 +152,7 @@ const APPEAL_STATUS_META: Record<string, { label: string; tone: 'warning' | 'suc
 const statusOptions = [
   { value: '', label: '全部' },
   { value: 'pending', label: '待处理' },
+  { value: 'resolved_hidden', label: '已隐藏' },
   { value: 'resolved_deleted', label: '已删内容' },
   { value: 'dismissed', label: '已驳回' },
 ]
@@ -174,7 +176,7 @@ const REASON_LABELS: Record<string, string> = {
   other: '其他问题',
 }
 
-function setTargetFilter(next: '' | 'material' | 'comment') {
+function setTargetFilter(next: '' | 'material' | 'comment' | 'dynamic') {
   targetFilter.value = next
   selected.value = []
   list.setPage(1)
@@ -193,7 +195,9 @@ function confirmTitle(action: ResolveAction): string {
     case 'delete_comment':
       return '确认删除被举报评论'
     case 'delete_target':
-      return '确认批量清理违规内容'
+      return '确认清理违规内容'
+    case 'hide_target':
+      return '确认临时隐藏被举报内容'
     default:
       return '确认驳回举报'
   }
@@ -206,7 +210,9 @@ function confirmDescription(action: ResolveAction): string {
     case 'delete_comment':
       return '执行「删除评论」后，该评论（及主评下回复）将被移除且相关举报同步关闭。'
     case 'delete_target':
-      return '执行「清理违规内容」后，将按举报类型自动删除对应的违规资料或评论。'
+      return '执行「清理违规内容」后，将按举报类型自动删除对应的违规资料、评论或动态。'
+    case 'hide_target':
+      return '执行「临时隐藏」后，目标内容将暂不对公众展示，作者可在申诉或后台复核后恢复。'
     default:
       return '举报记录会标记为已驳回，目标内容保留不受影响。'
   }
@@ -296,7 +302,7 @@ onMounted(() => list.load())
           :items="targetOptions"
           density="compact"
           aria-label="举报对象类型筛选"
-          @update:model-value="setTargetFilter($event as '' | 'material' | 'comment')"
+          @update:model-value="setTargetFilter($event as '' | 'material' | 'comment' | 'dynamic')"
         />
         <MSegmentedButton
           :model-value="list.status.value"
@@ -315,6 +321,14 @@ onMounted(() => list.load())
       </template>
 
       <template #selection-actions>
+        <MButton
+          variant="tonal"
+          size="s"
+          icon="visibility_off"
+          @click="askResolve(selected.map(Number), 'hide_target')"
+        >
+          批量临时隐藏
+        </MButton>
         <MButton
           variant="tonal"
           size="s"
@@ -351,8 +365,8 @@ onMounted(() => list.load())
       <template #cell-status="{ row }">
         <div class="flex flex-wrap items-center gap-1.5">
           <MTag
-            :label="row.target_type === 'comment' ? '评论' : '资料'"
-            :tone="row.target_type === 'comment' ? 'tertiary' : 'primary'"
+            :label="row.target_type === 'comment' ? '评论' : row.target_type === 'dynamic' ? '动态' : '资料'"
+            :tone="row.target_type === 'comment' ? 'tertiary' : row.target_type === 'dynamic' ? 'secondary' : 'primary'"
           />
           <MStatusPill :meta="resolveReportStatus(row.status)" />
           <MTag
@@ -390,6 +404,14 @@ onMounted(() => list.load())
             自动处理说明：{{ row.comment_moderation_reason }}
           </div>
         </template>
+        <template v-else-if="row.target_type === 'dynamic'">
+          <p class="line-clamp-2 rounded-xs bg-surface-container-high px-2.5 py-1.5 typescale-body-md text-on-surface">
+            {{ row.dynamic_content || `动态 #${row.dynamic_id}` }}
+          </p>
+          <div class="mt-1 typescale-body-sm text-on-surface-variant">
+            校园动态 #{{ row.dynamic_id }}
+          </div>
+        </template>
         <template v-else>
           <div class="font-medium text-on-surface">{{ row.material_title || `资料 #${row.material_id}` }}</div>
           <div class="typescale-body-sm text-on-surface-variant">
@@ -406,6 +428,15 @@ onMounted(() => list.load())
             :badge="row.comment_author_badge_kind"
             :label="row.comment_author_badge"
             :role="row.comment_author_role"
+          />
+        </div>
+        <div v-else-if="row.target_type === 'dynamic'" class="flex flex-wrap items-center gap-2">
+          <span>{{ row.dynamic_author_name || '已注销用户' }}</span>
+          <MStatusPill
+            v-if="row.dynamic_author_name"
+            :badge="row.dynamic_author_badge_kind"
+            :label="row.dynamic_author_badge"
+            :role="row.dynamic_author_role"
           />
         </div>
         <div v-else class="flex flex-wrap items-center gap-2">
@@ -452,15 +483,33 @@ onMounted(() => list.load())
       </template>
 
       <template #row-actions="{ row }">
-        <div v-if="row.status === 'pending'" class="flex justify-end gap-1">
+        <div v-if="row.status === 'pending'" class="flex flex-wrap justify-end gap-1">
+          <MButton
+            variant="text"
+            size="s"
+            icon="visibility_off"
+            @click="askResolve([row.id], 'hide_target', row as ReportItem)"
+          >
+            临时隐藏
+          </MButton>
           <MButton
             variant="text"
             size="s"
             tone="error"
             icon="delete"
-            @click="askResolve([row.id], row.target_type === 'comment' ? 'delete_comment' : 'delete_material', row as ReportItem)"
+            @click="
+              askResolve(
+                [row.id],
+                row.target_type === 'comment'
+                  ? 'delete_comment'
+                  : row.target_type === 'dynamic'
+                    ? 'delete_target'
+                    : 'delete_material',
+                row as ReportItem,
+              )
+            "
           >
-            {{ row.target_type === 'comment' ? '删除评论' : '删除资料' }}
+            {{ row.target_type === 'comment' ? '删除评论' : row.target_type === 'dynamic' ? '删除动态' : '删除资料' }}
           </MButton>
           <MButton
             variant="text"
@@ -583,7 +632,7 @@ onMounted(() => list.load())
     <MDialog
       v-model:open="confirm.open"
       :title="confirmTitle(confirm.action)"
-      :icon="confirm.action === 'dismiss' ? 'check' : 'delete'"
+      :icon="confirm.action === 'dismiss' ? 'check' : confirm.action === 'hide_target' ? 'visibility_off' : 'delete'"
     >
       <div class="space-y-4">
         <p>
@@ -630,7 +679,13 @@ onMounted(() => list.load())
       <div v-if="appealConfirm.row" class="space-y-4">
         <p class="typescale-body-md text-on-surface">
           <template v-if="appealConfirm.action === 'approve'">
-            通过申诉后{{ appealConfirm.row.target_type === 'comment' && appealConfirm.row.status === 'resolved_deleted' ? '将自动恢复被删评论的显示（若所属资料仍有效）' : '将标记该申诉为已通过' }}。
+            通过申诉后{{
+              appealConfirm.row.status === 'resolved_hidden'
+                ? '将自动恢复目标内容的公开显示'
+                : appealConfirm.row.target_type === 'comment' && appealConfirm.row.status === 'resolved_deleted'
+                  ? '将自动恢复被删评论的显示（若所属资料仍有效）'
+                  : '将标记该申诉为已通过'
+            }}。
           </template>
           <template v-else>
             驳回申诉后将维持原举报处理结果。

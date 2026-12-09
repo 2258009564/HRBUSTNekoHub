@@ -79,6 +79,9 @@ export interface CollectionSummary {
   user_id: number
   title: string
   description: string
+  status?: 'active' | 'hidden'
+  hidden_reason?: string
+  hidden_at?: string | null
   item_count: number
   total_item_count: number
   total_downloads: number
@@ -136,11 +139,34 @@ export interface Material {
   share_count: number
   is_featured?: boolean
   featured_at?: string
+  is_outdated?: boolean
+  outdated_reason?: string
+  outdated_at?: string | null
+  outdated_by?: number | null
+  outdated_feedback_count?: number
+  outdated_feedback_by_me?: boolean
+  hidden_reason?: string
+  hidden_at?: string | null
   liked_by_me?: boolean
   favorited_by_me?: boolean
   created_at: string
   status?: string
   bucket_id?: string
+}
+
+export interface OutdatedFeedbackItem {
+  id: number
+  material_id: number
+  user_id: number
+  user_nickname: string
+  user_avatar_url?: string
+  user_badge: string
+  user_badge_kind?: BadgeKind
+  user_role?: 'user' | 'admin'
+  reason: string
+  status: 'pending' | 'accepted' | 'dismissed'
+  created_at: string
+  updated_at: string
 }
 
 export interface MaterialPage {
@@ -166,7 +192,9 @@ export interface CommentItem {
   reply_to_nickname?: string
   content: string
   status?: 'active' | 'hidden' | 'deleted'
+  moderation_source?: string
   moderation_reason?: string
+  hidden_by?: number | null
   like_count: number
   reply_count: number
   favorite_count: number
@@ -189,7 +217,9 @@ export interface FavoriteCommentItem {
   user_role?: 'user' | 'admin'
   content: string
   status?: 'active' | 'hidden' | 'deleted'
+  moderation_source?: string
   moderation_reason?: string
+  hidden_by?: number | null
   like_count: number
   favorite_count: number
   created_at: string
@@ -199,7 +229,7 @@ export type AppealStatus = '' | 'pending' | 'approved' | 'rejected'
 
 export interface MyReportItem {
   id: number
-  target_type: 'material' | 'comment'
+  target_type: 'material' | 'comment' | 'dynamic'
   material_id: number
   material_title: string
   material_course: string
@@ -208,9 +238,12 @@ export interface MyReportItem {
   comment_id?: number | null
   comment_content?: string
   comment_status?: string
+  dynamic_id?: number | null
+  dynamic_content?: string
+  dynamic_status?: string
   reason_type: string
   detail: string
-  status: 'pending' | 'resolved_deleted' | 'dismissed'
+  status: 'pending' | 'resolved_deleted' | 'resolved_hidden' | 'dismissed'
   admin_note: string
   handled_at?: string
   created_at: string
@@ -263,6 +296,7 @@ export interface PublicUserSpaceData {
   stats: {
     upload_count: number
     collection_count: number
+    dynamic_count?: number
     follower_count: number
     following_count: number
     total_downloads: number
@@ -282,4 +316,71 @@ export interface UserFollowItem extends PublicUserProfile {
   followed_at: string
   is_following: boolean
   is_self?: boolean
+}
+
+export interface DynamicMaterialRef {
+  id: number
+  title: string
+  course_name: string
+  major_name: string
+  file_ext: string
+  file_size: number
+  is_outdated?: boolean
+  available: boolean
+}
+
+export interface DynamicPostItem {
+  id: number
+  user_id: number
+  user_nickname: string
+  user_avatar_url?: string
+  user_badge: string
+  user_badge_kind?: BadgeKind
+  user_role?: 'user' | 'admin'
+  major_id?: number | null
+  major_name?: string
+  college?: string
+  course_name?: string
+  material_id?: number | null
+  material?: DynamicMaterialRef | null
+  material_unavailable?: boolean
+  content: string
+  tags?: string[]
+  like_count: number
+  comment_count: number
+  share_count: number
+  liked_by_me?: boolean
+  status: 'active' | 'hidden' | 'deleted'
+  moderation_source?: string
+  hidden_reason?: string
+  hidden_at?: string | null
+  created_at: string
+  updated_at: string
+}
+
+export interface DynamicCommentItem {
+  id: number
+  dynamic_id: number
+  user_id: number
+  user_nickname: string
+  user_avatar_url?: string
+  user_badge: string
+  user_badge_kind?: BadgeKind
+  user_role?: 'user' | 'admin'
+  is_author: boolean
+  parent_id?: number | null
+  reply_to_user_id?: number | null
+  reply_to_nickname?: string
+  content: string
+  status: 'active' | 'hidden' | 'deleted'
+  moderation_source?: string
+  moderation_reason?: string
+  created_at: string
+}
+
+export interface DynamicPage {
+  items: DynamicPostItem[]
+  total: number
+  page: number
+  page_size: number
 }

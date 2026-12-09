@@ -100,7 +100,7 @@ watch(
 const myReports = ref<MyReportItem[]>([])
 const reportsLoading = ref(false)
 const reportsError = ref('')
-const appealTypeFilter = ref<'all' | 'material' | 'comment'>('all')
+const appealTypeFilter = ref<'all' | 'material' | 'comment' | 'dynamic'>('all')
 const appealTarget = ref<MyReportItem | null>(null)
 const appealTag = ref('内容合规无误')
 const appealDetail = ref('')
@@ -1131,6 +1131,7 @@ onMounted(async () => {
                     { value: 'all', label: `全部 (${myReports.length})` },
                     { value: 'material', label: `文件 (${myReports.filter((r) => r.target_type === 'material').length})` },
                     { value: 'comment', label: `评论 (${myReports.filter((r) => r.target_type === 'comment').length})` },
+                    { value: 'dynamic', label: `动态 (${myReports.filter((r) => r.target_type === 'dynamic').length})` },
                   ]"
                   density="compact"
                   aria-label="被举报类型筛选"
@@ -1154,7 +1155,7 @@ onMounted(async () => {
               v-else-if="filteredMyReports.length === 0"
               icon="verified"
               title="暂无被举报记录"
-              description="你上传的文件和发表的评论目前没有任何举报记录"
+              description="你上传的文件、发表的评论与校园动态目前没有任何举报记录"
             />
 
             <div v-else class="space-y-3">
@@ -1166,8 +1167,8 @@ onMounted(async () => {
                 <div class="flex flex-wrap items-center justify-between gap-2">
                   <div class="flex flex-wrap items-center gap-1.5">
                     <MTag
-                      :label="rep.target_type === 'comment' ? '评论被举报' : '文件被举报'"
-                      :tone="rep.target_type === 'comment' ? 'tertiary' : 'primary'"
+                      :label="rep.target_type === 'comment' ? '评论被举报' : rep.target_type === 'dynamic' ? '动态被举报' : '文件被举报'"
+                      :tone="rep.target_type === 'comment' ? 'tertiary' : rep.target_type === 'dynamic' ? 'secondary' : 'primary'"
                     />
                     <MStatusPill :meta="resolveReportStatus(rep.status)" />
                     <MTag
@@ -1189,6 +1190,14 @@ onMounted(async () => {
                     <p class="mt-1 typescale-body-sm text-on-surface-variant">
                       所在资料：{{ rep.material_title || `#${rep.material_id}` }}
                       <template v-if="rep.material_course"> · {{ rep.material_course }}</template>
+                    </p>
+                  </template>
+                  <template v-else-if="rep.target_type === 'dynamic'">
+                    <p class="whitespace-pre-wrap break-words typescale-body-md text-on-surface">
+                      {{ rep.dynamic_content || `动态 #${rep.dynamic_id}` }}
+                    </p>
+                    <p class="mt-1 typescale-body-sm text-on-surface-variant">
+                      来自校园动态 #{{ rep.dynamic_id }}
                     </p>
                   </template>
                   <template v-else>
@@ -1252,8 +1261,20 @@ onMounted(async () => {
             <div v-if="appealTarget" class="space-y-4">
               <div class="rounded-xl bg-surface-container-low p-3.5 typescale-body-sm">
                 <p class="font-medium text-on-surface">
-                  {{ appealTarget.target_type === 'comment' ? '被举报评论' : '被举报文件' }}：
-                  {{ appealTarget.target_type === 'comment' ? (appealTarget.comment_content || `#${appealTarget.comment_id}`) : (appealTarget.material_title || `#${appealTarget.material_id}`) }}
+                  {{
+                    appealTarget.target_type === 'comment'
+                      ? '被举报评论'
+                      : appealTarget.target_type === 'dynamic'
+                        ? '被举报动态'
+                        : '被举报文件'
+                  }}：
+                  {{
+                    appealTarget.target_type === 'comment'
+                      ? (appealTarget.comment_content || `#${appealTarget.comment_id}`)
+                      : appealTarget.target_type === 'dynamic'
+                        ? (appealTarget.dynamic_content || `动态 #${appealTarget.dynamic_id}`)
+                        : (appealTarget.material_title || `#${appealTarget.material_id}`)
+                  }}
                 </p>
                 <p class="mt-1 text-on-surface-variant">
                   举报原因：{{ REPORT_REASON_LABELS[appealTarget.reason_type] ?? appealTarget.reason_type }}

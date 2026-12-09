@@ -33,6 +33,7 @@ func main() {
 		&model.CourseMajor{},
 		&model.StorageBucket{},
 		&model.Material{},
+		&model.MaterialOutdatedFeedback{},
 		&model.MaterialLike{},
 		&model.MaterialFavorite{},
 		&model.Comment{},
@@ -44,6 +45,10 @@ func main() {
 		&model.Collection{},
 		&model.CollectionItem{},
 		&model.UserFollow{},
+		&model.DynamicPost{},
+		&model.DynamicLike{},
+		&model.DynamicComment{},
+		&model.ModerationLog{},
 	); err != nil {
 		log.Fatalf("auto migrate failed: %v", err)
 	}

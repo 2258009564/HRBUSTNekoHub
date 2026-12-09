@@ -23,16 +23,19 @@ func NewCollectionHandler(db *gorm.DB, matH *MaterialHandler) *CollectionHandler
 }
 
 type collectionDTO struct {
-	ID             uint      `json:"id"`
-	UserID         uint      `json:"user_id"`
-	Title          string    `json:"title"`
-	Description    string    `json:"description"`
-	ItemCount      int64     `json:"item_count"`
-	TotalItemCount int64     `json:"total_item_count"`
-	TotalDownloads int64     `json:"total_downloads"`
-	MaterialIDs    []uint    `json:"material_ids"`
-	CreatedAt      time.Time `json:"created_at"`
-	UpdatedAt      time.Time `json:"updated_at"`
+	ID             uint       `json:"id"`
+	UserID         uint       `json:"user_id"`
+	Title          string     `json:"title"`
+	Description    string     `json:"description"`
+	Status         string     `json:"status"`
+	HiddenReason   string     `json:"hidden_reason,omitempty"`
+	HiddenAt       *time.Time `json:"hidden_at,omitempty"`
+	ItemCount      int64      `json:"item_count"`
+	TotalItemCount int64      `json:"total_item_count"`
+	TotalDownloads int64      `json:"total_downloads"`
+	MaterialIDs    []uint     `json:"material_ids"`
+	CreatedAt      time.Time  `json:"created_at"`
+	UpdatedAt      time.Time  `json:"updated_at"`
 }
 
 type collectionPublicDTO struct {
@@ -119,14 +122,21 @@ func (h *CollectionHandler) ListMine(c *gin.Context) {
 
 	for _, col := range cols {
 		a := aggMap[col.ID]
+		status := col.Status
+		if status == "" {
+			status = model.CollectionStatusActive
+		}
 		dto := collectionDTO{
-			ID:          col.ID,
-			UserID:      col.UserID,
-			Title:       col.Title,
-			Description: col.Description,
-			MaterialIDs: []uint{},
-			CreatedAt:   col.CreatedAt,
-			UpdatedAt:   col.UpdatedAt,
+			ID:           col.ID,
+			UserID:       col.UserID,
+			Title:        col.Title,
+			Description:  col.Description,
+			Status:       status,
+			HiddenReason: col.HiddenReason,
+			HiddenAt:     col.HiddenAt,
+			MaterialIDs:  []uint{},
+			CreatedAt:    col.CreatedAt,
+			UpdatedAt:    col.UpdatedAt,
 		}
 		if a != nil {
 			dto.ItemCount = a.activeCount
@@ -164,6 +174,7 @@ func (h *CollectionHandler) Create(c *gin.Context) {
 		UserID:      user.ID,
 		Title:       title,
 		Description: desc,
+		Status:      model.CollectionStatusActive,
 	}
 
 	var attachedIDs []uint
@@ -204,6 +215,7 @@ func (h *CollectionHandler) Create(c *gin.Context) {
 			UserID:         col.UserID,
 			Title:          col.Title,
 			Description:    col.Description,
+			Status:         col.Status,
 			ItemCount:      int64(len(attachedIDs)),
 			TotalItemCount: int64(len(attachedIDs)),
 			MaterialIDs:    attachedIDs,
@@ -247,6 +259,10 @@ func (h *CollectionHandler) Update(c *gin.Context) {
 	}
 	if col.UserID != user.ID && user.Role != model.RoleAdmin {
 		c.JSON(http.StatusForbidden, gin.H{"error": "无权修改此合集"})
+		return
+	}
+	if col.Status == model.CollectionStatusHidden && user.Role != model.RoleAdmin {
+		c.JSON(http.StatusForbidden, gin.H{"error": "该合集已被临时隐藏，暂不可编辑"})
 		return
 	}
 
@@ -303,9 +319,11 @@ func (h *CollectionHandler) GetPublic(c *gin.Context) {
 	}
 
 	var col model.Collection
-	if err := h.db.Preload("User").Preload("User.Major").First(&col, id).Error; err != nil {
+	if err := h.db.Preload("User").Preload("User.Major").
+		Where("id = ? AND (status = ? OR status = '')", id, model.CollectionStatusActive).
+		First(&col).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			c.JSON(http.StatusNotFound, gin.H{"error": "合集不存在"})
+			c.JSON(http.StatusNotFound, gin.H{"error": "合集不存在或暂不可见"})
 			return
 		}
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "获取合集失败"})

@@ -2,12 +2,15 @@
 import { computed, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { apiRequest, ApiError, resolveApiUrl } from '../api/client'
+import DynamicCard from '../components/DynamicCard.vue'
+import ReportDialog from '../components/ReportDialog.vue'
 import ShareDialog from '../components/ShareDialog.vue'
 import {
   MAvatar,
   MBanner,
   MButton,
   MCard,
+  MDialog,
   MEmptyState,
   MIcon,
   MIconButton,
@@ -26,6 +29,8 @@ import { useAuthStore } from '../stores/auth'
 import { useCatalogStore } from '../stores/catalog'
 import type {
   CollectionSummary,
+  DynamicPage,
+  DynamicPostItem,
   FavoriteCommentItem,
   Material,
   PublicUserSpaceData,
@@ -40,11 +45,18 @@ const auth = useAuthStore()
 const catalog = useCatalogStore()
 const snackbar = useSnackbar()
 
-type SpaceTab = 'uploads' | 'collections' | 'likes' | 'favorites' | 'follows'
+type SpaceTab = 'uploads' | 'collections' | 'dynamics' | 'likes' | 'favorites' | 'follows'
 
 function parseInitialTab(): SpaceTab {
   const t = route.query.tab
-  if (t === 'collections' || t === 'likes' || t === 'favorites' || t === 'follows' || t === 'uploads') {
+  if (
+    t === 'collections' ||
+    t === 'dynamics' ||
+    t === 'likes' ||
+    t === 'favorites' ||
+    t === 'follows' ||
+    t === 'uploads'
+  ) {
     return t
   }
   return 'uploads'
@@ -96,6 +108,20 @@ const followsLoading = ref(false)
 const listFollowBusyId = ref<number | null>(null)
 const downloadingId = ref<number | null>(null)
 
+const dynamics = ref<DynamicPostItem[]>([])
+const dynamicsLoaded = ref(false)
+const dynamicsLoading = ref(false)
+const deletingDynamicId = ref<number | null>(null)
+const deletingDynamicBusy = ref(false)
+const reportingDynamic = ref<DynamicPostItem | null>(null)
+const sharingDynamic = ref<DynamicPostItem | null>(null)
+
+const dynamicShareUrl = computed(() =>
+  sharingDynamic.value
+    ? `${window.location.origin}${window.location.pathname}#/dynamics?dynamic=${sharingDynamic.value.id}`
+    : '',
+)
+
 const shareUrl = computed(() =>
   targetUserId.value
     ? `${window.location.origin}${window.location.pathname}#/users/${targetUserId.value}`
@@ -115,6 +141,7 @@ const navSections = computed<NavSectionItem[]>(() => {
   const items: NavSectionItem[] = [
     { id: 'uploads', label: '上传资料', icon: 'upload_file', count: s.stats.upload_count },
     { id: 'collections', label: 'TA 的合集', icon: 'collections_bookmark', count: s.stats.collection_count },
+    { id: 'dynamics', label: 'TA 的动态', icon: 'dynamic_feed', count: s.stats.dynamic_count ?? 0 },
   ]
   if (s.privacy.show_likes || s.is_self) {
     items.push({
@@ -213,6 +240,8 @@ function resetTabCaches() {
   followsLoaded.value = false
   uploadSearch.value = ''
   uploadCollectionFilter.value = 'all'
+  dynamics.value = []
+  dynamicsLoaded.value = false
 }
 
 async function loadSpaceOverview() {
@@ -288,6 +317,22 @@ async function ensureTabLoaded(tab: SpaceTab) {
         snackbar.error((e as Error).message || '获取合集列表失败')
       } finally {
         collectionsLoading.value = false
+      }
+    }
+    return
+  }
+
+  if (tab === 'dynamics') {
+    if (!dynamicsLoaded.value) {
+      dynamicsLoading.value = true
+      try {
+        const res = await apiRequest<DynamicPage>(`/api/dynamics?user_id=${uid}&page=1&page_size=50`)
+        dynamics.value = res.items
+        dynamicsLoaded.value = true
+      } catch (e) {
+        snackbar.error((e as Error).message || '获取用户动态失败')
+      } finally {
+        dynamicsLoading.value = false
       }
     }
     return
@@ -461,6 +506,28 @@ function viewCollectionInUploads(col: CollectionSummary) {
 function navigateToUser(userId?: number) {
   if (!userId || userId === targetUserId.value) return
   router.push(`/users/${userId}`)
+}
+
+function onDynamicUpdated(updated: DynamicPostItem) {
+  dynamics.value = dynamics.value.map((d) => (d.id === updated.id ? updated : d))
+}
+
+async function confirmDeleteDynamic() {
+  if (!deletingDynamicId.value || deletingDynamicBusy.value) return
+  deletingDynamicBusy.value = true
+  try {
+    await apiRequest(`/api/dynamics/${deletingDynamicId.value}`, { method: 'DELETE' })
+    dynamics.value = dynamics.value.filter((d) => d.id !== deletingDynamicId.value)
+    if (spaceData.value && spaceData.value.stats.dynamic_count !== undefined) {
+      spaceData.value.stats.dynamic_count = Math.max(0, spaceData.value.stats.dynamic_count - 1)
+    }
+    deletingDynamicId.value = null
+    snackbar.show('动态已删除')
+  } catch (e) {
+    snackbar.error((e as Error).message || '删除动态失败')
+  } finally {
+    deletingDynamicBusy.value = false
+  }
 }
 
 watch(activeTab, (tab) => {
@@ -750,6 +817,7 @@ onUnmounted(() => {
                 <div class="flex flex-wrap items-start justify-between gap-2">
                   <div class="flex min-w-0 flex-1 items-center gap-1.5">
                     <MTag v-if="item.is_featured" label="精选" tone="warning" icon="workspace_premium" />
+                    <MTag v-if="item.is_outdated" label="已过时" tone="warning" icon="history" />
                     <h3 class="truncate typescale-title-sm font-semibold text-on-surface" :title="item.title">
                       {{ item.title }}
                     </h3>
@@ -883,6 +951,50 @@ onUnmounted(() => {
           </div>
         </MCard>
 
+        <!-- 2b. TA 的动态 -->
+        <MCard v-else-if="activeTab === 'dynamics'" variant="outlined" padding="none">
+          <div class="flex items-center justify-between gap-3 border-b border-outline-variant/50 px-5 py-3.5">
+            <div class="flex items-center gap-2">
+              <h2 class="typescale-title-md font-medium text-on-surface">TA 的动态</h2>
+              <span class="rounded-full bg-secondary-container/80 px-2.5 py-0.5 typescale-label-sm tabular-nums text-on-secondary-container">
+                共 {{ dynamics.length }} 条
+              </span>
+            </div>
+            <MButton
+              variant="text"
+              size="xs"
+              icon="dynamic_feed"
+              @click="router.push('/dynamics')"
+            >
+              进入动态广场
+            </MButton>
+          </div>
+
+          <div v-if="dynamicsLoading" class="flex justify-center py-16">
+            <MLoadingIndicator contained :size="40" label="正在加载动态..." />
+          </div>
+
+          <MEmptyState
+            v-else-if="dynamics.length === 0"
+            icon="dynamic_feed"
+            title="暂无公开校园动态"
+            description="该用户暂未发布校园动态"
+          />
+
+          <div v-else class="space-y-3 p-4">
+            <DynamicCard
+              v-for="dyn in dynamics"
+              :key="dyn.id"
+              :post="dyn"
+              :clickable-author="false"
+              @updated="onDynamicUpdated"
+              @deleted="deletingDynamicId = $event"
+              @share="sharingDynamic = $event"
+              @report="reportingDynamic = $event"
+            />
+          </div>
+        </MCard>
+
         <!-- 3. TA 的点赞 -->
         <MCard v-else-if="activeTab === 'likes'" variant="outlined" padding="none" bare-mobile>
           <div class="flex flex-wrap items-center justify-between gap-3 border-b border-outline-variant/50 px-5 py-3.5">
@@ -930,6 +1042,7 @@ onUnmounted(() => {
                 </template>
                 <div class="flex flex-wrap items-center gap-2">
                   <MTag v-if="item.is_featured" label="精选" tone="warning" icon="workspace_premium" />
+                  <MTag v-if="item.is_outdated" label="已过时" tone="warning" icon="history" />
                   <span class="truncate">{{ item.title }}</span>
                 </div>
                 <template #supporting>
@@ -1056,6 +1169,7 @@ onUnmounted(() => {
                 </template>
                 <div class="flex flex-wrap items-center gap-2">
                   <MTag v-if="item.is_featured" label="精选" tone="warning" icon="workspace_premium" />
+                  <MTag v-if="item.is_outdated" label="已过时" tone="warning" icon="history" />
                   <span class="truncate">{{ item.title }}</span>
                 </div>
                 <template #supporting>
@@ -1235,5 +1349,39 @@ onUnmounted(() => {
       :title="`${spaceData.user.nickname} 的个人空间`"
       :url="shareUrl"
     />
+
+    <ShareDialog
+      :open="Boolean(sharingDynamic)"
+      :title="sharingDynamic ? `@${sharingDynamic.user_nickname} 的校园动态` : ''"
+      :subtitle="sharingDynamic?.course_name || sharingDynamic?.major_name || undefined"
+      :url="dynamicShareUrl"
+      :share-api-path="sharingDynamic ? `/api/dynamics/${sharingDynamic.id}/share` : ''"
+      @update:open="!$event && (sharingDynamic = null)"
+      @shared="sharingDynamic && onDynamicUpdated({ ...sharingDynamic, share_count: $event })"
+    />
+
+    <ReportDialog
+      :dynamic="reportingDynamic"
+      @close="reportingDynamic = null"
+      @submitted="snackbar.show('举报已提交，管理员将尽快核查处理')"
+    />
+
+    <MDialog
+      :open="deletingDynamicId !== null"
+      size="sm"
+      title="删除动态"
+      icon="delete_outline"
+      @update:open="!$event && (deletingDynamicId = null)"
+    >
+      <p class="typescale-body-md text-on-surface-variant">
+        确定删除这条校园动态吗？删除后将不再对外展示。
+      </p>
+      <template #actions>
+        <MButton variant="text" :disabled="deletingDynamicBusy" @click="deletingDynamicId = null">取消</MButton>
+        <MButton variant="filled" tone="error" :loading="deletingDynamicBusy" @click="confirmDeleteDynamic">
+          确认删除
+        </MButton>
+      </template>
+    </MDialog>
   </div>
 </template>

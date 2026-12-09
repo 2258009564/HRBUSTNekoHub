@@ -62,7 +62,9 @@ type commentDTO struct {
 	ReplyToNickname  string       `json:"reply_to_nickname,omitempty"`
 	Content          string       `json:"content"`
 	Status           string       `json:"status,omitempty"`
+	ModerationSource string       `json:"moderation_source,omitempty"`
 	ModerationReason string       `json:"moderation_reason,omitempty"`
+	HiddenBy         *uint        `json:"hidden_by,omitempty"`
 	LikeCount        int64        `json:"like_count"`
 	ReplyCount       int64        `json:"reply_count"`
 	FavoriteCount    int64        `json:"favorite_count"`
@@ -89,7 +91,9 @@ func toCommentDTO(c *model.Comment, uploaderID uint) commentDTO {
 		ReplyToUserID:    c.ReplyToUserID,
 		Content:          c.Content,
 		Status:           c.Status,
+		ModerationSource: c.ModerationSource,
 		ModerationReason: c.ModerationReason,
+		HiddenBy:         c.HiddenBy,
 		LikeCount:        c.LikeCount,
 		ReplyCount:       c.ReplyCount,
 		FavoriteCount:    c.FavoriteCount,
@@ -462,7 +466,7 @@ func softDeleteCommentTx(tx *gorm.DB, comment *model.Comment, handledBy uint, re
 		}
 	}
 
-	return tx.Model(&model.Report{}).
+	if err := tx.Model(&model.Report{}).
 		Where("target_type = ? AND comment_id IN ? AND status = ?", model.ReportTargetComment, affectedIDs, model.ReportStatusPending).
 		Updates(map[string]any{
 			"status":        model.ReportStatusResolvedDeleted,
@@ -471,7 +475,18 @@ func softDeleteCommentTx(tx *gorm.DB, comment *model.Comment, handledBy uint, re
 			"admin_note":    reportNote,
 			"appeal_status": gorm.Expr("CASE WHEN appeal_status = ? THEN ? ELSE appeal_status END", model.AppealStatusPending, model.AppealStatusRejected),
 			"appeal_note":   gorm.Expr("CASE WHEN appeal_status = ? THEN ? ELSE appeal_note END", model.AppealStatusPending, reportNote),
-		}).Error
+		}).Error; err != nil {
+		return err
+	}
+	var opName string
+	if handledBy > 0 {
+		_ = tx.Model(&model.User{}).Where("id = ?", handledBy).Pluck("nickname", &opName).Error
+	}
+	var opPtr *uint
+	if handledBy > 0 {
+		opPtr = &handledBy
+	}
+	return moderation.RecordModerationLogTx(tx, model.ModerationTargetComment, comment.ID, comment.Content, model.ModerationActionDelete, opPtr, opName, model.ModerationSourceAdminManual, reportNote)
 }
 
 func (h *CommentHandler) Delete(c *gin.Context) {

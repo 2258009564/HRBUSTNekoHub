@@ -25,6 +25,12 @@ const router = createRouter({
           meta: { title: '举报审核' },
         },
         {
+          path: 'moderation',
+          name: 'moderation',
+          component: () => import('../views/ModerationView.vue'),
+          meta: { title: '审核与隐藏' },
+        },
+        {
           path: 'featured',
           name: 'featured',
           component: () => import('../views/FeaturedView.vue'),
