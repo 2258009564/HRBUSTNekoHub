@@ -6,6 +6,17 @@
 *.key
 *.crt
 
+# Backup credentials and local backup artifacts (never commit)
+backup.env
+*.env
+!backup.env.example
+!deploy/backup.env.example
+backups/
+snapshots/
+*.dump
+*.dump.enc
+*.tar.gz.enc
+
 # Go / Backend build & test artifacts
 *.exe
 *.exe~
