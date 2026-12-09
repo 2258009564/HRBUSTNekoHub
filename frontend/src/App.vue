@@ -1671,7 +1671,7 @@ onUnmounted(() => {
             v-show="!isPreview"
             :class="[
               'flex flex-1 flex-col transition-[opacity,transform] duration-200 ease-emphasized',
-              isPreview ? 'pointer-events-none scale-[0.985] opacity-0' : 'scale-100 opacity-100',
+              isPreview ? 'pointer-events-none scale-[0.985] opacity-0' : 'opacity-100',
             ]"
           >
             <RouterView />

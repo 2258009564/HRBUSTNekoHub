@@ -502,7 +502,7 @@ function visibleReplies(root: CommentItem): CommentItem[] {
     </div>
 
     <!-- 内置底部评论区（仅进入详情可见与可评论） -->
-    <section v-if="isActive" class="space-y-3">
+    <section v-if="isActive" class="space-y-3 pb-20 md:pb-0">
       <div class="flex flex-wrap items-center justify-between gap-2">
         <h3 class="typescale-title-sm font-medium text-on-surface">
           全部评论 ({{ total ?? comments.length }})
@@ -760,57 +760,76 @@ function visibleReplies(root: CommentItem): CommentItem[] {
         </div>
       </div>
 
-      <!-- 底部评论输入区 -->
-      <div class="space-y-2 pt-2">
+      <!-- 底部评论输入区（移动端悬浮置底、输入框往下至屏幕底部羽化渐变；桌面端随详情流置底） -->
+      <div
+        class="pointer-events-none fixed inset-x-0 bottom-0 z-30 space-y-2 md:pointer-events-auto md:static md:z-auto md:pt-2"
+      >
         <div
           v-if="auth.isLoggedIn && !auth.user?.is_verified"
-          class="flex items-center justify-between gap-2 rounded-2xl border border-outline-variant/70 bg-surface-container px-3.5 py-2.5 typescale-body-sm text-on-surface-variant"
+          class="relative px-4 pt-1 pb-[max(0.75rem,var(--bth-android-bottom-inset,env(safe-area-inset-bottom)))] md:static md:p-0"
         >
-          <span>完成校园身份认证后即可发表评论（可正常点赞和举报）</span>
-          <MButton variant="tonal" size="xs" @click="router.push('/profile')">去认证</MButton>
+          <div
+            aria-hidden="true"
+            class="pointer-events-none absolute inset-x-0 top-3 bottom-0 bg-gradient-to-b from-transparent via-surface/80 to-surface md:hidden"
+          />
+          <div
+            class="pointer-events-auto relative z-10 flex items-center justify-between gap-2 rounded-2xl border border-outline-variant/70 bg-surface-container px-3.5 py-2.5 typescale-body-sm text-on-surface-variant shadow-md md:static md:z-auto md:shadow-none"
+          >
+            <span>完成校园身份认证后即可发表评论（可正常点赞和举报）</span>
+            <MButton variant="tonal" size="xs" @click="router.push('/profile')">去认证</MButton>
+          </div>
         </div>
 
         <template v-else>
-          <div
-            v-if="replyTarget"
-            class="flex items-center justify-between rounded-xl bg-surface-container px-3 py-1.5 typescale-label-md text-on-surface-variant"
-          >
-            <span>正在回复 <strong class="text-primary">@{{ replyTarget.nickname }}</strong></span>
-            <MButton variant="text" size="xs" @click="replyTarget = null">取消</MButton>
+          <div v-if="replyTarget" class="px-4 md:px-0">
+            <div
+              class="pointer-events-auto flex items-center justify-between rounded-xl bg-surface-container px-3 py-1.5 typescale-label-md text-on-surface-variant shadow-md md:shadow-none"
+            >
+              <span>正在回复 <strong class="text-primary">@{{ replyTarget.nickname }}</strong></span>
+              <MButton variant="text" size="xs" @click="replyTarget = null">取消</MButton>
+            </div>
           </div>
 
           <div
-            ref="composerRef"
-            :class="[
-              'flex cursor-text gap-2 rounded-2xl border border-outline-variant bg-surface-container px-3 py-1.5 transition-[border-color,box-shadow] spring-effects-fast focus-within:border-primary focus-within:shadow-[inset_0_0_0_1px_var(--md-sys-color-primary)]',
-              isMultiline ? 'flex-col' : 'items-center',
-            ]"
-            @click="($event.target as HTMLElement)?.closest('button') ? undefined : textareaRef?.focus()"
+            class="relative px-4 pt-1 pb-[max(0.75rem,var(--bth-android-bottom-inset,env(safe-area-inset-bottom)))] md:static md:p-0"
           >
-            <textarea
-              ref="textareaRef"
-              v-model="draft"
-              rows="1"
-              :placeholder="auth.isLoggedIn ? (replyTarget ? `回复 @${replyTarget.nickname}...` : '发一条友善的评论吧...') : '登录后即可发表评论...'"
-              aria-label="评论输入框"
-              :class="[
-                'resize-none bg-transparent py-1 typescale-body-md leading-6 text-on-surface outline-none placeholder:select-none placeholder:text-on-surface-variant/65',
-                isMultiline ? 'w-full overflow-y-auto' : 'min-w-0 flex-1 overflow-y-hidden',
-              ]"
-              style="height: 32px"
-              @keydown.ctrl.enter.prevent="submitComment"
+            <div
+              aria-hidden="true"
+              class="pointer-events-none absolute inset-x-0 top-3 bottom-0 bg-gradient-to-b from-transparent via-surface/80 to-surface md:hidden"
             />
-            <div ref="sendWrapRef" :class="['shrink-0', isMultiline ? 'flex justify-end' : '']">
-              <MButton
-                variant="filled"
-                size="xs"
-                icon="send"
-                :loading="submitting"
-                :disabled="!draft.trim()"
-                @click="submitComment"
-              >
-                发送
-              </MButton>
+            <div
+              ref="composerRef"
+              :class="[
+                'pointer-events-auto relative z-10 flex cursor-text gap-2 rounded-2xl border border-outline-variant bg-surface-container px-3 py-1.5 shadow-lg transition-[border-color,box-shadow] spring-effects-fast focus-within:border-primary focus-within:shadow-[inset_0_0_0_1px_var(--md-sys-color-primary)] md:static md:z-auto md:shadow-none',
+                isMultiline ? 'flex-col' : 'items-center',
+              ]"
+              @click="($event.target as HTMLElement)?.closest('button') ? undefined : textareaRef?.focus()"
+            >
+              <textarea
+                ref="textareaRef"
+                v-model="draft"
+                rows="1"
+                :placeholder="auth.isLoggedIn ? (replyTarget ? `回复 @${replyTarget.nickname}...` : '发一条友善的评论吧...') : '登录后即可发表评论...'"
+                aria-label="评论输入框"
+                :class="[
+                  'resize-none bg-transparent py-1 typescale-body-md leading-6 text-on-surface outline-none placeholder:select-none placeholder:text-on-surface-variant/65',
+                  isMultiline ? 'w-full overflow-y-auto' : 'min-w-0 flex-1 overflow-y-hidden',
+                ]"
+                style="height: 32px"
+                @keydown.ctrl.enter.prevent="submitComment"
+              />
+              <div ref="sendWrapRef" :class="['shrink-0', isMultiline ? 'flex justify-end' : '']">
+                <MButton
+                  variant="filled"
+                  size="xs"
+                  icon="send"
+                  :loading="submitting"
+                  :disabled="!draft.trim()"
+                  @click="submitComment"
+                >
+                  发送
+                </MButton>
+              </div>
             </div>
           </div>
         </template>

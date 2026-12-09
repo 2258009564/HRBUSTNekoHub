@@ -51,6 +51,24 @@ const courseChipsOverflow = ref(false)
 let courseChipsResizeObserver: ResizeObserver | null = null
 const activeCollection = ref<CollectionPublic | null>(null)
 const cardGridRef = ref<HTMLElement | null>(null)
+const masonryHostRef = ref<HTMLElement | null>(null)
+const masonryColumns = ref(1)
+const MASONRY_MIN_COL_WIDTH = 340
+const MASONRY_GAP = 16
+
+function computeMasonryColumns(width: number): number {
+  if (width <= 0) return 1
+  return Math.max(1, Math.floor((width + MASONRY_GAP) / (MASONRY_MIN_COL_WIDTH + MASONRY_GAP)))
+}
+
+const masonryColumnItems = computed(() => {
+  const cols = Math.max(1, masonryColumns.value)
+  const buckets: Material[][] = Array.from({ length: cols }, () => [])
+  materials.value.forEach((item, index) => {
+    buckets[index % cols]!.push(item)
+  })
+  return buckets
+})
 const reporting = ref<Material | null>(null)
 const outdatedTarget = ref<Material | null>(null)
 const outdatedMode = ref<'manage' | 'feedback'>('feedback')
@@ -553,7 +571,7 @@ watch(
 )
 
 /* -------------------------------------------------- 卡片换位与宽变一次到位 FLIP 动画 */
-const prevCardRects = new Map<HTMLElement, { left: number; top: number; width: number }>()
+const prevCardRects = new Map<string, { left: number; top: number; width: number }>()
 const activeFlipAnimations = new WeakMap<HTMLElement, Animation>()
 let gridResizeObserver: ResizeObserver | null = null
 let lastObservedGridWidth = 0
@@ -564,15 +582,15 @@ function snapshotCardOffsets() {
   const grid = cardGridRef.value
   if (!grid) return
   lastObservedGridWidth = grid.clientWidth
-  for (const child of Array.from(grid.children)) {
-    if (child instanceof HTMLElement) {
-      const rect = child.getBoundingClientRect()
-      prevCardRects.set(child, {
-        left: rect.left,
-        top: rect.top,
-        width: rect.width,
-      })
-    }
+  for (const child of Array.from(grid.querySelectorAll<HTMLElement>('[data-masonry-card]'))) {
+    const id = child.dataset.materialId
+    if (!id) continue
+    const rect = child.getBoundingClientRect()
+    prevCardRects.set(id, {
+      left: rect.left,
+      top: rect.top,
+      width: rect.width,
+    })
   }
 }
 
@@ -581,13 +599,14 @@ function animateCardReposition(animateWidth = false) {
   if (!grid) return
   const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
 
-  for (const child of Array.from(grid.children)) {
-    if (!(child instanceof HTMLElement)) continue
+  for (const child of Array.from(grid.querySelectorAll<HTMLElement>('[data-masonry-card]'))) {
+    const id = child.dataset.materialId
+    if (!id) continue
     // 先暂时取消旧动画以读取真实最终布局位置
     activeFlipAnimations.get(child)?.cancel()
     const rect = child.getBoundingClientRect()
-    const prev = prevCardRects.get(child)
-    prevCardRects.set(child, { left: rect.left, top: rect.top, width: rect.width })
+    const prev = prevCardRects.get(id)
+    prevCardRects.set(id, { left: rect.left, top: rect.top, width: rect.width })
 
     if (!prev || reduceMotion || rect.width <= 0) continue
     const dx = prev.left - rect.left
@@ -626,10 +645,13 @@ watch(
     layoutFlipPending = true
     snapshotCardOffsets()
     await nextTick()
-    if (cardGridRef.value) {
-      lastObservedGridWidth = cardGridRef.value.clientWidth
-      animateCardReposition(true)
+    if (masonryHostRef.value) {
+      const w = masonryHostRef.value.clientWidth
+      lastObservedGridWidth = w
+      masonryColumns.value = computeMasonryColumns(w)
+      await nextTick()
     }
+    animateCardReposition(true)
     layoutFlipPending = false
   },
   { flush: 'sync' },
@@ -642,12 +664,11 @@ watch(
       prevCardRects.clear()
       return
     }
+    if (masonryHostRef.value) {
+      masonryColumns.value = computeMasonryColumns(masonryHostRef.value.clientWidth)
+    }
     await nextTick()
     snapshotCardOffsets()
-    if (cardGridRef.value && gridResizeObserver) {
-      gridResizeObserver.disconnect()
-      gridResizeObserver.observe(cardGridRef.value)
-    }
   },
 )
 
@@ -655,13 +676,28 @@ onMounted(async () => {
   courseChipsResizeObserver = new ResizeObserver(() => {
     measureCourseChipsOverflow()
   })
-  gridResizeObserver = new ResizeObserver(() => {
-    const grid = cardGridRef.value
-    if (!grid || layoutFlipPending) return
-    if (Math.abs(grid.clientWidth - lastObservedGridWidth) < 2) return
-    lastObservedGridWidth = grid.clientWidth
+  gridResizeObserver = new ResizeObserver(async (entries) => {
+    const entry = entries[0]
+    const width = entry?.contentRect.width ?? masonryHostRef.value?.clientWidth ?? 0
+    if (width <= 0) return
+    const nextCols = computeMasonryColumns(width)
+    if (nextCols !== masonryColumns.value) {
+      snapshotCardOffsets()
+      masonryColumns.value = nextCols
+      await nextTick()
+      lastObservedGridWidth = width
+      animateCardReposition(false)
+      return
+    }
+    if (!cardGridRef.value || layoutFlipPending) return
+    if (Math.abs(width - lastObservedGridWidth) < 2) return
+    lastObservedGridWidth = width
     animateCardReposition(false)
   })
+  if (masonryHostRef.value) {
+    masonryColumns.value = computeMasonryColumns(masonryHostRef.value.clientWidth)
+    gridResizeObserver.observe(masonryHostRef.value)
+  }
   await Promise.all([catalog.loadMajors(), loadMaterials()])
   await syncDeepLinkComment()
 })
@@ -821,50 +857,58 @@ onUnmounted(() => {
       </div>
     </MBanner>
 
-    <div
-      v-if="loading"
-      class="grid gap-4 [grid-template-columns:repeat(auto-fill,minmax(min(100%,340px),1fr))]"
-    >
-      <MCard v-for="index in 6" :key="index" variant="outlined">
-        <MSkeleton variant="text" :lines="4" />
-      </MCard>
-    </div>
-
-    <MEmptyState
-      v-else-if="!loadError && materials.length === 0"
-      icon="folder_open"
-      title="当前筛选条件下暂无资料"
-      description="可以直接关联其他专业已有课程到本目录，或成为第一个分享该课程资料的同学"
-    >
-      <template #actions>
-        <MButton v-if="hasActiveFilters" variant="tonal" @click="resetAllFilters">
-          查看全部资料
-        </MButton>
-        <MButton
-          v-if="activeMajorObj && activeMajorObj.code !== 'GENERAL'"
-          variant="tonal"
-          icon="link"
-          @click="linkCourseOpen = true"
-        >
-          关联跨专业课程
-        </MButton>
-        <MButton variant="filled" icon="upload" @click="catalog.requestUpload()">
-          上传资料
-        </MButton>
-      </template>
-    </MEmptyState>
-
-    <div
-      v-else-if="materials.length > 0"
-      ref="cardGridRef"
-      class="grid gap-4 [grid-template-columns:repeat(auto-fill,minmax(min(100%,340px),1fr))]"
-    >
-      <MCard
-        v-for="item in materials"
-        :key="item.id"
-        variant="outlined"
-        class="flex h-full min-w-0 flex-col transition-[box-shadow,border-color] spring-effects-fast hover:border-outline hover:shadow-xs"
+    <div ref="masonryHostRef" class="w-full">
+      <div
+        v-if="loading"
+        class="grid gap-4 [grid-template-columns:repeat(auto-fill,minmax(min(100%,340px),1fr))]"
       >
+        <MCard v-for="index in 6" :key="index" variant="outlined">
+          <MSkeleton variant="text" :lines="4" />
+        </MCard>
+      </div>
+
+      <MEmptyState
+        v-else-if="!loadError && materials.length === 0"
+        icon="folder_open"
+        title="当前筛选条件下暂无资料"
+        description="可以直接关联其他专业已有课程到本目录，或成为第一个分享该课程资料的同学"
+      >
+        <template #actions>
+          <MButton v-if="hasActiveFilters" variant="tonal" @click="resetAllFilters">
+            查看全部资料
+          </MButton>
+          <MButton
+            v-if="activeMajorObj && activeMajorObj.code !== 'GENERAL'"
+            variant="tonal"
+            icon="link"
+            @click="linkCourseOpen = true"
+          >
+            关联跨专业课程
+          </MButton>
+          <MButton variant="filled" icon="upload" @click="catalog.requestUpload()">
+            上传资料
+          </MButton>
+        </template>
+      </MEmptyState>
+
+      <div
+        v-else-if="materials.length > 0"
+        ref="cardGridRef"
+        class="flex items-start gap-4"
+      >
+        <div
+          v-for="(colItems, colIdx) in masonryColumnItems"
+          :key="`col-${colIdx}`"
+          class="flex min-w-0 flex-1 flex-col gap-4"
+        >
+          <MCard
+            v-for="item in colItems"
+            :key="item.id"
+            data-masonry-card
+            :data-material-id="item.id"
+            variant="outlined"
+            class="flex min-w-0 flex-col transition-[box-shadow,border-color] spring-effects-fast hover:border-outline hover:shadow-xs"
+          >
         <div class="flex items-start gap-2.5">
           <div class="mt-0.5 flex shrink-0 items-center gap-1.5">
             <MTag
@@ -1163,7 +1207,9 @@ onUnmounted(() => {
             </MButton>
           </div>
         </div>
-      </MCard>
+          </MCard>
+        </div>
+      </div>
     </div>
 
     <MPagination
