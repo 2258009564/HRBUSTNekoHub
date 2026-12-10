@@ -12,7 +12,7 @@ import SpreadsheetPreview from './office/SpreadsheetPreview.vue'
 
 const PdfPreview = defineAsyncComponent(() => import('./pdf/PdfPreview.vue'))
 
-const APP_TITLE = '理工猫娘聚集地'
+const APP_TITLE = '理工猫咖'
 const PREVIEW_SIZE_WARN_BYTES = 30 * 1024 * 1024
 
 const props = defineProps<{

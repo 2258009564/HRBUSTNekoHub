@@ -200,14 +200,14 @@ onMounted(() => {
           <source srcset="/hrbustnekohub.webp" type="image/webp" />
           <img
             src="/hrbustnekohub.png"
-            alt="HRBUSTNekoHub"
+            alt="理工猫咖"
             width="192"
             height="192"
             class="h-9 w-9 shrink-0 rounded-xl object-contain"
           />
         </picture>
         <span class="truncate font-neko text-[32px] leading-none text-primary">
-          喵喵枢纽
+          理工猫咖
         </span>
       </RouterLink>
     </div>

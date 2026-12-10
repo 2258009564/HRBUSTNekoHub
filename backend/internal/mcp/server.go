@@ -302,7 +302,7 @@ func (s *Server) handleInitialize(c *gin.Context, req rpcRequest) (*rpcResponse,
 			"name":    "hrbust-nekohub",
 			"version": "1.0.0",
 		},
-		"instructions": "HRBUSTNekoHub MCP Server：支持公开检索学院/专业/课程/专题/资料/动态；" +
+		"instructions": "理工猫咖（HRBUSTNekoHub）MCP Server：支持公开检索学院/专业/课程/专题/资料/动态；" +
 			"通过 Authorization: Bearer nh_up_... 或 auth_login 登录后可下载、预览、上传并管理自己的资料；" +
 			"无法使用 MCP 时可降级使用 /agent.txt 中的普通网页 REST 接口。",
 	}
@@ -390,7 +390,7 @@ func (s *Server) handleToolCall(ctx context.Context, authHeader string, sess *Se
 		}
 		data["authenticated"] = true
 		data["auth_source"] = source
-		return rpcOKResp(req.ID, okToolResult("已登录 NekoHub Agent 账号", data))
+		return rpcOKResp(req.ID, okToolResult("已登录理工猫咖 Agent 账号", data))
 
 	case "auth_login":
 		rawKey := strArg(params.Arguments, "agent_key")
@@ -736,7 +736,7 @@ func (s *Server) handlePromptGet(req rpcRequest) rpcResponse {
 			strings.TrimSpace(params.Arguments["category"]),
 		)
 		return rpcOKResp(req.ID, map[string]any{
-			"description": "在 HRBUSTNekoHub 脱敏并上传学习资料",
+			"description": "在理工猫咖（HRBUSTNekoHub）脱敏并上传学习资料",
 			"messages": []map[string]any{{
 				"role":    "user",
 				"content": map[string]any{"type": "text", "text": text},
@@ -749,7 +749,7 @@ func (s *Server) handlePromptGet(req rpcRequest) rpcResponse {
 		}
 		text := buildSearchAndDownloadPrompt(query, strings.TrimSpace(params.Arguments["download_dir"]))
 		return rpcOKResp(req.ID, map[string]any{
-			"description": "在 HRBUSTNekoHub 搜索并下载学习资料",
+			"description": "在理工猫咖（HRBUSTNekoHub）搜索并下载学习资料",
 			"messages": []map[string]any{{
 				"role":    "user",
 				"content": map[string]any{"type": "text", "text": text},

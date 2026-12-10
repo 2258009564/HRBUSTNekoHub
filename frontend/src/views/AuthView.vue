@@ -291,13 +291,13 @@ async function submitResetPassword() {
           <source srcset="/hrbustnekohub.webp" type="image/webp" />
           <img
             src="/hrbustnekohub.png"
-            alt="HRBUSTNekoHub"
+            alt="理工猫咖"
             width="192"
             height="192"
             class="h-14 w-14 rounded-2xl object-contain drop-shadow-sm"
           />
         </picture>
-        <h1 id="auth-heading" class="typescale-headline-sm text-on-surface">欢迎使用 HRBUSTNekoHub</h1>
+        <h1 id="auth-heading" class="typescale-headline-sm text-on-surface">欢迎使用理工猫咖</h1>
         <p class="mt-1 typescale-body-md text-on-surface-variant">
           登录后即可免费下载全校学习资料
         </p>

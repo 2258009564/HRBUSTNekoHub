@@ -80,7 +80,7 @@ async function handleQuickLogin() {
   >
     <div v-if="account" class="space-y-4">
       <p class="typescale-body-sm text-on-surface-variant">
-        你在 BetterHRBUST 当前登录的学号已绑定下方 NekoHub 账号，可一键快捷登录；也可选择暂不登录直接浏览资料。
+        你在 BetterHRBUST 当前登录的学号已绑定下方理工猫咖账号，可一键快捷登录；也可选择暂不登录直接浏览资料。
       </p>
 
       <div class="flex items-center gap-3 rounded-2xl border border-outline-variant/60 bg-surface-container-low p-3.5">

@@ -139,7 +139,7 @@ function handleLogout() {
                 <source srcset="/hrbustnekohub.webp" type="image/webp" />
                 <img
                   src="/hrbustnekohub.png"
-                  alt="HRBUSTNekoHub Admin"
+                  alt="理工猫咖 Admin"
                   width="192"
                   height="192"
                   class="h-8 w-8 shrink-0 rounded-xl object-contain"
@@ -169,7 +169,7 @@ function handleLogout() {
                   <source srcset="/hrbustnekohub.webp" type="image/webp" />
                   <img
                     src="/hrbustnekohub.png"
-                    alt="HRBUSTNekoHub Admin"
+                    alt="理工猫咖 Admin"
                     width="192"
                     height="192"
                     class="h-9 w-9 shrink-0 rounded-xl object-contain"
@@ -244,7 +244,7 @@ function handleLogout() {
             <source srcset="/hrbustnekohub.webp" type="image/webp" />
             <img
               src="/hrbustnekohub.png"
-              alt="HRBUSTNekoHub Admin"
+              alt="理工猫咖 Admin"
               width="192"
               height="192"
               class="h-9 w-9 shrink-0 rounded-xl object-contain"

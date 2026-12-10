@@ -575,7 +575,7 @@ func (h *AuthHandler) QuickLoginBetterHRBUST(c *gin.Context) {
 	var user model.User
 	if err := h.db.Preload("Major").Where("student_id_hash = ? AND is_verified = ?", studentHash, true).First(&user).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			c.JSON(http.StatusNotFound, gin.H{"error": "该学号尚未绑定任何 NekoHub 账号"})
+			c.JSON(http.StatusNotFound, gin.H{"error": "该学号尚未绑定任何理工猫咖账号"})
 			return
 		}
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "快捷登录查询失败"})

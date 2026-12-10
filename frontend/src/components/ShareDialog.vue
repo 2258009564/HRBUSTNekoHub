@@ -21,7 +21,7 @@ const sharing = ref(false)
 
 const shareCopyText = computed(() => {
   const detail = props.subtitle ? `（${props.subtitle}）` : ''
-  return `【HRBUSTNekoHub 学习资料分享】${props.title}${detail}\n直达链接：${props.url}`
+  return `【理工猫咖 学习资料分享】${props.title}${detail}\n直达链接：${props.url}`
 })
 
 const canNativeShare = computed(() => typeof navigator !== 'undefined' && typeof navigator.share === 'function')

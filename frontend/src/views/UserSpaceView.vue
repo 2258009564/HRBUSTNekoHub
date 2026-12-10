@@ -270,7 +270,7 @@ async function loadSpaceOverview() {
   try {
     const res = await apiRequest<PublicUserSpaceData>(`/api/users/${targetUserId.value}/space`)
     spaceData.value = res
-    document.title = `${res.user.nickname} 的空间 · 理工猫娘聚集地`
+    document.title = `${res.user.nickname} 的空间 · 理工猫咖`
     syncTopbarState()
     await ensureTabLoaded(activeTab.value)
   } catch (e) {

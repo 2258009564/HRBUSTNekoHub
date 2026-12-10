@@ -94,7 +94,7 @@ function copyAgentPrompt() {
   const modeHint = mcpAvailable.value
     ? `优先连接 MCP 服务 ${mcpUrl.value}（若当前环境无法使用 MCP，则自动降级遵循 ${siteOrigin.value}/agent.txt 调用普通网页接口${apiHint}）`
     : `当前未启用 MCP，请遵循 ${siteOrigin.value}/agent.txt 直接使用普通网页接口${apiHint}`
-  const prompt = `请接入 HRBUSTNekoHub（${modeHint}），使用临时密钥 ${token.value} 登录，帮我搜索、查看或下载资料。`
+  const prompt = `请接入理工猫咖（HRBUSTNekoHub，${modeHint}），使用临时密钥 ${token.value} 登录，帮我搜索、查看或下载资料。`
   copyText(prompt, 'Agent 通用指令已复制', '复制失败，请手动复制指南链接和密钥')
 }
 
@@ -103,7 +103,7 @@ function copyUploadPrompt() {
   const modeHint = mcpAvailable.value
     ? `优先通过 MCP（${mcpUrl.value}）调用工具完成上传闭环；若无法使用 MCP，则降级按 ${siteOrigin.value}/upload.txt 调用普通网页接口${apiHint}`
     : `请按 ${siteOrigin.value}/upload.txt 使用普通网页接口${apiHint}`
-  const prompt = `根据 ${siteOrigin.value}/upload.txt 搜索我的学习资料，按每份资料的内容匹配对应课程或专业专题，脱敏后逐份上传到 HRBUSTNekoHub（${modeHint}）。临时密钥是 ${token.value}。`
+  const prompt = `根据 ${siteOrigin.value}/upload.txt 搜索我的学习资料，按每份资料的内容匹配对应课程或专业专题，脱敏后逐份上传到理工猫咖（HRBUSTNekoHub，${modeHint}）。临时密钥是 ${token.value}。`
   copyText(prompt, 'Agent 上传指令已复制', '复制失败，请手动复制指南链接和密钥')
 }
 

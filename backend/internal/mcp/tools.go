@@ -337,13 +337,13 @@ func allResources() []resourceDef {
 	return []resourceDef{
 		{
 			URI:         "nekohub://guides/agent",
-			Name:        "NekoHub Agent 接入与降级指南",
+			Name:        "理工猫咖 Agent 接入与降级指南",
 			Description: "涵盖 MCP 工具说明与不可用时的普通网页 REST 接口降级指南",
 			MimeType:    "text/markdown",
 		},
 		{
 			URI:         "nekohub://guides/upload",
-			Name:        "NekoHub 学习资料脱敏与上传规范",
+			Name:        "理工猫咖 学习资料脱敏与上传规范",
 			Description: "本地隐私脱敏、课程/专业分类规则、预签名直传闭环与重试规范",
 			MimeType:    "text/markdown",
 		},
@@ -366,7 +366,7 @@ func allPrompts() []promptDef {
 	return []promptDef{
 		{
 			Name:        "nekohub-upload-materials",
-			Description: "扫描本地学习资料、执行隐私脱敏并按课程/专业分类上传到 HRBUSTNekoHub",
+			Description: "扫描本地学习资料、执行隐私脱敏并按课程/专业分类上传到理工猫咖（HRBUSTNekoHub）",
 			Arguments: []promptArg{
 				{Name: "target_path", Description: "待整理的本地目录或文件路径（可选）"},
 				{Name: "category", Description: "偏好资料分类：course 或 major（可选）"},
@@ -374,7 +374,7 @@ func allPrompts() []promptDef {
 		},
 		{
 			Name:        "nekohub-search-and-download",
-			Description: "在 HRBUSTNekoHub 检索课程/专业学习资料并下载指定文件",
+			Description: "在理工猫咖（HRBUSTNekoHub）检索课程/专业学习资料并下载指定文件",
 			Arguments: []promptArg{
 				{Name: "query", Description: "课程名、专业名或资料关键词", Required: true},
 				{Name: "download_dir", Description: "本地保存目录（可选）"},

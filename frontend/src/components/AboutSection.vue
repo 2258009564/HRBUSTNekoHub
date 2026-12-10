@@ -80,7 +80,7 @@ onMounted(() => {
             <source srcset="/hrbustnekohub.webp" type="image/webp" />
             <img
               src="/hrbustnekohub.png"
-              alt="HRBUSTNekoHub 喵喵枢纽"
+              alt="理工猫咖"
               width="192"
               height="192"
               class="h-14 w-14 rounded-2xl object-contain"
@@ -88,11 +88,11 @@ onMounted(() => {
           </picture>
           <div class="min-w-0 space-y-1">
             <div class="flex flex-wrap items-center gap-2">
-              <h2 class="typescale-title-lg font-semibold text-on-surface">HRBUSTNekoHub 喵喵枢纽</h2>
+              <h2 class="typescale-title-lg font-semibold text-on-surface">理工猫咖</h2>
               <MTag :label="PROJECT_LICENSE.license" tone="neutral" />
             </div>
             <p class="typescale-body-sm text-on-surface-variant">
-              哈尔滨理工大学开源学习资料共享平台。
+              HRBUSTNekoHub · 哈尔滨理工大学开源学习资料共享平台。
             </p>
           </div>
         </div>

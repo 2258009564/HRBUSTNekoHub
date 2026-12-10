@@ -22,7 +22,7 @@ import (
 //go:embed assets/logo.png
 var embeddedLogoPNG []byte
 
-const brandName = "理工猫娘聚集地NekoHub"
+const brandName = "理工猫咖"
 
 var ErrNotConfigured = errors.New("smtp not configured")
 

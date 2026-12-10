@@ -104,7 +104,7 @@ limitations under the License.`
 
 export const PROJECT_LICENSE: OpenSourceLicenseItem = {
   id: 'hrbust-nekohub',
-  name: 'HRBUSTNekoHub（本项目）',
+  name: '理工猫咖 · HRBUSTNekoHub（本项目）',
   category: 'project',
   license: 'MIT',
   copyright: '2026 Glassous',

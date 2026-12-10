@@ -1038,14 +1038,14 @@ onUnmounted(() => {
                 <source srcset="/hrbustnekohub.webp" type="image/webp" />
                 <img
                   src="/hrbustnekohub.png"
-                  alt="HRBUSTNekoHub"
+                  alt="理工猫咖"
                   width="192"
                   height="192"
                   class="h-8 w-8 shrink-0 rounded-xl object-contain sm:h-9 sm:w-9"
                 />
               </picture>
               <span class="truncate font-neko text-[26px] leading-none text-primary sm:text-[32px]">
-                喵喵枢纽
+                理工猫咖
               </span>
             </RouterLink>
 
@@ -2067,7 +2067,7 @@ onUnmounted(() => {
             <source srcset="/hrbustnekohub.webp" type="image/webp" />
             <img
               src="/hrbustnekohub.png"
-              alt="HRBUSTNekoHub"
+              alt="理工猫咖"
               width="192"
               height="192"
               :class="['shrink-0 rounded-xl object-contain', inBetterHRBUSTAndroid ? 'h-8 w-8' : 'h-9 w-9']"
@@ -2079,7 +2079,7 @@ onUnmounted(() => {
               inBetterHRBUSTAndroid ? 'text-[22px]' : 'text-[32px]',
             ]"
           >
-            喵喵枢纽
+            理工猫咖
           </span>
         </RouterLink>
       </template>

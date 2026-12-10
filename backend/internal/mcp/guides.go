@@ -4,7 +4,7 @@ import "fmt"
 
 // AgentGuideMarkdown returns the unified MCP + REST fallback guide for Agents.
 func AgentGuideMarkdown() string {
-	return `# HRBUSTNekoHub Agent 接入与降级指南
+	return `# 理工猫咖（HRBUSTNekoHub）Agent 接入与降级指南
 
 ## 1. 优先通过 MCP 接入
 - 端点：/api/mcp（Streamable HTTP，JSON-RPC 2.0）
@@ -48,7 +48,7 @@ func AgentGuideMarkdown() string {
 
 // UploadGuideMarkdown returns the local redaction, classification, and upload workflow guide.
 func UploadGuideMarkdown() string {
-	return `# HRBUSTNekoHub 学习资料脱敏与上传指南
+	return `# 理工猫咖（HRBUSTNekoHub）学习资料脱敏与上传指南
 
 ## 1. 隐私与安全红线
 1. 仅处理用户明确授权分享的学习资料；跳过系统目录、隐藏目录、账号配置、密钥、成绩单与个人证件。
@@ -80,7 +80,7 @@ func buildUploadMaterialsPrompt(targetPath, category string) string {
 	if category == "course" || category == "major" {
 		catHint = fmt.Sprintf("用户偏好分类：%s。", category)
 	}
-	return fmt.Sprintf(`请按 HRBUSTNekoHub 规范整理并上传学习资料：
+	return fmt.Sprintf(`请按理工猫咖（HRBUSTNekoHub）规范整理并上传学习资料：
 1. %s %s
 2. 先检查 auth_status 确认已登录且 can_upload=true；若未登录请提示用户在个人中心「Agent 与 MCP 接入」生成 nh_up_... 临时密钥并调用 auth_login。
 3. 对每份资料制作脱敏副本（去除姓名、学号、邮箱、批注、隐藏层、EXIF 等敏感信息），计算字节大小与 SHA-256。
@@ -94,7 +94,7 @@ func buildSearchAndDownloadPrompt(query, downloadDir string) string {
 	if downloadDir != "" {
 		dirHint = fmt.Sprintf("下载保存目标目录：%s。", downloadDir)
 	}
-	return fmt.Sprintf(`请在 HRBUSTNekoHub 检索并下载资料：
+	return fmt.Sprintf(`请在理工猫咖（HRBUSTNekoHub）检索并下载资料：
 1. 检索关键词/需求：%s。
 2. 调用 list_majors、list_courses、list_major_collections 与 search_materials（必要时查看 get_material、get_material_comments 或 search_dynamics）定位最匹配的资料。
 3. 向用户展示候选资料的标题、课程/专题、文件格式大小、点赞/下载/过时状态及网页链接 /#/?material=<id>。

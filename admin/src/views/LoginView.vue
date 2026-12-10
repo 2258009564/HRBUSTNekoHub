@@ -46,7 +46,7 @@ async function submitLogin() {
           <source srcset="/hrbustnekohub.webp" type="image/webp" />
           <img
             src="/hrbustnekohub.png"
-            alt="HRBUSTNekoHub Admin"
+            alt="理工猫咖 Admin"
             width="192"
             height="192"
             class="h-12 w-12 shrink-0 rounded-xl object-contain"
@@ -54,7 +54,7 @@ async function submitLogin() {
         </picture>
         <div>
           <h1 class="typescale-headline-sm text-on-surface">管理员登录</h1>
-          <p class="typescale-body-sm text-on-surface-variant">仅限 HRBUSTNekoHub 管理员账号访问</p>
+          <p class="typescale-body-sm text-on-surface-variant">仅限理工猫咖管理员账号访问</p>
         </div>
       </div>
 

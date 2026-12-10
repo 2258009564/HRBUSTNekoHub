@@ -1,4 +1,4 @@
-# HRBUSTNekoHub（理工猫娘聚集地）
+# 理工猫咖（HRBUSTNekoHub）
 
 面向哈尔滨理工大学的课程学习资料共享平台，采用 **Go 后端 + PostgreSQL + S3/Cloudflare R2 多号存储池直传 + Vue 3 双端（用户端 / 独立管理后台）** 架构设计，前后端完全分离，界面基于自研 **Material Design 3 Expressive (`m3`)** 组件与设计令牌系统构建。
 
