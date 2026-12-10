@@ -1634,17 +1634,17 @@ onUnmounted(() => {
             </MBadge>
           </MTooltip>
 
-          <MButton
-            v-if="isProfile && auth.isLoggedIn"
-            variant="outlined"
-            size="s"
-            tone="error"
-            icon="logout"
-            @click="handleLogout"
-          >
-            <span class="hidden sm:inline">退出登录</span>
-            <span class="sm:hidden">退出</span>
-          </MButton>
+          <span v-if="isProfile && auth.isLoggedIn" class="hidden md:inline-flex">
+            <MButton
+              variant="outlined"
+              size="s"
+              tone="error"
+              icon="logout"
+              @click="handleLogout"
+            >
+              退出登录
+            </MButton>
+          </span>
 
           <RouterLink
             v-if="!isProfile && auth.isLoggedIn && auth.user"

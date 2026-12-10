@@ -83,6 +83,12 @@ function selectSection(section: ProfileSection) {
   router.push({ name: 'profile-section', params: { section } })
 }
 
+function handleLogout() {
+  auth.logout()
+  snackbar.show('已退出登录')
+  router.push('/')
+}
+
 watch(
   () => [route.name, route.query.tab] as const,
   ([name, tab]) => {
@@ -807,6 +813,19 @@ onMounted(async () => {
             </div>
           </MCard>
         </nav>
+
+        <!-- 响应式（移动端）：退出登录移至设置列表底部 -->
+        <div class="md:hidden">
+          <MButton
+            variant="outlined"
+            tone="error"
+            icon="logout"
+            block
+            @click="handleLogout"
+          >
+            退出登录
+          </MButton>
+        </div>
       </aside>
 
       <!-- 右侧：当前选中的具体设置或记录面板（移动端仅在三级子页显示） -->
