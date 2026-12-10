@@ -55,7 +55,7 @@ const columns: MDataTableColumn[] = [
   { key: 'actor_name', label: '操作人', width: '140px' },
   { key: 'target_label', label: '目标' },
   { key: 'result', label: '结果', width: '90px' },
-  { key: 'ip', label: 'IP', width: '140px' },
+  { key: 'ip', label: 'IP', width: '200px' },
 ]
 
 const detailOpen = ref(false)
@@ -165,7 +165,10 @@ onMounted(() => list.load())
         <MTag :label="auditResultLabel(row.result)" :tone="resultTone(row.result)" />
       </template>
       <template #cell-ip="{ row }">
-        <span class="font-mono typescale-label-sm text-on-surface-variant">{{ row.ip || '—' }}</span>
+        <div class="font-mono typescale-label-sm text-on-surface-variant">{{ row.ip || '—' }}</div>
+        <div v-if="row.ip_location" class="line-clamp-1 typescale-label-sm text-on-surface-variant">
+          {{ row.ip_location }}
+        </div>
       </template>
       <template #row-actions="{ row }">
         <MButton variant="text" size="s" icon="visibility" @click="openDetail(row as AuditLogItem)">详情</MButton>
@@ -195,6 +198,7 @@ onMounted(() => list.load())
             <div><span class="text-on-surface-variant">角色：</span>{{ active.actor_role || '—' }}</div>
             <div><span class="text-on-surface-variant">目标：</span>{{ active.target_type || '—' }} #{{ active.target_id || 0 }}</div>
             <div><span class="text-on-surface-variant">IP：</span>{{ active.ip || '—' }}</div>
+            <div><span class="text-on-surface-variant">IP 归属地：</span>{{ active.ip_location || '—' }}</div>
             <div class="sm:col-span-2"><span class="text-on-surface-variant">原因：</span>{{ active.reason || '—' }}</div>
             <div class="sm:col-span-2 break-all">
               <span class="text-on-surface-variant">Request ID：</span>{{ active.request_id || '—' }}

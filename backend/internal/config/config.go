@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net"
 	"os"
 	"strconv"
 	"strings"
@@ -15,6 +16,16 @@ const (
 	defaultDevStudentIDHashSalt = "dev-insecure-student-id-salt-change-me"
 	defaultDevJWTSecret         = "dev-insecure-jwt-secret-change-me"
 	defaultAdminPassword        = "AdminChangeMe123!"
+
+	// defaultTrustedProxies covers loopback plus the private ranges Docker
+	// bridge networks use. The backend container is published on
+	// 127.0.0.1:18086, so the 1Panel/nginx hop always arrives from the bridge
+	// gateway (e.g. 172.20.0.1); without these ranges Gin ignores
+	// X-Forwarded-For and every audit row records the proxy IP instead of the
+	// real client.
+	defaultTrustedProxies = "127.0.0.1,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7"
+
+	defaultIPGeoAPIURL = "https://ipwho.is/{ip}?lang=zh-CN"
 )
 
 // BucketSeed represents a single S3-compatible bucket node in S3_POOL_JSON or single-bucket fallback.
@@ -69,6 +80,11 @@ type Config struct {
 	MCPEnabled bool
 
 	TrustedProxies []string
+
+	IPGeoEnabled  bool
+	IPGeoAPIURL   string
+	IPGeoTimeout  time.Duration
+	IPGeoCacheTTL time.Duration
 
 	RateLimitEnabled       bool
 	LoginIPLimitPerMin     int
@@ -153,7 +169,9 @@ func Load() (*Config, error) {
 		studentIDSalt = defaultDevStudentIDHashSalt
 	}
 
-	trustedProxies := splitCSV(getEnv("TRUSTED_PROXIES", "127.0.0.1,::1"))
+	trustedProxies := splitCSV(getEnv("TRUSTED_PROXIES", defaultTrustedProxies))
+	ipGeoURL := strings.TrimSpace(getEnv("IP_GEO_API_URL", defaultIPGeoAPIURL))
+	ipGeoEnabled := getEnvBool("IP_GEO_ENABLED", ipGeoURL != "") && ipGeoURL != ""
 	passwordMinLen := int(getEnvInt64("PASSWORD_MIN_LENGTH", 8))
 	if passwordMinLen < 8 {
 		passwordMinLen = 8
@@ -210,11 +228,15 @@ func Load() (*Config, error) {
 		BetterHRBUSTExpectedAud:  strings.TrimSpace(getEnv("BETTERHRBUST_SSO_AUDIENCE", "hrbust-nekohub")),
 		MCPEnabled:               getEnvBool("MCP_ENABLED", true),
 
-		TrustedProxies:        trustedProxies,
-		RateLimitEnabled:      getEnvBool("RATE_LIMIT_ENABLED", true),
-		LoginIPLimitPerMin:    clampInt(getEnvInt64("LOGIN_IP_LIMIT_PER_MIN", 120), 1, 10000),
-		LoginEmailMaxFailures: clampInt(getEnvInt64("LOGIN_EMAIL_MAX_FAILURES", 5), 1, 1000),
-		LoginEmailWindow:      time.Duration(clampInt(getEnvInt64("LOGIN_EMAIL_WINDOW_MINUTES", 15), 1, 1440)) * time.Minute,
+		TrustedProxies:         trustedProxies,
+		IPGeoEnabled:           ipGeoEnabled,
+		IPGeoAPIURL:            ipGeoURL,
+		IPGeoTimeout:           time.Duration(clampInt(getEnvInt64("IP_GEO_TIMEOUT_MS", 1500), 200, 10000)) * time.Millisecond,
+		IPGeoCacheTTL:          time.Duration(clampInt(getEnvInt64("IP_GEO_CACHE_TTL_MINUTES", 1440), 1, 44640)) * time.Minute,
+		RateLimitEnabled:       getEnvBool("RATE_LIMIT_ENABLED", true),
+		LoginIPLimitPerMin:     clampInt(getEnvInt64("LOGIN_IP_LIMIT_PER_MIN", 120), 1, 10000),
+		LoginEmailMaxFailures:  clampInt(getEnvInt64("LOGIN_EMAIL_MAX_FAILURES", 5), 1, 1000),
+		LoginEmailWindow:       time.Duration(clampInt(getEnvInt64("LOGIN_EMAIL_WINDOW_MINUTES", 15), 1, 1440)) * time.Minute,
 		SendCodeIPLimitPerHour: clampInt(getEnvInt64("SEND_CODE_IP_LIMIT_PER_HOUR", 100), 1, 100000),
 		RegisterIPLimitPerHour: clampInt(getEnvInt64("REGISTER_IP_LIMIT_PER_HOUR", 50), 1, 100000),
 		ContentPostLimitPer10:  clampInt(getEnvInt64("CONTENT_POST_LIMIT_PER_10MIN", 20), 1, 100000),
@@ -331,6 +353,13 @@ func validateProductionConfig(cfg *Config) error {
 	}
 	if len(cfg.TrustedProxies) == 0 {
 		log.Println("WARNING: TRUSTED_PROXIES is empty; all requests will share the reverse proxy IP for rate limiting")
+	}
+	for _, entry := range cfg.TrustedProxies {
+		if _, _, err := net.ParseCIDR(entry); err != nil {
+			if net.ParseIP(entry) == nil {
+				log.Printf("WARNING: TRUSTED_PROXIES entry %q is neither an IP nor a CIDR and will be ignored", entry)
+			}
+		}
 	}
 	return nil
 }

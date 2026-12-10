@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"hrbust-nekohub/internal/model"
+	"hrbust-nekohub/internal/pkg/clientip"
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
@@ -83,7 +84,7 @@ func (r *Recorder) Record(c *gin.Context, e Event) {
 		TargetLabel: truncate(e.TargetLabel, 255),
 		Reason:      truncate(e.Reason, 512),
 		Detail:      encodeDetail(detail),
-		IP:          truncate(c.ClientIP(), 64),
+		IP:          truncate(clientip.From(c), 64),
 		UserAgent:   truncate(c.GetHeader("User-Agent"), 255),
 		RequestID:   truncate(c.GetString(requestIDKey), 64),
 		CreatedAt:   time.Now(),

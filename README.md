@@ -130,6 +130,9 @@ Copy-Item .env.example .env
 | `MAX_UPLOAD_SIZE_MB` | `100` | 单文件上传大小上限（MB） |
 | `DOWNLOAD_URL_TTL_SECONDS` | `60` | 预签名下载链接有效期（秒，限定在 `15~600`） |
 | `MCP_ENABLED` | `true` | 是否启用远程 Streamable HTTP MCP 端点 `/api/mcp`（关闭时返回 `503` 并自动引导降级到普通 REST 接口） |
+| `TRUSTED_PROXIES` | `127.0.0.1,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7` | 允许透传 `X-Forwarded-For` / `X-Real-IP` 的反向代理地址段。容器端口发布在宿主机回环地址上，nginx 回源会以 Docker 网桥网关（如 `172.20.0.1`）出现，**不要只填 `127.0.0.1`**，否则审计日志与限流都会把所有人当成代理 IP |
+| `IP_GEO_ENABLED` / `IP_GEO_API_URL` | `true` / `https://ipwho.is/{ip}?lang=zh-CN` | 审计日志 IP 归属地反查开关与接口模板（必须包含 `{ip}`，留空即关闭）。支持 `ipwho.is`、`ip-api.com`、`ipinfo.io`、`ip.useragentinfo.com`、`vore.top` 等常见返回结构 |
+| `IP_GEO_TIMEOUT_MS` / `IP_GEO_CACHE_TTL_MINUTES` | `1500` / `1440` | 单次反查超时（毫秒，`200~10000`）与内存缓存有效期（分钟）。反查失败只留空归属地，不影响审计列表 |
 
 > [!NOTE]
 > 配置多个 Cloudflare R2 存储桶时，可在 `S3_POOL_JSON` 中填入 JSON 数组，每项包含 `id`、`name`、`endpoint`、`region`、`bucket`、`access_key_id`、`secret_access_key`、`quota_bytes`、`enabled` 等字段。

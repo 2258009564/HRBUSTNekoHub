@@ -307,6 +307,7 @@ export interface AuditLogItem {
   reason: string
   detail: string
   ip: string
+  ip_location?: string
   user_agent: string
   request_id: string
   created_at: string

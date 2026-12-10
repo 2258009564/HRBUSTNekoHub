@@ -145,7 +145,8 @@ TARGET_DB=nekohub ALLOW_PROD_RESTORE=1 bash scripts/restore-db.sh --latest --yes
 ## 7. 安全配置
 
 - 生产启动会拒绝：弱 `JWT_SECRET`、默认数据库密码、`CORS_ALLOW_ORIGINS` 通配或非 HTTPS。
-- `TRUSTED_PROXIES` 默认 `127.0.0.1,::1`；1Panel 必须透传 `X-Forwarded-For`（见 `deploy/nginx/api-proxy.conf`），上线后抽查审计日志中的 `ip`。
+- `TRUSTED_PROXIES` 默认 `127.0.0.1,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7`；1Panel 必须透传 `X-Forwarded-For`（见 `deploy/nginx/api-proxy.conf`），上线后抽查审计日志中的 `ip`。后端容器端口只发布在宿主机 `127.0.0.1:18086`，nginx 回源时来源地址是 Docker 网桥网关（如 `172.20.0.1`），因此**不能只填 `127.0.0.1`**，否则 Gin 会忽略转发头，审计与限流全部落到代理 IP。若日志出现 `reverse proxy is not forwarding the client IP` 告警，说明 nginx 未设置转发头。
+- 审计日志的 IP 归属地由 `IP_GEO_API_URL`（默认 `https://ipwho.is/{ip}?lang=zh-CN`）在读取时反查并缓存，`IP_GEO_ENABLED=false` 或模板留空即关闭；反查失败只留空归属地，不影响列表。内网/回环地址直接显示为「内网地址」且不会发起外部请求。
 - 若站点再经过 Cloudflare 代理，`X-Forwarded-For` 最右侧会是 Cloudflare 边缘 IP，导致限流把所有用户当成同一来源。此时需在 1Panel/nginx 启用 `real_ip_header CF-Connecting-IP` 并把 Cloudflare 回源段加入 `TRUSTED_PROXIES`，或直接让 nginx 用 `CF-Connecting-IP` 覆盖 `X-Forwarded-For`。
 - 密码策略：至少 8 位、同时含字母和数字；JWT 普通用户 72h、管理员 12h；改密后旧 token 立即失效。
 - 容器：非 root、`cap_drop: ALL`、`no-new-privileges`、只读根文件系统、日志轮转 10m×3。

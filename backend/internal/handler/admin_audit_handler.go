@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"net/http"
 	"strconv"
 	"strings"
@@ -10,6 +11,40 @@ import (
 
 	"github.com/gin-gonic/gin"
 )
+
+// auditLogRow is the API shape of one audit record: the stored row plus a
+// read-time IP location so historical rows benefit without a schema change.
+type auditLogRow struct {
+	model.AuditLog
+	IPLocation string `json:"ip_location,omitempty"`
+}
+
+// decorateAuditRows attaches the reverse-geocoded location to each row. The
+// lookup is cached and time-boxed, so a slow or unreachable provider only
+// leaves ip_location empty.
+func (h *AdminHandler) decorateAuditRows(ctx context.Context, rows []model.AuditLog) []auditLogRow {
+	out := make([]auditLogRow, len(rows))
+	if h.ipGeo == nil || !h.ipGeo.Enabled() {
+		for i := range rows {
+			out[i] = auditLogRow{AuditLog: rows[i]}
+		}
+		return out
+	}
+	ips := make([]string, 0, len(rows))
+	for i := range rows {
+		ips = append(ips, rows[i].IP)
+	}
+	lookupCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	locations := h.ipGeo.LookupMany(lookupCtx, ips)
+	for i := range rows {
+		out[i] = auditLogRow{AuditLog: rows[i]}
+		if loc, ok := locations[rows[i].IP]; ok {
+			out[i].IPLocation = loc.Display
+		}
+	}
+	return out
+}
 
 // ListAuditLogs returns the admin audit trail with category/action/result,
 // actor, target and date-range filters.
@@ -84,7 +119,7 @@ func (h *AdminHandler) ListAuditLogs(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{
-		"items":     rows,
+		"items":     h.decorateAuditRows(c.Request.Context(), rows),
 		"total":     total,
 		"page":      params.Page,
 		"page_size": params.PageSize,

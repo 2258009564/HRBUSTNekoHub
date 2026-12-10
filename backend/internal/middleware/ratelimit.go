@@ -5,20 +5,22 @@ import (
 	"strconv"
 	"time"
 
+	"hrbust-nekohub/internal/pkg/clientip"
 	"hrbust-nekohub/internal/ratelimit"
 
 	"github.com/gin-gonic/gin"
 )
 
-// IPRateLimit applies a per-client-IP sliding window. c.ClientIP() honours
-// X-Forwarded-For only for configured trusted proxies (SetTrustedProxies).
+// IPRateLimit applies a per-client-IP sliding window. The IP comes from the
+// RealIP middleware, which honours X-Forwarded-For only for configured trusted
+// proxies (SetTrustedProxies).
 func IPRateLimit(limiter *ratelimit.Limiter, message string) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		if limiter == nil {
 			c.Next()
 			return
 		}
-		ok, retry := limiter.Allow(c.ClientIP())
+		ok, retry := limiter.Allow(clientip.From(c))
 		if !ok {
 			abortRateLimited(c, message, retry)
 			return

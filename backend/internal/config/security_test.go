@@ -66,7 +66,22 @@ func TestSecurityAndLimitDefaults(t *testing.T) {
 	if cfg.UploadDailyMaxFiles != 20 {
 		t.Fatalf("UploadDailyMaxFiles = %d", cfg.UploadDailyMaxFiles)
 	}
-	if len(cfg.TrustedProxies) != 2 {
+	if len(cfg.TrustedProxies) == 0 {
 		t.Fatalf("TrustedProxies = %v", cfg.TrustedProxies)
+	}
+	// The defaults must cover the Docker bridge gateway (172.20.0.1 in
+	// production) or X-Forwarded-For is ignored and audit rows record the
+	// proxy IP.
+	for _, want := range []string{"127.0.0.1", "::1", "172.16.0.0/12"} {
+		found := false
+		for _, got := range cfg.TrustedProxies {
+			if got == want {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Fatalf("TrustedProxies = %v, missing %q", cfg.TrustedProxies, want)
+		}
 	}
 }

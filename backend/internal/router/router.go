@@ -4,6 +4,7 @@ import (
 	"context"
 	"hrbust-nekohub/internal/audit"
 	"hrbust-nekohub/internal/config"
+	"hrbust-nekohub/internal/geoip"
 	"hrbust-nekohub/internal/handler"
 	"hrbust-nekohub/internal/mcp"
 	"hrbust-nekohub/internal/metrics"
@@ -28,8 +29,15 @@ func New(db *gorm.DB, cfg *config.Config, m *mailer.Mailer, pool *s3util.Pool, l
 	}
 	r := gin.New()
 	// Gin trusts every proxy by default; restrict it so c.ClientIP() cannot be
-	// spoofed by clients while still honouring 1Panel/nginx on loopback.
-	_ = r.SetTrustedProxies(cfg.TrustedProxies)
+	// spoofed by clients while still honouring 1Panel/nginx. The default list
+	// covers loopback plus Docker bridge ranges, because the published port
+	// makes the nginx hop arrive from the bridge gateway (e.g. 172.20.0.1).
+	if err := r.SetTrustedProxies(cfg.TrustedProxies); err != nil {
+		if logger != nil {
+			logger.Error("invalid TRUSTED_PROXIES; falling back to no trusted proxies", "error", err)
+		}
+		_ = r.SetTrustedProxies(nil)
+	}
 
 	collector := metrics.New()
 	recorder := audit.New(db, logger)
@@ -38,6 +46,7 @@ func New(db *gorm.DB, cfg *config.Config, m *mailer.Mailer, pool *s3util.Pool, l
 	limiters := newRateLimiters(cfg)
 	r.Use(
 		middleware.RequestID(),
+		middleware.RealIP(logger, cfg.TrustedProxies),
 		middleware.Recovery(logger),
 		middleware.AccessLog(logger),
 		middleware.Metrics(collector),
@@ -73,6 +82,18 @@ func New(db *gorm.DB, cfg *config.Config, m *mailer.Mailer, pool *s3util.Pool, l
 
 	notifSvc := notification.NewService(db, logger)
 
+	var ipGeo *geoip.Resolver
+	if cfg.IPGeoEnabled {
+		ipGeo = geoip.New(cfg.IPGeoAPIURL, cfg.IPGeoTimeout, cfg.IPGeoCacheTTL)
+	}
+	if ipGeo != nil {
+		if logger != nil {
+			logger.Info("IP geolocation enabled", "api_url", cfg.IPGeoAPIURL)
+		}
+	} else if logger != nil {
+		logger.Info("IP geolocation disabled")
+	}
+
 	authH := handler.NewAuthHandler(db, cfg, m, pool).
 		WithVerification(verifySvc).
 		WithRateLimit(limiters.loginGuard).
@@ -88,7 +109,7 @@ func New(db *gorm.DB, cfg *config.Config, m *mailer.Mailer, pool *s3util.Pool, l
 	dynH := handler.NewDynamicHandler(db).WithModeration(modSvc).WithAudit(recorder).WithNotification(notifSvc)
 	appealH := handler.NewAppealHandler(db)
 	notifH := handler.NewNotificationHandler(db, notifSvc)
-	adminH := handler.NewAdminHandler(db, pool, verifySvc).WithMetrics(collector).WithNotification(notifSvc)
+	adminH := handler.NewAdminHandler(db, pool, verifySvc).WithMetrics(collector).WithNotification(notifSvc).WithIPGeo(ipGeo)
 
 	api := r.Group("/api")
 	{
@@ -384,6 +405,9 @@ func newMCPDispatcher(
 	limiters *rateLimiters,
 ) *gin.Engine {
 	d := gin.New()
+	// Same proxy trust as the main engine: replayed MCP requests must resolve
+	// the client IP identically instead of trusting any X-Forwarded-For.
+	_ = d.SetTrustedProxies(cfg.TrustedProxies)
 	d.Use(gin.Recovery())
 	api := d.Group("/api")
 	api.GET("/majors", catalogH.ListMajors)

@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"errors"
+	"hrbust-nekohub/internal/geoip"
 	"hrbust-nekohub/internal/metrics"
 	"hrbust-nekohub/internal/middleware"
 	"hrbust-nekohub/internal/model"
@@ -28,6 +29,7 @@ type AdminHandler struct {
 	verifySvc *verification.Service
 	metrics   *metrics.Collector
 	notifSvc  *notification.Service
+	ipGeo     *geoip.Resolver
 }
 
 func NewAdminHandler(db *gorm.DB, pool *s3util.Pool, verifySvc *verification.Service) *AdminHandler {
@@ -41,6 +43,12 @@ func (h *AdminHandler) WithMetrics(collector *metrics.Collector) *AdminHandler {
 
 func (h *AdminHandler) WithNotification(svc *notification.Service) *AdminHandler {
 	h.notifSvc = svc
+	return h
+}
+
+// WithIPGeo enables read-time IP geolocation for audit log rows.
+func (h *AdminHandler) WithIPGeo(resolver *geoip.Resolver) *AdminHandler {
+	h.ipGeo = resolver
 	return h
 }
 

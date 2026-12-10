@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"hrbust-nekohub/internal/metrics"
+	"hrbust-nekohub/internal/pkg/clientip"
 
 	"github.com/gin-gonic/gin"
 )
@@ -82,7 +83,7 @@ func AccessLog(logger *slog.Logger) gin.HandlerFunc {
 			"path", path,
 			"status", status,
 			"latency_ms", latency.Milliseconds(),
-			"client_ip", c.ClientIP(),
+			"client_ip", clientip.From(c),
 			"bytes", c.Writer.Size(),
 		}
 		if user := CurrentUser(c); user != nil {
