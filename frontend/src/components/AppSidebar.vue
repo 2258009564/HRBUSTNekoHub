@@ -27,11 +27,20 @@ function navigateAfterDrawerClose(fn: () => void) {
 
 const isHome = computed(() => route.path === '/')
 const isDynamicsRoute = computed(() => route.path.startsWith('/dynamics'))
+const isLinksRoute = computed(() => route.path.startsWith('/links'))
 
 function openDynamics() {
   navigateAfterDrawerClose(() => {
     if (route.path !== '/dynamics') {
       router.push('/dynamics')
+    }
+  })
+}
+
+function openLinks() {
+  navigateAfterDrawerClose(() => {
+    if (route.path !== '/links') {
+      router.push('/links')
     }
   })
 }
@@ -226,6 +235,22 @@ onMounted(() => {
       >
         <MIcon name="dynamic_feed" :size="20" :class="isDynamicsRoute ? 'text-primary' : ''" />
         <span class="min-w-0 flex-1 truncate typescale-label-lg">校园动态</span>
+        <MIcon name="chevron_right" :size="18" class="opacity-60" />
+      </button>
+
+      <button
+        type="button"
+        :aria-current="isLinksRoute ? 'page' : undefined"
+        :class="[
+          'mb-2 flex min-h-10 w-full cursor-pointer items-center gap-2.5 rounded-full px-3.5 py-2 text-left transition-colors spring-effects-fast',
+          isLinksRoute
+            ? 'bg-secondary-container font-medium text-on-secondary-container'
+            : 'text-on-surface-variant hover:bg-on-surface/8 hover:text-on-surface',
+        ]"
+        @click="openLinks"
+      >
+        <MIcon name="auto_awesome" :size="20" :class="isLinksRoute ? 'text-primary' : ''" />
+        <span class="min-w-0 flex-1 truncate typescale-label-lg">猫咖严选</span>
         <MIcon name="chevron_right" :size="18" class="opacity-60" />
       </button>
 

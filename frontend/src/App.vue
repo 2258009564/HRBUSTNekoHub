@@ -74,8 +74,9 @@ const isDynamicsList = computed(() => route.name === 'dynamics')
 const isDynamicDetail = computed(() => route.name === 'dynamics-detail')
 const isDynamics = computed(() => isDynamicsList.value || isDynamicDetail.value)
 const isDynamicPublish = computed(() => route.name === 'dynamics-new')
+const isLinks = computed(() => route.name === 'links')
 const hasTopbarCenter = computed(
-  () => (showSidebar.value && !isPreview.value) || isDynamics.value || isMessages.value,
+  () => (showSidebar.value && !isPreview.value) || isDynamics.value || isLinks.value || isMessages.value,
 )
 const topbarTitleVisibility = computed<'always' | 'sm' | 'lg'>(() => 'sm')
 const inBetterHRBUSTAndroid = ref(isBetterHRBUSTAndroid())
@@ -509,7 +510,7 @@ function handleBackFromHeader() {
     router.replace({ path: '/messages', query: next })
     return
   }
-  if ((isProfile.value || isSpace.value || isDynamicsList.value || isMessages.value) && window.history.state?.back === '/') {
+  if ((isProfile.value || isSpace.value || isDynamicsList.value || isLinks.value || isMessages.value) && window.history.state?.back === '/') {
     router.back()
     return
   }
@@ -730,6 +731,32 @@ function setDynamicSort(next: string | number) {
 function resetAllDynamicFilters() {
   dynamicSearchInput.value = ''
   setDynamicQuery({ q: null, tag: null, sort: null, page: null })
+}
+
+// 猫咖严选顶栏搜索（与 route.query.q 同步）
+const linksSearchInput = ref(typeof route.query.q === 'string' ? route.query.q : '')
+
+watch(
+  () => [isLinks.value, route.query.q] as const,
+  ([inLinks, q]) => {
+    if (inLinks) {
+      linksSearchInput.value = typeof q === 'string' ? q : ''
+    }
+  },
+)
+
+const debouncedLinksSearch = useDebouncedFn((val: string) => {
+  setDynamicQuery({ q: val.trim() || null })
+}, 200)
+
+function onLinksSearchInput(val: string) {
+  linksSearchInput.value = val
+  debouncedLinksSearch.run(val)
+}
+
+function onLinksSearchSubmit(val: string) {
+  debouncedLinksSearch.cancel()
+  setDynamicQuery({ q: val.trim() || null })
 }
 
 function goToDynamicPublish() {
@@ -970,7 +997,7 @@ onUnmounted(() => {
         <template #leading>
           <Transition name="topbar-swap" mode="out-in">
             <!-- 设置 / 个人空间 / 他人主页 / 消息中心 / 文件预览顶栏左侧：返回按钮 + 页面标题 -->
-            <div v-if="isProfile || isSpace || isUserSpace || isMessages || isDynamics || isDynamicPublish || isPreview" key="subpage-or-preview" class="flex min-w-0 items-center gap-1.5 sm:gap-2">
+            <div v-if="isProfile || isSpace || isUserSpace || isMessages || isDynamics || isDynamicPublish || isLinks || isPreview" key="subpage-or-preview" class="flex min-w-0 items-center gap-1.5 sm:gap-2">
               <span class="sm:hidden">
                 <MIconButton
                   icon="arrow_back"
@@ -999,6 +1026,7 @@ onUnmounted(() => {
                   <span class="hidden md:inline">校园动态</span>
                 </template>
                 <template v-else-if="isDynamics">校园动态</template>
+                <template v-else-if="isLinks">猫咖严选</template>
                 <template v-else-if="isUserSpace">
                   {{ catalog.viewingSpace ? `${catalog.viewingSpace.nickname} 的空间` : '用户空间' }}
                 </template>
@@ -1204,6 +1232,18 @@ onUnmounted(() => {
             </button>
           </div>
 
+          <!-- 猫咖严选顶栏中间区：搜索框（sm+） -->
+          <div v-else-if="isLinks" class="mx-auto hidden w-full max-w-xl items-center gap-2 sm:flex">
+            <MSearchBar
+              compact
+              class="min-w-0 flex-1"
+              :model-value="linksSearchInput"
+              placeholder="搜索站点、教程或标签..."
+              @update:model-value="onLinksSearchInput"
+              @submit="onLinksSearchSubmit"
+            />
+          </div>
+
           <!-- 消息中心顶栏中间区：站内信/公告切换 + 筛选呼出卡片（sm+） -->
           <div v-else-if="isMessages" class="mx-auto hidden items-center justify-center gap-2 sm:flex">
             <MSegmentedButton
@@ -1295,6 +1335,20 @@ onUnmounted(() => {
             </div>
             </div>
           </Transition>
+        </template>
+
+        <!-- 移动端猫咖严选顶栏第二行：搜索框 -->
+        <template v-else-if="isLinks" #subbar>
+          <div class="flex items-center gap-2 pb-2.5 sm:hidden">
+            <MSearchBar
+              compact
+              class="min-w-0 flex-1"
+              :model-value="linksSearchInput"
+              placeholder="搜索站点、教程或标签..."
+              @update:model-value="onLinksSearchInput"
+              @submit="onLinksSearchSubmit"
+            />
+          </div>
         </template>
 
         <!-- 移动端校园动态顶栏第二行：搜索框 + 标签排序呼出卡片 -->
@@ -1569,8 +1623,8 @@ onUnmounted(() => {
               </template>
             </div>
 
-            <!-- 设置、他人主页、消息中心或动态页隐藏顶部上传按钮 -->
-            <div v-else-if="!isProfile && !isUserSpace && !isMessages && !isDynamics && !isDynamicPublish" key="upload-action" class="flex items-center">
+            <!-- 设置、他人主页、消息中心、动态页或猫咖严选隐藏顶部上传按钮 -->
+            <div v-else-if="!isProfile && !isUserSpace && !isMessages && !isDynamics && !isDynamicPublish && !isLinks" key="upload-action" class="flex items-center">
               <span class="hidden sm:inline-flex">
                 <MButton
                   variant="filled"
@@ -1595,8 +1649,8 @@ onUnmounted(() => {
             </div>
           </Transition>
 
-          <!-- 个人空间入口（点赞 / 收藏 / 合集 / 上传管理；动态页、消息中心与他人空间隐藏） -->
-          <template v-if="!isSpace && !isUserSpace && !isMessages && !isDynamics && !isDynamicPublish">
+          <!-- 个人空间入口（点赞 / 收藏 / 合集 / 上传管理；动态页、猫咖严选、消息中心与他人空间隐藏） -->
+          <template v-if="!isSpace && !isUserSpace && !isMessages && !isDynamics && !isDynamicPublish && !isLinks">
             <span class="hidden sm:inline-flex">
               <MButton
                 variant="tonal"

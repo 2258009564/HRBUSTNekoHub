@@ -38,6 +38,12 @@ const router = createRouter({
       meta: { title: '动态详情' },
     },
     {
+      path: '/links',
+      name: 'links',
+      component: () => import('../views/LinksView.vue'),
+      meta: { title: '猫咖严选' },
+    },
+    {
       path: '/space',
       name: 'space',
       component: () => import('../views/SpaceView.vue'),
