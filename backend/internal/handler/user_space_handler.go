@@ -60,11 +60,7 @@ func (h *UserSpaceHandler) loadAccessibleSpaceUser(c *gin.Context) (*model.User,
 }
 
 func publicUserBriefDTO(u *model.User) gin.H {
-	var college, majorName string
-	if u.Major != nil {
-		college = u.Major.College
-		majorName = u.Major.Name
-	}
+	college, majorName := u.DisplayCollegeMajor()
 	return gin.H{
 		"id":                 u.ID,
 		"nickname":           u.Nickname,

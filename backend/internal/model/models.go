@@ -2,6 +2,7 @@ package model
 
 import (
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -118,7 +119,9 @@ type User struct {
 	Nickname             string     `gorm:"size:64;not null" json:"nickname"`
 	MajorID              *uint      `gorm:"index" json:"major_id,omitempty"`
 	Major                *Major     `gorm:"foreignKey:MajorID" json:"major,omitempty"`
-	Grade                int        `gorm:"not null;default:0" json:"grade"` // 0=未设置, 1=大一..4=大四
+	CustomCollege        string     `gorm:"size:128;not null;default:''" json:"custom_college,omitempty"`
+	CustomMajor          string     `gorm:"size:128;not null;default:''" json:"custom_major,omitempty"`
+	Grade                int        `gorm:"not null;default:0" json:"grade"` // 0=未设置, 1=大一..4=大四, 5=已毕业
 	Role                 string     `gorm:"size:16;not null;default:user" json:"role"`
 	IsVerified           bool       `gorm:"not null;default:false;index:idx_user_verified_created,priority:1" json:"is_verified"`
 	IsFeaturedAuthor     bool       `gorm:"not null;default:false" json:"is_featured_author"`
@@ -144,6 +147,24 @@ type User struct {
 	ShowFollowers        bool       `gorm:"not null;default:true" json:"show_followers"`
 	CreatedAt            time.Time  `gorm:"index;index:idx_user_verified_created,priority:2;index:idx_user_banned_created,priority:2" json:"created_at"`
 	UpdatedAt            time.Time  `json:"updated_at"`
+}
+
+// DisplayCollegeMajor returns the user's effective college and major name,
+// honoring admin-only custom college/major overrides when present.
+func (u User) DisplayCollegeMajor() (college, majorName string) {
+	if u.Major != nil {
+		college = u.Major.College
+		majorName = u.Major.Name
+	}
+	if u.Role == RoleAdmin {
+		if c := strings.TrimSpace(u.CustomCollege); c != "" {
+			college = c
+		}
+		if m := strings.TrimSpace(u.CustomMajor); m != "" {
+			majorName = m
+		}
+	}
+	return college, majorName
 }
 
 // AvatarURL returns the public avatar endpoint path with a cache-busting version query, or empty string if unset.

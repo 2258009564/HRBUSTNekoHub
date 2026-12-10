@@ -7,7 +7,9 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"hrbust-nekohub/internal/config"
+	"hrbust-nekohub/internal/middleware"
 	"hrbust-nekohub/internal/model"
+	"hrbust-nekohub/internal/moderation"
 	"hrbust-nekohub/internal/verification"
 	"net/http"
 	"net/http/httptest"
@@ -350,5 +352,114 @@ func TestBetterHRBUSTDetectAndQuickLogin(t *testing.T) {
 	r.ServeHTTP(wReplay, reqReplay)
 	if wReplay.Code != http.StatusConflict {
 		t.Fatalf("expected 409 on replay, got %d", wReplay.Code)
+	}
+}
+
+func TestFindMajorAndValidateGradeGraduated(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatalf("open sqlite failed: %v", err)
+	}
+	if err := db.AutoMigrate(&model.Major{}); err != nil {
+		t.Fatalf("automigrate failed: %v", err)
+	}
+	major := model.Major{College: "计算机科学与技术学院", Code: "080901", Name: "计算机科学与技术"}
+	if err := db.Create(&major).Error; err != nil {
+		t.Fatalf("create major failed: %v", err)
+	}
+	h := NewAuthHandler(db, nil, nil, nil)
+
+	if m, msg := h.findMajorAndValidateGrade(major.ID, 5); msg != "" || m == nil || m.ID != major.ID {
+		t.Fatalf("expected grade=5 (已毕业) to be valid, got major=%+v msg=%q", m, msg)
+	}
+	if _, msg := h.findMajorAndValidateGrade(major.ID, 6); msg == "" {
+		t.Fatalf("expected grade=6 to be rejected")
+	}
+	if _, msg := h.findMajorAndValidateGrade(major.ID, 0); msg == "" {
+		t.Fatalf("expected grade=0 to be rejected for normal profile")
+	}
+}
+
+func TestUpdateProfileNicknameAIModeration(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatalf("open sqlite failed: %v", err)
+	}
+	if err := db.AutoMigrate(&model.Major{}, &model.User{}); err != nil {
+		t.Fatalf("automigrate failed: %v", err)
+	}
+	major := model.Major{College: "计算机科学与技术学院", Code: "080901", Name: "计算机科学与技术"}
+	if err := db.Create(&major).Error; err != nil {
+		t.Fatal(err)
+	}
+	user := model.User{
+		Email:        "mod@example.com",
+		PasswordHash: "x",
+		Nickname:     "原始昵称",
+		MajorID:      &major.ID,
+		Grade:        2,
+		Role:         model.RoleUser,
+	}
+	if err := db.Create(&user).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	flagged := true
+	aiServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if flagged {
+			_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"{\"flagged\":true,\"reason\":\"违规昵称\"}"}}]}`))
+		} else {
+			_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"{\"flagged\":false,\"reason\":\"\"}"}}]}`))
+		}
+	}))
+	defer aiServer.Close()
+
+	modSvc := moderation.NewService(nil, moderation.Config{
+		Enabled: true,
+		BaseURL: aiServer.URL + "/v1",
+		APIKey:  "test-key",
+		Model:   "test-model",
+		Timeout: 2 * time.Second,
+	})
+	h := NewAuthHandler(db, nil, nil, nil).WithModeration(modSvc)
+
+	r := gin.New()
+	r.Use(func(c *gin.Context) {
+		c.Set(middleware.ContextUserKey, &user)
+		c.Next()
+	})
+	r.PATCH("/auth/profile", h.UpdateProfile)
+
+	// 1. Flagged nickname is rejected
+	w1 := httptest.NewRecorder()
+	req1 := httptest.NewRequest(http.MethodPatch, "/auth/profile", bytes.NewBufferString(
+		`{"nickname":"违禁词昵称","major_id":1,"grade":2}`,
+	))
+	req1.Header.Set("Content-Type", "application/json")
+	r.ServeHTTP(w1, req1)
+	if w1.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 on flagged nickname, got %d (%s)", w1.Code, w1.Body.String())
+	}
+	var reloaded model.User
+	_ = db.First(&reloaded, user.ID).Error
+	if reloaded.Nickname != "原始昵称" {
+		t.Fatalf("expected nickname unchanged, got %q", reloaded.Nickname)
+	}
+
+	// 2. Clean nickname is allowed
+	flagged = false
+	w2 := httptest.NewRecorder()
+	req2 := httptest.NewRequest(http.MethodPatch, "/auth/profile", bytes.NewBufferString(
+		`{"nickname":"理工好猫猫","major_id":1,"grade":5}`,
+	))
+	req2.Header.Set("Content-Type", "application/json")
+	r.ServeHTTP(w2, req2)
+	if w2.Code != http.StatusOK {
+		t.Fatalf("expected 200 on clean nickname, got %d (%s)", w2.Code, w2.Body.String())
+	}
+	_ = db.First(&reloaded, user.ID).Error
+	if reloaded.Nickname != "理工好猫猫" || reloaded.Grade != 5 {
+		t.Fatalf("expected updated nickname and grade=5, got nickname=%q grade=%d", reloaded.Nickname, reloaded.Grade)
 	}
 }

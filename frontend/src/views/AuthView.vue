@@ -21,7 +21,7 @@ import { useAuthStore } from '../stores/auth'
 import { useCatalogStore } from '../stores/catalog'
 import type { User } from '../types'
 import {
-  ACADEMIC_GRADES,
+  USER_GRADES,
   filterMajorsByCollege,
   listColleges,
   studentSelectableMajors,
@@ -483,7 +483,7 @@ async function submitResetPassword() {
           </span>
           <MSegmentedButton
             v-model="grade"
-            :items="[...ACADEMIC_GRADES]"
+            :items="[...USER_GRADES]"
             density="compact"
             aria-label="当前年级"
           />

@@ -16,6 +16,10 @@ export const useAdminAuthStore = defineStore('adminAuth', () => {
     localStorage.setItem('nekohub_admin_token', newToken)
   }
 
+  function setUser(newUser: User) {
+    user.value = newUser
+  }
+
   function logout() {
     token.value = null
     user.value = null
@@ -47,6 +51,7 @@ export const useAdminAuthStore = defineStore('adminAuth', () => {
     initialized,
     isAdmin,
     setSession,
+    setUser,
     logout,
     fetchMe,
   }

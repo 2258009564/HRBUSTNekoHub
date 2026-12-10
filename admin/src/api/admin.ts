@@ -441,3 +441,55 @@ export function listAdminSentNotifications(params: ListParams = {}) {
     signal: params.signal,
   })
 }
+
+/* ------------------------------------------------------------------ 管理员账户设置 */
+export function updateMyAdminProfile(payload: {
+  nickname: string
+  major_id?: number | null
+  custom_college?: string
+  custom_major?: string
+  grade: number
+}) {
+  return apiRequest<{ message: string; user: User }>('/api/admin/account/profile', {
+    method: 'PATCH',
+    body: JSON.stringify(payload),
+  })
+}
+
+export function changeMyPassword(payload: {
+  current_password: string
+  new_password: string
+  confirm_password: string
+}) {
+  return apiRequest<{ message: string }>('/api/auth/password/change', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  })
+}
+
+export function presignMyAvatar(payload: {
+  file_name: string
+  file_size: number
+  content_type: string
+}) {
+  return apiRequest<{ upload_url: string; bucket_id: string; storage_key: string }>(
+    '/api/auth/avatar/presign',
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    },
+  )
+}
+
+export function confirmMyAvatar(payload: { bucket_id: string; storage_key: string }) {
+  return apiRequest<{ message: string; user: User }>('/api/auth/avatar/confirm', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  })
+}
+
+export function deleteMyAvatar() {
+  return apiRequest<{ message: string; user: User }>('/api/auth/avatar', {
+    method: 'DELETE',
+  })
+}

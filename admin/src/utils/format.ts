@@ -16,9 +16,16 @@ export function gradeLabel(grade: number): string {
       return '大三'
     case 4:
       return '大四'
+    case 5:
+      return '已毕业'
     default:
       return '通用'
   }
+}
+
+export function userGradeLabel(grade?: number): string {
+  if (!grade || grade < 1 || grade > 5) return '未设置'
+  return gradeLabel(grade)
 }
 
 export function formatDateTime(value?: string | null): string {

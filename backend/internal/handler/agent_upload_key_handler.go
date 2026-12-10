@@ -101,11 +101,7 @@ func (h *AgentUploadKeyHandler) Me(c *gin.Context) {
 		return
 	}
 	canDownload, canUpload := agentCapabilities(user)
-	var majorName, college string
-	if user.Major != nil {
-		majorName = user.Major.Name
-		college = user.Major.College
-	}
+	college, majorName := user.DisplayCollegeMajor()
 
 	var key model.AgentUploadKey
 	var keyExpiresAt *time.Time

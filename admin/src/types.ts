@@ -5,6 +5,13 @@ export interface User {
   id: number
   email: string
   nickname: string
+  major_id?: number | null
+  college?: string
+  major_name?: string
+  custom_college?: string
+  custom_major?: string
+  grade?: number
+  avatar_url?: string
   role: 'user' | 'admin'
   is_verified: boolean
   is_featured_author?: boolean

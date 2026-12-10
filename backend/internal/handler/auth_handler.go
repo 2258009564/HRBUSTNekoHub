@@ -8,6 +8,7 @@ import (
 	"hrbust-nekohub/internal/config"
 	"hrbust-nekohub/internal/middleware"
 	"hrbust-nekohub/internal/model"
+	"hrbust-nekohub/internal/moderation"
 	"hrbust-nekohub/internal/pkg/jwtutil"
 	"hrbust-nekohub/internal/pkg/mailer"
 	"hrbust-nekohub/internal/pkg/s3util"
@@ -54,6 +55,7 @@ type AuthHandler struct {
 	verifySvc  *verification.Service
 	loginGuard *ratelimit.FailureGuard
 	audit      *audit.Recorder
+	modSvc     *moderation.Service
 }
 
 func NewAuthHandler(db *gorm.DB, cfg *config.Config, m *mailer.Mailer, pool *s3util.Pool) *AuthHandler {
@@ -73,6 +75,36 @@ func (h *AuthHandler) WithRateLimit(guard *ratelimit.FailureGuard) *AuthHandler 
 func (h *AuthHandler) WithAudit(rec *audit.Recorder) *AuthHandler {
 	h.audit = rec
 	return h
+}
+
+func (h *AuthHandler) WithModeration(modSvc *moderation.Service) *AuthHandler {
+	h.modSvc = modSvc
+	return h
+}
+
+func (h *AuthHandler) moderateNickname(c *gin.Context, nickname string) bool {
+	if h.modSvc == nil {
+		return true
+	}
+	outcome := h.modSvc.EvaluateBeforeCreate(c.Request.Context(), nickname)
+	switch outcome.Decision {
+	case moderation.DecisionReject:
+		c.JSON(http.StatusBadRequest, gin.H{
+			"error": fmt.Sprintf("昵称未通过安全审核（%s），请修改后重试", outcome.Reason),
+		})
+		return false
+	case moderation.DecisionRetry:
+		c.JSON(http.StatusServiceUnavailable, gin.H{
+			"error": "昵称审核服务响应超时，请稍后重试",
+		})
+		return false
+	case moderation.DecisionHide:
+		c.JSON(http.StatusBadRequest, gin.H{
+			"error": "昵称暂未通过安全审核，请换一个昵称重试",
+		})
+		return false
+	}
+	return true
 }
 
 type sendCodeReq struct {
@@ -198,8 +230,8 @@ func validateNickname(raw string) (string, string) {
 }
 
 func (h *AuthHandler) findMajorAndValidateGrade(majorID uint, grade int) (*model.Major, string) {
-	if grade < 1 || grade > 4 {
-		return nil, "请选择有效的年级（大一至大四）"
+	if grade < 1 || grade > 5 {
+		return nil, "请选择有效的年级（大一至大四、已毕业）"
 	}
 	var major model.Major
 	if err := h.db.First(&major, majorID).Error; err != nil {
@@ -272,6 +304,9 @@ func (h *AuthHandler) Register(c *gin.Context) {
 		}
 		h.recordAuthFailure(c, "auth.register", email, "验证码错误", "failure")
 		c.JSON(http.StatusBadRequest, gin.H{"error": "验证码错误"})
+		return
+	}
+	if !h.moderateNickname(c, nickname) {
 		return
 	}
 
@@ -1014,6 +1049,11 @@ func (h *AuthHandler) UpdateProfile(c *gin.Context) {
 			c.JSON(http.StatusBadRequest, gin.H{"error": nickErr})
 			return
 		}
+		if user.Role != model.RoleAdmin && nickname != user.Nickname {
+			if !h.moderateNickname(c, nickname) {
+				return
+			}
+		}
 		updates["nickname"] = nickname
 		user.Nickname = nickname
 	}
@@ -1301,13 +1341,9 @@ func (h *AuthHandler) GetUserAvatar(c *gin.Context) {
 }
 
 func userDTO(u *model.User) gin.H {
-	var college, majorName string
-	if u.Major != nil {
-		college = u.Major.College
-		majorName = u.Major.Name
-	}
+	college, majorName := u.DisplayCollegeMajor()
 	studentIDBound := u.StudentIDHash != nil && *u.StudentIDHash != ""
-	return gin.H{
+	dto := gin.H{
 		"id":                              u.ID,
 		"email":                           u.Email,
 		"nickname":                        u.Nickname,
@@ -1339,4 +1375,9 @@ func userDTO(u *model.User) gin.H {
 		"show_followers":                  u.ShowFollowers,
 		"created_at":                      u.CreatedAt,
 	}
+	if u.Role == model.RoleAdmin {
+		dto["custom_college"] = u.CustomCollege
+		dto["custom_major"] = u.CustomMajor
+	}
+	return dto
 }

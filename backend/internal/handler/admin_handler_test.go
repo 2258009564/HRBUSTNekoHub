@@ -553,3 +553,90 @@ func TestAdminCoursesListUpdateSharingAndImport(t *testing.T) {
 		t.Fatalf("expected underlying material preserved after course delete, count=%d", matCount)
 	}
 }
+
+func TestAdminUpdateMyProfileCustomCollegeMajorAndGraduated(t *testing.T) {
+	db := openAdminDashboardTestDB(t)
+	major := model.Major{College: "计算机学院", Code: "080901", Name: "计算机科学与技术"}
+	if err := db.Create(&major).Error; err != nil {
+		t.Fatal(err)
+	}
+	adminUser := model.User{
+		Email:      "admin@example.com",
+		Nickname:   "原始管理员",
+		Role:       model.RoleAdmin,
+		IsVerified: true,
+	}
+	normalUser := model.User{
+		Email:      "user@example.com",
+		Nickname:   "普通同学",
+		Role:       model.RoleUser,
+		IsVerified: true,
+		MajorID:    &major.ID,
+		Grade:      2,
+	}
+	if err := db.Create(&adminUser).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&normalUser).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	h := NewAdminHandler(db, nil, nil)
+	r := gin.New()
+	var current *model.User
+	r.Use(func(c *gin.Context) {
+		c.Set(middleware.ContextUserKey, current)
+		c.Next()
+	})
+	adminGroup := r.Group("/admin", middleware.AdminRequired())
+	adminGroup.PATCH("/account/profile", h.UpdateMyProfile)
+
+	// 1) Normal user is forbidden from calling admin account profile endpoint
+	current = &normalUser
+	wForbidden := httptest.NewRecorder()
+	reqForbidden := httptest.NewRequest(http.MethodPatch, "/admin/account/profile", bytes.NewBufferString(`{"nickname":"普通同学","custom_college":"自定义学院","custom_major":"自定义专业","grade":5}`))
+	reqForbidden.Header.Set("Content-Type", "application/json")
+	r.ServeHTTP(wForbidden, reqForbidden)
+	if wForbidden.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for normal user, got %d (%s)", wForbidden.Code, wForbidden.Body.String())
+	}
+
+	// 2) Admin can set custom college, custom major, and grade=5 (已毕业)
+	current = &adminUser
+	wAdmin := httptest.NewRecorder()
+	reqAdmin := httptest.NewRequest(http.MethodPatch, "/admin/account/profile", bytes.NewBufferString(`{"nickname":"猫猫管理员","custom_college":"猫猫管理学院","custom_major":"平台架构与运维","grade":5}`))
+	reqAdmin.Header.Set("Content-Type", "application/json")
+	r.ServeHTTP(wAdmin, reqAdmin)
+	if wAdmin.Code != http.StatusOK {
+		t.Fatalf("expected 200 for admin custom profile, got %d (%s)", wAdmin.Code, wAdmin.Body.String())
+	}
+	var resp struct {
+		User struct {
+			Nickname      string `json:"nickname"`
+			College       string `json:"college"`
+			MajorName     string `json:"major_name"`
+			CustomCollege string `json:"custom_college"`
+			CustomMajor   string `json:"custom_major"`
+			Grade         int    `json:"grade"`
+		} `json:"user"`
+	}
+	if err := json.Unmarshal(wAdmin.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode response failed: %v", err)
+	}
+	if resp.User.Nickname != "猫猫管理员" || resp.User.College != "猫猫管理学院" || resp.User.MajorName != "平台架构与运维" || resp.User.Grade != 5 {
+		t.Fatalf("unexpected admin profile DTO: %+v", resp.User)
+	}
+
+	// 3) Admin can switch back to preset major and clear custom fields
+	wPreset := httptest.NewRecorder()
+	reqPreset := httptest.NewRequest(http.MethodPatch, "/admin/account/profile", bytes.NewBufferString(fmt.Sprintf(`{"nickname":"猫猫管理员","major_id":%d,"custom_college":"","custom_major":"","grade":4}`, major.ID)))
+	reqPreset.Header.Set("Content-Type", "application/json")
+	r.ServeHTTP(wPreset, reqPreset)
+	if wPreset.Code != http.StatusOK {
+		t.Fatalf("expected 200 switching back to preset major, got %d (%s)", wPreset.Code, wPreset.Body.String())
+	}
+	_ = json.Unmarshal(wPreset.Body.Bytes(), &resp)
+	if resp.User.College != "计算机学院" || resp.User.MajorName != "计算机科学与技术" || resp.User.Grade != 4 {
+		t.Fatalf("expected preset major after clearing custom fields, got %+v", resp.User)
+	}
+}

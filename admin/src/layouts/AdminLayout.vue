@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router'
+import { resolveApiUrl } from '../api/client'
 import AdminSidebar from '../components/AdminSidebar.vue'
 import {
   MAvatar,
@@ -209,7 +210,7 @@ function handleLogout() {
                 aria-label="管理员菜单"
                 @click="toggle"
               >
-                <MAvatar :name="auth.user.nickname" size="s" />
+                <MAvatar :src="resolveApiUrl(auth.user.avatar_url)" :name="auth.user.nickname" size="s" />
                 <span class="hidden max-w-[140px] truncate typescale-label-lg text-on-surface sm:inline">
                   {{ auth.user.nickname }}
                 </span>
@@ -217,6 +218,7 @@ function handleLogout() {
             </template>
 
             <MMenuItem :label="auth.user.email" icon="mail" disabled />
+            <MMenuItem label="账户设置" icon="tune" @select="router.push({ name: 'account' })" />
             <MMenuItem label="退出登录" icon="logout" destructive @select="handleLogout" />
           </MMenu>
         </template>

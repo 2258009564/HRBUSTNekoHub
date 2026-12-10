@@ -76,7 +76,8 @@ func New(db *gorm.DB, cfg *config.Config, m *mailer.Mailer, pool *s3util.Pool, l
 	authH := handler.NewAuthHandler(db, cfg, m, pool).
 		WithVerification(verifySvc).
 		WithRateLimit(limiters.loginGuard).
-		WithAudit(recorder)
+		WithAudit(recorder).
+		WithModeration(modSvc)
 	agentKeyH := handler.NewAgentUploadKeyHandler(db)
 	verifyH := handler.NewVerificationHandler(verifySvc).WithAudit(recorder)
 	catalogH := handler.NewCatalogHandler(db)
@@ -280,6 +281,7 @@ func New(db *gorm.DB, cfg *config.Config, m *mailer.Mailer, pool *s3util.Pool, l
 			)
 			{
 				admin.GET("/dashboard", adminH.Dashboard)
+				admin.PATCH("/account/profile", adminH.UpdateMyProfile)
 				admin.GET("/audit-logs", adminH.ListAuditLogs)
 				admin.GET("/audit-logs/stats", adminH.AuditStats)
 				admin.GET("/materials", adminH.ListMaterials)

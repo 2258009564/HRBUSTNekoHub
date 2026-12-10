@@ -16,6 +16,8 @@ export function gradeLabel(grade: number): string {
       return '大三'
     case 4:
       return '大四'
+    case 5:
+      return '已毕业'
     default:
       return '通用'
   }

@@ -7,6 +7,11 @@ export const ACADEMIC_GRADES = [
   { value: 4, label: '大四' },
 ] as const
 
+export const USER_GRADES = [
+  ...ACADEMIC_GRADES,
+  { value: 5, label: '已毕业' },
+] as const
+
 export function studentSelectableMajors(majors: Major[]): Major[] {
   const filtered = majors.filter((major) => major.code !== 'GENERAL')
   return filtered.length > 0 ? filtered : majors

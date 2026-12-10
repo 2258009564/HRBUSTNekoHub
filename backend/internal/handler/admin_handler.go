@@ -2337,3 +2337,86 @@ func (h *AdminHandler) UpdateAIPricing(c *gin.Context) {
 		"pricing": setting,
 	})
 }
+
+type updateAdminProfileReq struct {
+	Nickname      string `json:"nickname" binding:"required"`
+	MajorID       *uint  `json:"major_id"`
+	CustomCollege string `json:"custom_college"`
+	CustomMajor   string `json:"custom_major"`
+	Grade         int    `json:"grade"`
+}
+
+// UpdateMyProfile updates the currently authenticated admin's own profile,
+// allowing admin-exclusive custom college and major overrides.
+func (h *AdminHandler) UpdateMyProfile(c *gin.Context) {
+	var req updateAdminProfileReq
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "请填写完整的账户设置信息"})
+		return
+	}
+
+	nickname, nickErr := validateNickname(req.Nickname)
+	if nickErr != "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": nickErr})
+		return
+	}
+	if req.Grade < 0 || req.Grade > 5 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "请选择有效的年级（未设置、大一至大四或已毕业）"})
+		return
+	}
+
+	customCollege := strings.TrimSpace(req.CustomCollege)
+	customMajor := strings.TrimSpace(req.CustomMajor)
+	if len([]rune(customCollege)) > 64 || len([]rune(customMajor)) > 64 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "自定义学院或专业名称不能超过 64 个字符"})
+		return
+	}
+
+	user := middleware.CurrentUser(c)
+	updates := map[string]any{
+		"nickname":       nickname,
+		"custom_college": customCollege,
+		"custom_major":   customMajor,
+		"grade":          req.Grade,
+	}
+
+	var resolvedMajor *model.Major
+	if req.MajorID != nil && *req.MajorID > 0 {
+		var major model.Major
+		if err := h.db.WithContext(c.Request.Context()).First(&major, *req.MajorID).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				c.JSON(http.StatusBadRequest, gin.H{"error": "所选专业不存在"})
+				return
+			}
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "查询专业信息失败"})
+			return
+		}
+		resolvedMajor = &major
+		updates["major_id"] = major.ID
+	} else {
+		updates["major_id"] = nil
+	}
+
+	if err := h.db.WithContext(c.Request.Context()).Model(user).Updates(updates).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "保存账户设置失败"})
+		return
+	}
+
+	user.Nickname = nickname
+	user.CustomCollege = customCollege
+	user.CustomMajor = customMajor
+	user.Grade = req.Grade
+	if resolvedMajor != nil {
+		id := resolvedMajor.ID
+		user.MajorID = &id
+		user.Major = resolvedMajor
+	} else {
+		user.MajorID = nil
+		user.Major = nil
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"message": "账户设置已保存",
+		"user":    userDTO(user),
+	})
+}

@@ -72,6 +72,12 @@ const router = createRouter({
           component: () => import('../views/CoursesImportView.vue'),
           meta: { title: '课程与共享管理' },
         },
+        {
+          path: 'account',
+          name: 'account',
+          component: () => import('../views/AccountSettingsView.vue'),
+          meta: { title: '账户设置' },
+        },
       ],
     },
     ...(import.meta.env.DEV

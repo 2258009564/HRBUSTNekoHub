@@ -32,7 +32,7 @@ import { useAuthStore } from '../stores/auth'
 import { useCatalogStore } from '../stores/catalog'
 import type { MyReportItem, User, UserStats } from '../types'
 import {
-  ACADEMIC_GRADES,
+  USER_GRADES,
   filterMajorsByCollege,
   listColleges,
   studentSelectableMajors,
@@ -472,7 +472,7 @@ function syncAcademicFromUser() {
     selectedCollege.value = ''
     editMajorId.value = null
   }
-  editGrade.value = user.grade && user.grade >= 1 && user.grade <= 4 ? user.grade : 1
+  editGrade.value = user.grade && user.grade >= 1 && user.grade <= 5 ? user.grade : 1
 }
 
 function onCollegeSelected(value: string | number) {
@@ -530,9 +530,9 @@ const statusLabel = computed(() => {
 const userAcademicSummary = computed(() => {
   const user = auth.user
   if (!user) return ''
-  if (!user.major_id || !user.major_name) return '尚未设置学院、专业与年级'
-  const gradeText = user.grade && user.grade >= 1 && user.grade <= 4 ? gradeLabel(user.grade) : '未设置年级'
-  return `${user.college} · ${user.major_name} · ${gradeText}`
+  if (!user.college && !user.major_name) return '尚未设置学院、专业与年级'
+  const gradeText = user.grade && user.grade >= 1 && user.grade <= 5 ? gradeLabel(user.grade) : '未设置年级'
+  return `${[user.college, user.major_name].filter(Boolean).join(' · ')} · ${gradeText}`
 })
 
 async function loadMyStats() {
@@ -1036,7 +1036,7 @@ onMounted(async () => {
               </span>
               <MSegmentedButton
                 v-model="editGrade"
-                :items="[...ACADEMIC_GRADES]"
+                :items="[...USER_GRADES]"
                 density="compact"
                 aria-label="当前年级"
               />
