@@ -7,6 +7,7 @@ import (
 	"hrbust-nekohub/internal/middleware"
 	"hrbust-nekohub/internal/model"
 	"hrbust-nekohub/internal/moderation"
+	"hrbust-nekohub/internal/notification"
 	"net/http"
 	"strconv"
 	"strings"
@@ -17,9 +18,10 @@ import (
 )
 
 type DynamicHandler struct {
-	db     *gorm.DB
-	modSvc *moderation.Service
-	audit  *audit.Recorder
+	db       *gorm.DB
+	modSvc   *moderation.Service
+	audit    *audit.Recorder
+	notifSvc *notification.Service
 }
 
 func NewDynamicHandler(db *gorm.DB) *DynamicHandler {
@@ -33,6 +35,11 @@ func (h *DynamicHandler) WithModeration(modSvc *moderation.Service) *DynamicHand
 
 func (h *DynamicHandler) WithAudit(rec *audit.Recorder) *DynamicHandler {
 	h.audit = rec
+	return h
+}
+
+func (h *DynamicHandler) WithNotification(svc *notification.Service) *DynamicHandler {
+	h.notifSvc = svc
 	return h
 }
 
@@ -906,6 +913,10 @@ func (h *DynamicHandler) CreateComment(c *gin.Context) {
 	}); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "发表评论失败"})
 		return
+	}
+
+	if dc.Status == model.DynamicStatusActive && h.notifSvc != nil {
+		h.notifSvc.NotifyDynamicCommented(c.Request.Context(), *user, dyn, dc, dc.ReplyToUserID)
 	}
 
 	dc.User = *user

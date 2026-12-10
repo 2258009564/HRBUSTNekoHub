@@ -4,6 +4,7 @@ import (
 	"errors"
 	"hrbust-nekohub/internal/middleware"
 	"hrbust-nekohub/internal/model"
+	"hrbust-nekohub/internal/notification"
 	"net/http"
 	"strconv"
 	"strings"
@@ -14,12 +15,18 @@ import (
 )
 
 type UserSpaceHandler struct {
-	db   *gorm.DB
-	matH *MaterialHandler
+	db       *gorm.DB
+	matH     *MaterialHandler
+	notifSvc *notification.Service
 }
 
 func NewUserSpaceHandler(db *gorm.DB, matH *MaterialHandler) *UserSpaceHandler {
 	return &UserSpaceHandler{db: db, matH: matH}
+}
+
+func (h *UserSpaceHandler) WithNotification(svc *notification.Service) *UserSpaceHandler {
+	h.notifSvc = svc
+	return h
 }
 
 func (h *UserSpaceHandler) loadAccessibleSpaceUser(c *gin.Context) (*model.User, *model.User, bool) {
@@ -455,6 +462,10 @@ func (h *UserSpaceHandler) ToggleFollow(c *gin.Context) {
 	default:
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "操作关注状态失败"})
 		return
+	}
+
+	if following && h.notifSvc != nil {
+		h.notifSvc.NotifyUserFollowed(c.Request.Context(), *viewer, target.ID)
 	}
 
 	var followerCount int64

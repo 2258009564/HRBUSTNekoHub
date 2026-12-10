@@ -9,6 +9,7 @@ import (
 	"hrbust-nekohub/internal/metrics"
 	"hrbust-nekohub/internal/middleware"
 	"hrbust-nekohub/internal/moderation"
+	"hrbust-nekohub/internal/notification"
 	"hrbust-nekohub/internal/pkg/mailer"
 	"hrbust-nekohub/internal/pkg/s3util"
 	"hrbust-nekohub/internal/ratelimit"
@@ -70,6 +71,8 @@ func New(db *gorm.DB, cfg *config.Config, m *mailer.Mailer, pool *s3util.Pool, l
 			"api_key_set", cfg.ModerationAPIKey != "")
 	}
 
+	notifSvc := notification.NewService(db, logger)
+
 	authH := handler.NewAuthHandler(db, cfg, m, pool).
 		WithVerification(verifySvc).
 		WithRateLimit(limiters.loginGuard).
@@ -77,13 +80,14 @@ func New(db *gorm.DB, cfg *config.Config, m *mailer.Mailer, pool *s3util.Pool, l
 	agentKeyH := handler.NewAgentUploadKeyHandler(db)
 	verifyH := handler.NewVerificationHandler(verifySvc).WithAudit(recorder)
 	catalogH := handler.NewCatalogHandler(db)
-	matH := handler.NewMaterialHandler(db, cfg, pool).WithModeration(modSvc).WithAudit(recorder)
+	matH := handler.NewMaterialHandler(db, cfg, pool).WithModeration(modSvc).WithAudit(recorder).WithNotification(notifSvc)
 	colH := handler.NewCollectionHandler(db, matH)
-	userSpaceH := handler.NewUserSpaceHandler(db, matH)
-	cmtH := handler.NewCommentHandler(db).WithModeration(modSvc, cfg.CommentAutoHideThreshold).WithAudit(recorder)
-	dynH := handler.NewDynamicHandler(db).WithModeration(modSvc).WithAudit(recorder)
+	userSpaceH := handler.NewUserSpaceHandler(db, matH).WithNotification(notifSvc)
+	cmtH := handler.NewCommentHandler(db).WithModeration(modSvc, cfg.CommentAutoHideThreshold).WithAudit(recorder).WithNotification(notifSvc)
+	dynH := handler.NewDynamicHandler(db).WithModeration(modSvc).WithAudit(recorder).WithNotification(notifSvc)
 	appealH := handler.NewAppealHandler(db)
-	adminH := handler.NewAdminHandler(db, pool, verifySvc).WithMetrics(collector)
+	notifH := handler.NewNotificationHandler(db, notifSvc)
+	adminH := handler.NewAdminHandler(db, pool, verifySvc).WithMetrics(collector).WithNotification(notifSvc)
 
 	api := r.Group("/api")
 	{
@@ -159,6 +163,8 @@ func New(db *gorm.DB, cfg *config.Config, m *mailer.Mailer, pool *s3util.Pool, l
 			publicWithUser.GET("/dynamic-comments/:id/replies", dynH.ListCommentReplies)
 			publicWithUser.POST("/dynamics/:id/share", dynH.Share)
 			publicWithUser.POST("/dynamic-comments/:id/share", dynH.ShareComment)
+			publicWithUser.GET("/announcements", notifH.ListAnnouncements)
+			publicWithUser.GET("/announcements/:id", notifH.GetAnnouncement)
 		}
 
 		// Auth
@@ -201,6 +207,13 @@ func New(db *gorm.DB, cfg *config.Config, m *mailer.Mailer, pool *s3util.Pool, l
 			authed.GET("/my/liked-comments", cmtH.ListMyLikes)
 			authed.GET("/my/reports", appealH.ListMyReports)
 			authed.POST("/my/reports/:id/appeal", appealH.SubmitAppeal)
+			authed.GET("/notifications/summary", notifH.Summary)
+			authed.GET("/notifications", notifH.ListNotifications)
+			authed.POST("/notifications/:id/read", notifH.MarkNotificationRead)
+			authed.POST("/notifications/read-all", notifH.MarkAllNotificationsRead)
+			authed.DELETE("/notifications/:id", notifH.DeleteNotification)
+			authed.POST("/announcements/:id/read", notifH.MarkAnnouncementRead)
+			authed.POST("/announcements/read-all", notifH.MarkAllAnnouncementsRead)
 			authed.GET("/my/collections", colH.ListMine)
 			authed.POST("/my/collections", colH.Create)
 			authed.PATCH("/my/collections/:id", colH.Update)
@@ -302,6 +315,12 @@ func New(db *gorm.DB, cfg *config.Config, m *mailer.Mailer, pool *s3util.Pool, l
 				admin.PUT("/courses/:id/sharing", adminH.UpdateCourseSharing)
 				admin.DELETE("/courses/:id", adminH.DeleteCourse)
 				admin.POST("/courses/import", adminH.ImportCourses)
+				admin.GET("/announcements", notifH.AdminListAnnouncements)
+				admin.POST("/announcements", notifH.AdminCreateAnnouncement)
+				admin.PATCH("/announcements/:id", notifH.AdminUpdateAnnouncement)
+				admin.DELETE("/announcements/:id", notifH.AdminDeleteAnnouncement)
+				admin.POST("/notifications/send", notifH.AdminSendNotification)
+				admin.GET("/notifications/sent", notifH.AdminListSentNotifications)
 			}
 		}
 

@@ -9,6 +9,7 @@ import (
 	"hrbust-nekohub/internal/middleware"
 	"hrbust-nekohub/internal/model"
 	"hrbust-nekohub/internal/moderation"
+	"hrbust-nekohub/internal/notification"
 	"hrbust-nekohub/internal/pkg/s3util"
 	"net/http"
 	"path/filepath"
@@ -114,6 +115,7 @@ type MaterialHandler struct {
 	previewLimiter *downloadLimiter
 	modSvc         *moderation.Service
 	audit          *audit.Recorder
+	notifSvc       *notification.Service
 }
 
 func NewMaterialHandler(db *gorm.DB, cfg *config.Config, pool *s3util.Pool) *MaterialHandler {
@@ -133,6 +135,11 @@ func (h *MaterialHandler) WithModeration(modSvc *moderation.Service) *MaterialHa
 
 func (h *MaterialHandler) WithAudit(rec *audit.Recorder) *MaterialHandler {
 	h.audit = rec
+	return h
+}
+
+func (h *MaterialHandler) WithNotification(svc *notification.Service) *MaterialHandler {
+	h.notifSvc = svc
 	return h
 }
 
@@ -2026,6 +2033,10 @@ func (h *MaterialHandler) ToggleFavorite(c *gin.Context) {
 	}); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "收藏操作失败"})
 		return
+	}
+
+	if favorited && h.notifSvc != nil {
+		h.notifSvc.NotifyMaterialFavorited(c.Request.Context(), *user, mat)
 	}
 
 	c.JSON(http.StatusOK, gin.H{"favorited": favorited, "favorite_count": favCount})

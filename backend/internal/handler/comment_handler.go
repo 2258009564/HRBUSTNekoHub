@@ -7,6 +7,7 @@ import (
 	"hrbust-nekohub/internal/middleware"
 	"hrbust-nekohub/internal/model"
 	"hrbust-nekohub/internal/moderation"
+	"hrbust-nekohub/internal/notification"
 	"net/http"
 	"strconv"
 	"strings"
@@ -29,6 +30,7 @@ type CommentHandler struct {
 	modSvc            *moderation.Service
 	autoHideThreshold int
 	audit             *audit.Recorder
+	notifSvc          *notification.Service
 }
 
 func NewCommentHandler(db *gorm.DB) *CommentHandler {
@@ -43,6 +45,11 @@ func (h *CommentHandler) WithModeration(modSvc *moderation.Service, threshold in
 
 func (h *CommentHandler) WithAudit(rec *audit.Recorder) *CommentHandler {
 	h.audit = rec
+	return h
+}
+
+func (h *CommentHandler) WithNotification(svc *notification.Service) *CommentHandler {
+	h.notifSvc = svc
 	return h
 }
 
@@ -414,6 +421,10 @@ func (h *CommentHandler) Create(c *gin.Context) {
 		return
 	}
 
+	if comment.Status == model.CommentStatusActive && h.notifSvc != nil {
+		h.notifSvc.NotifyMaterialCommented(c.Request.Context(), *user, mat, comment, comment.ReplyToUserID)
+	}
+
 	comment.User = *user
 	c.JSON(http.StatusCreated, gin.H{"item": toCommentDTO(&comment, mat.UploaderID)})
 }
@@ -720,6 +731,12 @@ func (h *CommentHandler) ToggleFavorite(c *gin.Context) {
 	}); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "收藏评论失败"})
 		return
+	}
+
+	if favorited && h.notifSvc != nil {
+		var mat model.Material
+		_ = h.db.Select("id, title").First(&mat, comment.MaterialID).Error
+		h.notifSvc.NotifyCommentFavorited(c.Request.Context(), *user, comment, mat.Title)
 	}
 
 	c.JSON(http.StatusOK, gin.H{"favorited": favorited, "favorite_count": favCount})

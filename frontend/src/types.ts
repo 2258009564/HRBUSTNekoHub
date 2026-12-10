@@ -410,3 +410,43 @@ export interface DynamicPage {
   page: number
   page_size: number
 }
+
+export type AnnouncementLevel = 'info' | 'important' | 'feature'
+
+export interface Announcement {
+  id: number
+  title: string
+  content: string
+  level: AnnouncementLevel
+  is_pinned: boolean
+  is_published: boolean
+  published_at?: string | null
+  is_read: boolean
+  created_by: number
+  created_at: string
+  updated_at: string
+}
+
+export type NotificationCategory = 'interaction' | 'featured' | 'moderation' | 'system'
+
+export interface NotificationItem {
+  id: number
+  actor_id?: number | null
+  actor_name: string
+  type: string
+  category: NotificationCategory
+  title: string
+  content: string
+  target_type: string
+  target_id: number
+  extra?: Record<string, any>
+  is_read: boolean
+  read_at?: string | null
+  created_at: string
+}
+
+export interface NotificationSummary {
+  unread_notifications: number
+  unread_announcements: number
+  total_unread: number
+}

@@ -7,6 +7,7 @@ import (
 	"hrbust-nekohub/internal/middleware"
 	"hrbust-nekohub/internal/model"
 	"hrbust-nekohub/internal/moderation"
+	"hrbust-nekohub/internal/notification"
 	"hrbust-nekohub/internal/pkg/s3util"
 	"hrbust-nekohub/internal/verification"
 	"math"
@@ -26,6 +27,7 @@ type AdminHandler struct {
 	s3Pool    *s3util.Pool
 	verifySvc *verification.Service
 	metrics   *metrics.Collector
+	notifSvc  *notification.Service
 }
 
 func NewAdminHandler(db *gorm.DB, pool *s3util.Pool, verifySvc *verification.Service) *AdminHandler {
@@ -34,6 +36,11 @@ func NewAdminHandler(db *gorm.DB, pool *s3util.Pool, verifySvc *verification.Ser
 
 func (h *AdminHandler) WithMetrics(collector *metrics.Collector) *AdminHandler {
 	h.metrics = collector
+	return h
+}
+
+func (h *AdminHandler) WithNotification(svc *notification.Service) *AdminHandler {
+	h.notifSvc = svc
 	return h
 }
 
@@ -643,6 +650,7 @@ func (h *AdminHandler) setMaterialFeaturedInternal(ctx context.Context, material
 	if isFeatured && mat.Status != model.MaterialStatusActive {
 		return errors.New("仅已发布资料可设为精选")
 	}
+	wasFeatured := mat.IsFeatured
 	updates := map[string]any{
 		"is_featured": isFeatured,
 		"featured_at": nil,
@@ -653,7 +661,13 @@ func (h *AdminHandler) setMaterialFeaturedInternal(ctx context.Context, material
 		updates["featured_at"] = &now
 		updates["featured_by"] = adminID
 	}
-	return h.db.WithContext(ctx).Model(&mat).Updates(updates).Error
+	if err := h.db.WithContext(ctx).Model(&mat).Updates(updates).Error; err != nil {
+		return err
+	}
+	if isFeatured && !wasFeatured && h.notifSvc != nil {
+		h.notifSvc.NotifyMaterialFeatured(ctx, adminID, mat)
+	}
+	return nil
 }
 
 func (h *AdminHandler) SetMaterialFeatured(c *gin.Context) {
@@ -1112,6 +1126,12 @@ func (h *AdminHandler) ResolveReport(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
+	if h.notifSvc != nil {
+		var updatedRep model.Report
+		if err := h.db.First(&updatedRep, rep.ID).Error; err == nil {
+			h.notifSvc.NotifyReportResolved(c.Request.Context(), updatedRep, admin.ID, updatedRep.Status, strings.TrimSpace(req.AdminNote))
+		}
+	}
 	c.JSON(http.StatusOK, gin.H{"message": msg})
 }
 
@@ -1164,6 +1184,9 @@ func (h *AdminHandler) ResolveAppeal(c *gin.Context) {
 		}).Error; err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "更新申诉状态失败"})
 			return
+		}
+		if h.notifSvc != nil {
+			h.notifSvc.NotifyAppealResolved(c.Request.Context(), rep, admin.ID, false, note)
 		}
 		c.JSON(http.StatusOK, gin.H{"message": "已驳回该申诉"})
 		return
@@ -1243,6 +1266,9 @@ func (h *AdminHandler) ResolveAppeal(c *gin.Context) {
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "通过申诉处理失败"})
 		return
+	}
+	if h.notifSvc != nil {
+		h.notifSvc.NotifyAppealResolved(c.Request.Context(), rep, admin.ID, true, note)
 	}
 	msg := "已通过申诉"
 	if restoredTarget {
@@ -1406,11 +1432,15 @@ func (h *AdminHandler) SetUserFeaturedAuthor(c *gin.Context) {
 		}
 	}
 
+	wasFeatured := target.IsFeaturedAuthor
 	if err := h.db.Model(&target).Update("is_featured_author", req.IsFeaturedAuthor).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "更新精选作者状态失败"})
 		return
 	}
 	target.IsFeaturedAuthor = req.IsFeaturedAuthor
+	if req.IsFeaturedAuthor && !wasFeatured && h.notifSvc != nil {
+		h.notifSvc.NotifyUserFeaturedAuthor(c.Request.Context(), middleware.CurrentUser(c).ID, target)
+	}
 
 	msg := "已取消精选作者"
 	if req.IsFeaturedAuthor {
@@ -2158,6 +2188,20 @@ func (h *AdminHandler) ApproveHiddenComment(c *gin.Context) {
 	}); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "放行评论失败"})
 		return
+	}
+
+	if h.notifSvc != nil {
+		h.notifSvc.NotifyModerationAction(
+			c.Request.Context(),
+			comment.UserID,
+			admin.ID,
+			model.ModerationTargetComment,
+			comment.ID,
+			comment.Content,
+			model.ModerationActionRestore,
+			"管理员审核放行，已恢复显示",
+			map[string]any{"material_id": comment.MaterialID, "comment_id": comment.ID},
+		)
 	}
 
 	c.JSON(http.StatusOK, gin.H{"message": "已恢复评论显示并设为免自动隐藏"})

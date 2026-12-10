@@ -5,7 +5,10 @@
 import { apiRequest } from './client'
 import type {
   AdminCourse,
+  AdminSentNotificationItem,
   AIUsageData,
+  AnnouncementItem,
+  AnnouncementLevel,
   AuditLogItem,
   BatchResult,
   CourseImportItem,
@@ -372,4 +375,69 @@ export function importCourses(items: CourseImportItem[]) {
 
 export function listMajors() {
   return apiRequest<{ items: Major[] }>('/api/majors')
+}
+
+/* ------------------------------------------------------------------ 公告与站内信 */
+export function listAdminAnnouncements(params: ListParams & { is_published?: string } = {}) {
+  const search = new URLSearchParams()
+  if (params.page) search.set('page', String(params.page))
+  if (params.pageSize) search.set('page_size', String(params.pageSize))
+  if (params.q?.trim()) search.set('q', params.q.trim())
+  if (params.is_published) search.set('is_published', params.is_published)
+  const qs = search.toString()
+  return apiRequest<Paged<AnnouncementItem>>(`/api/admin/announcements${qs ? `?${qs}` : ''}`, {
+    signal: params.signal,
+  })
+}
+
+export function createAdminAnnouncement(payload: {
+  title: string
+  content: string
+  level: AnnouncementLevel
+  is_pinned: boolean
+  is_published: boolean
+}) {
+  return apiRequest<{ announcement: AnnouncementItem }>('/api/admin/announcements', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  })
+}
+
+export function updateAdminAnnouncement(
+  id: number,
+  payload: Partial<{
+    title: string
+    content: string
+    level: AnnouncementLevel
+    is_pinned: boolean
+    is_published: boolean
+  }>,
+) {
+  return apiRequest<{ announcement: AnnouncementItem }>(`/api/admin/announcements/${id}`, {
+    method: 'PATCH',
+    body: JSON.stringify(payload),
+  })
+}
+
+export function deleteAdminAnnouncement(id: number) {
+  return apiRequest<{ ok: boolean }>(`/api/admin/announcements/${id}`, {
+    method: 'DELETE',
+  })
+}
+
+export function sendAdminNotification(payload: {
+  recipient_ids: number[]
+  title: string
+  content: string
+}) {
+  return apiRequest<{ sent_count: number; skipped_ids: number[] }>('/api/admin/notifications/send', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  })
+}
+
+export function listAdminSentNotifications(params: ListParams = {}) {
+  return apiRequest<Paged<AdminSentNotificationItem>>(`/api/admin/notifications/sent${toQuery(params)}`, {
+    signal: params.signal,
+  })
 }

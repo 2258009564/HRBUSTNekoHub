@@ -85,6 +85,28 @@ const (
 	CourseShareShared = "shared"
 	CourseShareAll    = "all"
 
+	AnnouncementLevelInfo      = "info"
+	AnnouncementLevelImportant = "important"
+	AnnouncementLevelFeature   = "feature"
+
+	NotificationCategoryInteraction = "interaction"
+	NotificationCategoryFeatured    = "featured"
+	NotificationCategoryModeration  = "moderation"
+	NotificationCategorySystem      = "system"
+
+	NotificationTypeMaterialFavorited  = "material_favorited"
+	NotificationTypeCommentFavorited   = "comment_favorited"
+	NotificationTypeMaterialFeatured   = "material_featured"
+	NotificationTypeUserFeaturedAuthor = "user_featured_author"
+	NotificationTypeMaterialCommented  = "material_commented"
+	NotificationTypeCommentReplied     = "comment_replied"
+	NotificationTypeDynamicCommented   = "dynamic_commented"
+	NotificationTypeUserFollowed       = "user_followed"
+	NotificationTypeModerationAction   = "moderation_action"
+	NotificationTypeReportResolved     = "report_resolved"
+	NotificationTypeAppealResolved     = "appeal_resolved"
+	NotificationTypeSystemNotice       = "system_notice"
+
 	CurrentPrivacyPolicyVersion = "1.0.0"
 )
 
@@ -556,4 +578,48 @@ type AuditLog struct {
 	UserAgent   string    `gorm:"size:255;not null;default:''" json:"user_agent"`
 	RequestID   string    `gorm:"index;size:64;not null;default:''" json:"request_id"`
 	CreatedAt   time.Time `gorm:"index:idx_audit_category_created,priority:2;index:idx_audit_action_created,priority:2;index:idx_audit_actor_created,priority:2;index" json:"created_at"`
+}
+
+// Announcement represents a platform-wide announcement published by admins.
+type Announcement struct {
+	ID          uint       `gorm:"primaryKey" json:"id"`
+	Title       string     `gorm:"size:160;not null" json:"title"`
+	Content     string     `gorm:"type:text;not null" json:"content"`
+	Level       string     `gorm:"size:16;not null;default:info" json:"level"` // info | important | feature
+	IsPinned    bool       `gorm:"index;not null;default:false" json:"is_pinned"`
+	IsPublished bool       `gorm:"index;not null;default:false" json:"is_published"`
+	PublishedAt *time.Time `gorm:"index" json:"published_at,omitempty"`
+	CreatedBy   uint       `gorm:"index;not null" json:"created_by"`
+	UpdatedBy   *uint      `json:"updated_by,omitempty"`
+	CreatedAt   time.Time  `gorm:"index" json:"created_at"`
+	UpdatedAt   time.Time  `json:"updated_at"`
+}
+
+// AnnouncementRead tracks which announcements a user has read.
+type AnnouncementRead struct {
+	ID             uint      `gorm:"primaryKey" json:"id"`
+	UserID         uint      `gorm:"uniqueIndex:idx_ann_read_user_ann;not null" json:"user_id"`
+	AnnouncementID uint      `gorm:"uniqueIndex:idx_ann_read_user_ann;index;not null" json:"announcement_id"`
+	ReadAt         time.Time `gorm:"not null" json:"read_at"`
+}
+
+// Notification represents a one-way site inbox message delivered to a user.
+// There is no user-to-user direct messaging; notifications are system/event-driven
+// or sent as official one-way notices by admins.
+type Notification struct {
+	ID               uint       `gorm:"primaryKey" json:"id"`
+	RecipientID      uint       `gorm:"index:idx_notif_recipient_read_created,priority:1;index:idx_notif_dedupe,priority:1;not null" json:"recipient_id"`
+	ActorID          *uint      `gorm:"index;index:idx_notif_dedupe,priority:3" json:"actor_id,omitempty"`
+	ActorName        string     `gorm:"size:64;not null;default:''" json:"actor_name"`
+	Type             string     `gorm:"index;index:idx_notif_dedupe,priority:2;size:32;not null" json:"type"`
+	Category         string     `gorm:"index;size:16;not null;default:system" json:"category"`
+	Title            string     `gorm:"size:160;not null" json:"title"`
+	Content          string     `gorm:"type:text" json:"content"`
+	TargetType       string     `gorm:"index:idx_notif_dedupe,priority:4;size:32;not null;default:''" json:"target_type"`
+	TargetID         uint       `gorm:"index:idx_notif_dedupe,priority:5;not null;default:0" json:"target_id"`
+	ExtraJSON        string     `gorm:"type:text" json:"extra_json,omitempty"`
+	IsRead           bool       `gorm:"index:idx_notif_recipient_read_created,priority:2;not null;default:false" json:"is_read"`
+	ReadAt           *time.Time `json:"read_at,omitempty"`
+	CreatedByAdminID *uint      `gorm:"index" json:"created_by_admin_id,omitempty"`
+	CreatedAt        time.Time  `gorm:"index:idx_notif_recipient_read_created,priority:3;index" json:"created_at"`
 }

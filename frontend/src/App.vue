@@ -20,6 +20,7 @@ import { downloadMaterialDirect } from './utils/download'
 import { loadUploadSession } from './utils/uploadSession'
 import {
   MAvatar,
+  MBadge,
   MButton,
   MChip,
   MIcon,
@@ -41,17 +42,32 @@ import {
 import { STATE_LAYER } from './m3/tones'
 import { useAuthStore } from './stores/auth'
 import { useCatalogStore } from './stores/catalog'
+import { useNotificationStore } from './stores/notifications'
 import { DYNAMIC_TAGS, MATERIAL_TAGS, SEMESTER_OPTIONS, formatBytes } from './utils/format'
 
 const auth = useAuthStore()
 const catalog = useCatalogStore()
+const notifStore = useNotificationStore()
 const snackbar = useSnackbar()
+
+watch(
+  () => auth.isLoggedIn,
+  (loggedIn) => {
+    if (loggedIn) {
+      void notifStore.fetchSummary()
+    } else {
+      notifStore.reset()
+    }
+  },
+  { immediate: true },
+)
 const router = useRouter()
 const route = useRoute()
 
 const showSidebar = computed(() => route.name === 'home')
 const isProfile = computed(() => route.name === 'profile' || route.name === 'profile-section')
 const isProfileSection = computed(() => route.name === 'profile-section')
+const isMessages = computed(() => route.name === 'messages')
 const isSpace = computed(() => route.name === 'space')
 const isUserSpace = computed(() => route.name === 'user-space')
 const isDynamicsList = computed(() => route.name === 'dynamics')
@@ -59,7 +75,7 @@ const isDynamicDetail = computed(() => route.name === 'dynamics-detail')
 const isDynamics = computed(() => isDynamicsList.value || isDynamicDetail.value)
 const isDynamicPublish = computed(() => route.name === 'dynamics-new')
 const hasTopbarCenter = computed(
-  () => (showSidebar.value && !isPreview.value) || isDynamics.value,
+  () => (showSidebar.value && !isPreview.value) || isDynamics.value || isMessages.value,
 )
 const topbarTitleVisibility = computed<'always' | 'sm' | 'lg'>(() => 'sm')
 const inBetterHRBUSTAndroid = ref(isBetterHRBUSTAndroid())
@@ -154,7 +170,7 @@ const isPreview = computed(() => Boolean(catalog.previewMaterial))
  * 即只有网页自己没提供返回控件时（首页、登录页、404）才交给原生按钮兜底。
  */
 const showAndroidShellBack = computed(
-  () => !(isProfile.value || isSpace.value || isUserSpace.value || isDynamics.value || isDynamicPublish.value || isPreview.value),
+  () => !(isProfile.value || isSpace.value || isUserSpace.value || isMessages.value || isDynamics.value || isDynamicPublish.value || isPreview.value),
 )
 const previewTitle = computed(() => catalog.previewMaterial?.file_name || '文件预览')
 const previewExtLabel = computed(() =>
@@ -484,7 +500,16 @@ function handleBackFromHeader() {
     router.back()
     return
   }
-  if ((isProfile.value || isSpace.value || isDynamicsList.value) && window.history.state?.back === '/') {
+  if (isMessages.value && route.query.id) {
+    const next: Record<string, string> = {}
+    for (const [key, value] of Object.entries(route.query)) {
+      if (key === 'id') continue
+      if (typeof value === 'string' && value) next[key] = value
+    }
+    router.replace({ path: '/messages', query: next })
+    return
+  }
+  if ((isProfile.value || isSpace.value || isDynamicsList.value || isMessages.value) && window.history.state?.back === '/') {
     router.back()
     return
   }
@@ -504,6 +529,8 @@ const filterPopoverRef = ref<HTMLElement | null>(null)
 const filterPopoverOpen = ref(false)
 const dynamicsFilterPopoverRef = ref<HTMLElement | null>(null)
 const dynamicsFilterPopoverOpen = ref(false)
+const messagesFilterPopoverRef = ref<HTMLElement | null>(null)
+const messagesFilterPopoverOpen = ref(false)
 
 function onFilterPopoverToggle(event: Event) {
   filterPopoverOpen.value = (event as ToggleEvent).newState === 'open'
@@ -511,6 +538,10 @@ function onFilterPopoverToggle(event: Event) {
 
 function onDynamicsFilterPopoverToggle(event: Event) {
   dynamicsFilterPopoverOpen.value = (event as ToggleEvent).newState === 'open'
+}
+
+function onMessagesFilterPopoverToggle(event: Event) {
+  messagesFilterPopoverOpen.value = (event as ToggleEvent).newState === 'open'
 }
 
 useBackHandler({
@@ -536,6 +567,116 @@ useBackHandler({
     dynamicsFilterPopoverOpen.value = false
   },
 })
+
+useBackHandler({
+  active: () => isMessages.value && messagesFilterPopoverOpen.value,
+  onBack: () => {
+    try {
+      messagesFilterPopoverRef.value?.hidePopover?.()
+    } catch {
+      // ignore if already closed
+    }
+    messagesFilterPopoverOpen.value = false
+  },
+})
+
+// 消息中心顶栏控制（与 route.query 同步）
+const messageTab = computed<'inbox' | 'announcements'>(() => {
+  if (route.query.tab === 'announcements') return 'announcements'
+  if (route.query.tab === 'inbox') return 'inbox'
+  return auth.isLoggedIn ? 'inbox' : 'announcements'
+})
+const messageCategory = computed(() =>
+  typeof route.query.category === 'string' && route.query.category ? route.query.category : 'all',
+)
+const messageUnreadOnly = computed(() => route.query.unread === '1')
+const messageFilterCount = computed(
+  () => (messageCategory.value !== 'all' ? 1 : 0) + (messageUnreadOnly.value ? 1 : 0),
+)
+const messageTabItems = computed(() => [
+  {
+    value: 'inbox',
+    label: auth.isLoggedIn ? `站内信 (${notifStore.unreadNotifications})` : '站内信',
+    icon: 'inbox' as const,
+  },
+  {
+    value: 'announcements',
+    label: auth.isLoggedIn ? `平台公告 (${notifStore.unreadAnnouncements})` : '平台公告',
+    icon: 'campaign' as const,
+  },
+])
+const MESSAGE_CATEGORY_OPTIONS = [
+  { value: 'all', label: '全部' },
+  { value: 'featured', label: '被收藏与精选' },
+  { value: 'interaction', label: '评论与关注' },
+  { value: 'moderation', label: '审核与申诉' },
+  { value: 'system', label: '官方通知' },
+] as const
+const messageCategoryLabel = computed(
+  () => MESSAGE_CATEGORY_OPTIONS.find((o) => o.value === messageCategory.value)?.label || '筛选',
+)
+const messagesReadAllBusy = ref(false)
+const canMarkAllMessagesRead = computed(() => {
+  if (!auth.isLoggedIn) return false
+  return messageTab.value === 'announcements'
+    ? notifStore.unreadAnnouncements > 0
+    : notifStore.unreadNotifications > 0
+})
+
+function setMessageQuery(patch: Record<string, string | null | undefined>) {
+  const merged: Record<string, unknown> = { ...route.query, ...patch }
+  const next: Record<string, string> = {}
+  for (const [key, value] of Object.entries(merged)) {
+    if (value === null || value === undefined || value === '') continue
+    next[key] = String(value)
+  }
+  router.replace({ path: '/messages', query: next })
+}
+
+function switchMessageTab(val: string | number) {
+  const nextTab = val === 'announcements' ? 'announcements' : 'inbox'
+  setMessageQuery({ tab: nextTab, id: null, page: null })
+}
+
+function selectMessageCategory(cat: string) {
+  setMessageQuery({ category: cat === 'all' ? null : cat, id: null, page: null })
+}
+
+function toggleMessageUnreadOnly() {
+  setMessageQuery({ unread: messageUnreadOnly.value ? null : '1', id: null, page: null })
+}
+
+function resetAllMessageFilters() {
+  setMessageQuery({ category: null, unread: null, id: null, page: null })
+  try {
+    messagesFilterPopoverRef.value?.hidePopover?.()
+  } catch {
+    // ignore
+  }
+}
+
+async function handleMarkAllMessagesRead() {
+  if (!canMarkAllMessagesRead.value || messagesReadAllBusy.value) return
+  messagesReadAllBusy.value = true
+  try {
+    if (messageTab.value === 'announcements') {
+      await apiRequest('/api/announcements/read-all', { method: 'POST' })
+      snackbar.show('已将全部公告标为已读')
+    } else {
+      await apiRequest('/api/notifications/read-all', {
+        method: 'POST',
+        body: JSON.stringify({ category: messageCategory.value }),
+      })
+      snackbar.show('已将当前分类下的站内信全部标为已读')
+    }
+    await notifStore.fetchSummary()
+    window.dispatchEvent(new CustomEvent('nekohub:messages-refresh'))
+  } catch (err) {
+    snackbar.error((err as Error).message || '操作失败')
+  } finally {
+    messagesReadAllBusy.value = false
+  }
+}
 
 // 校园动态顶栏搜索与筛选（与 route.query 同步）
 const dynamicSearchInput = ref(typeof route.query.q === 'string' ? route.query.q : '')
@@ -734,6 +875,7 @@ onMounted(async () => {
     document.documentElement.classList.add('bth-android')
   }
   void detectBetterHRBUSTQuickLogin()
+  notifStore.startPolling()
   if (topbarWrapRef.value) {
     topbarHeight.value = topbarWrapRef.value.offsetHeight || 64
     topbarObserver = new ResizeObserver((entries) => {
@@ -769,6 +911,7 @@ watch(
 )
 
 onUnmounted(() => {
+  notifStore.stopPolling()
   window.removeEventListener('keydown', handlePreviewKeydown)
   window.removeEventListener('betterhrbust:bridge-ready', handleBetterHRBUSTBridgeReady)
   topbarObserver?.disconnect()
@@ -784,6 +927,7 @@ onUnmounted(() => {
       'flex h-dvh w-full overflow-hidden bg-surface text-on-surface',
       inBetterHRBUSTAndroid ? 'bth-android' : '',
     ]"
+    :style="{ '--topbar-height': `${topbarHeight}px` }"
   >
     <a
       href="#main-content"
@@ -825,8 +969,8 @@ onUnmounted(() => {
         <MTopAppBar full-width translucent :sticky="false" :title-visibility="topbarTitleVisibility">
         <template #leading>
           <Transition name="topbar-swap" mode="out-in">
-            <!-- 设置 / 个人空间 / 他人主页 / 文件预览顶栏左侧：返回按钮 + 页面标题 -->
-            <div v-if="isProfile || isSpace || isUserSpace || isDynamics || isDynamicPublish || isPreview" key="subpage-or-preview" class="flex min-w-0 items-center gap-1.5 sm:gap-2">
+            <!-- 设置 / 个人空间 / 他人主页 / 消息中心 / 文件预览顶栏左侧：返回按钮 + 页面标题 -->
+            <div v-if="isProfile || isSpace || isUserSpace || isMessages || isDynamics || isDynamicPublish || isPreview" key="subpage-or-preview" class="flex min-w-0 items-center gap-1.5 sm:gap-2">
               <span class="sm:hidden">
                 <MIconButton
                   icon="arrow_back"
@@ -848,6 +992,7 @@ onUnmounted(() => {
               <h1 class="truncate typescale-title-md font-medium text-on-surface sm:typescale-title-lg">
                 <template v-if="isPreview">{{ previewTitle }}</template>
                 <template v-else-if="isSpace">个人空间</template>
+                <template v-else-if="isMessages">消息中心</template>
                 <template v-else-if="isDynamicPublish">发布动态</template>
                 <template v-else-if="isDynamicDetail">
                   <span class="md:hidden">动态详情</span>
@@ -1058,6 +1203,39 @@ onUnmounted(() => {
               </span>
             </button>
           </div>
+
+          <!-- 消息中心顶栏中间区：站内信/公告切换 + 筛选呼出卡片（sm+） -->
+          <div v-else-if="isMessages" class="mx-auto hidden items-center justify-center gap-2 sm:flex">
+            <MSegmentedButton
+              :model-value="messageTab"
+              :items="messageTabItems"
+              density="compact"
+              @update:model-value="switchMessageTab"
+            />
+            <button
+              v-if="messageTab === 'inbox' && auth.isLoggedIn"
+              type="button"
+              popovertarget="messages-filter-popover"
+              :class="[
+                'messages-filter-trigger inline-flex h-10 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border px-3.5 typescale-label-lg select-none',
+                'transition-colors spring-effects-fast',
+                STATE_LAYER,
+                'after:rounded-full',
+                messageFilterCount > 0
+                  ? 'border-primary/40 bg-primary-container text-on-primary-container'
+                  : 'border-outline-variant/70 bg-surface-container text-on-surface',
+              ]"
+            >
+              <MIcon name="tune" :size="18" />
+              <span>{{ messageCategory !== 'all' ? messageCategoryLabel : '筛选' }}</span>
+              <span
+                v-if="messageFilterCount > 0"
+                class="inline-flex h-4.5 min-w-4.5 items-center justify-center rounded-full bg-primary px-1 typescale-label-sm tabular-nums text-on-primary"
+              >
+                {{ messageFilterCount }}
+              </span>
+            </button>
+          </div>
         </template>
 
         <!-- 移动端首页顶栏第二行：标题计数 + 搜索框 + 筛选按钮 -->
@@ -1148,6 +1326,39 @@ onUnmounted(() => {
                 class="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-primary px-1 typescale-label-sm tabular-nums text-on-primary"
               >
                 {{ dynamicFilterCount }}
+              </span>
+            </button>
+          </div>
+        </template>
+
+        <!-- 移动端消息中心顶栏第二行：站内信/公告切换 + 筛选按钮 -->
+        <template v-else-if="isMessages && !route.query.id" #subbar>
+          <div class="flex items-center justify-between gap-2 pb-2.5 sm:hidden">
+            <MSegmentedButton
+              :model-value="messageTab"
+              :items="messageTabItems"
+              density="compact"
+              class="min-w-0 flex-1"
+              @update:model-value="switchMessageTab"
+            />
+            <button
+              v-if="messageTab === 'inbox' && auth.isLoggedIn"
+              type="button"
+              popovertarget="messages-filter-popover"
+              :class="[
+                'inline-flex h-10 shrink-0 cursor-pointer items-center gap-1 rounded-full border px-3 typescale-label-md select-none',
+                'transition-colors spring-effects-fast',
+                messageFilterCount > 0
+                  ? 'border-primary/40 bg-primary-container text-on-primary-container'
+                  : 'border-outline-variant/70 bg-surface-container text-on-surface',
+              ]"
+            >
+              <MIcon name="tune" :size="18" />
+              <span
+                v-if="messageFilterCount > 0"
+                class="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-primary px-1 typescale-label-sm tabular-nums text-on-primary"
+              >
+                {{ messageFilterCount }}
               </span>
             </button>
           </div>
@@ -1329,8 +1540,37 @@ onUnmounted(() => {
               </span>
             </div>
 
-            <!-- 设置、他人主页或动态页隐藏顶部上传按钮 -->
-            <div v-else-if="!isProfile && !isUserSpace && !isDynamics && !isDynamicPublish" key="upload-action" class="flex items-center">
+            <!-- 消息中心顶栏右侧：全部已读 -->
+            <div v-else-if="isMessages" key="messages-actions" class="flex items-center gap-1.5 sm:gap-2">
+              <template v-if="auth.isLoggedIn">
+                <span class="hidden sm:inline-flex">
+                  <MButton
+                    variant="tonal"
+                    size="s"
+                    icon="check"
+                    :disabled="!canMarkAllMessagesRead"
+                    :loading="messagesReadAllBusy"
+                    @click="handleMarkAllMessagesRead"
+                  >
+                    全部已读
+                  </MButton>
+                </span>
+                <MTooltip text="全部标为已读" placement="bottom" class="sm:hidden">
+                  <MIconButton
+                    variant="tonal"
+                    size="xs"
+                    icon="check"
+                    aria-label="全部标为已读"
+                    :disabled="!canMarkAllMessagesRead || messagesReadAllBusy"
+                    :class="inBetterHRBUSTAndroid ? '!h-7 !w-7' : ''"
+                    @click="handleMarkAllMessagesRead"
+                  />
+                </MTooltip>
+              </template>
+            </div>
+
+            <!-- 设置、他人主页、消息中心或动态页隐藏顶部上传按钮 -->
+            <div v-else-if="!isProfile && !isUserSpace && !isMessages && !isDynamics && !isDynamicPublish" key="upload-action" class="flex items-center">
               <span class="hidden sm:inline-flex">
                 <MButton
                   variant="filled"
@@ -1355,8 +1595,8 @@ onUnmounted(() => {
             </div>
           </Transition>
 
-          <!-- 个人空间入口（点赞 / 收藏 / 合集 / 上传管理；动态页与他人空间隐藏） -->
-          <template v-if="!isSpace && !isUserSpace && !isDynamics && !isDynamicPublish">
+          <!-- 个人空间入口（点赞 / 收藏 / 合集 / 上传管理；动态页、消息中心与他人空间隐藏） -->
+          <template v-if="!isSpace && !isUserSpace && !isMessages && !isDynamics && !isDynamicPublish">
             <span class="hidden sm:inline-flex">
               <MButton
                 variant="tonal"
@@ -1379,6 +1619,20 @@ onUnmounted(() => {
               </MButton>
             </span>
           </template>
+
+          <!-- 消息中心入口（站内信与平台公告） -->
+          <MTooltip v-if="!isMessages" text="消息中心" placement="bottom">
+            <MBadge :value="notifStore.totalUnread" :max="99" :show="auth.isLoggedIn && notifStore.totalUnread > 0">
+              <MIconButton
+                variant="tonal"
+                size="s"
+                icon="notifications"
+                aria-label="消息中心"
+                :class="inBetterHRBUSTAndroid ? '!h-7 !w-7' : ''"
+                @click="router.push('/messages')"
+              />
+            </MBadge>
+          </MTooltip>
 
           <MButton
             v-if="isProfile && auth.isLoggedIn"
@@ -1457,6 +1711,69 @@ onUnmounted(() => {
           </template>
         </template>
       </MTopAppBar>
+      </div>
+
+      <!-- 消息中心筛选浮层卡片 -->
+      <div
+        v-if="isMessages"
+        id="messages-filter-popover"
+        ref="messagesFilterPopoverRef"
+        popover="auto"
+        class="messages-filter-popover max-h-[82dvh] w-[min(92dvw,380px)] overflow-y-auto overscroll-contain rounded-3xl border border-outline-variant/60 bg-surface-container p-4 text-on-surface shadow-lg"
+        @toggle="onMessagesFilterPopoverToggle"
+      >
+        <div class="flex items-center justify-between gap-2 border-b border-outline-variant/40 pb-3">
+          <div class="flex items-center gap-2">
+            <MIcon name="tune" :size="18" class="text-primary" />
+            <span class="typescale-title-sm font-semibold text-on-surface">站内信筛选</span>
+          </div>
+          <div class="flex items-center gap-1">
+            <MButton
+              v-if="messageFilterCount > 0"
+              variant="text"
+              size="xs"
+              icon="close"
+              @click="resetAllMessageFilters"
+            >
+              重置全部
+            </MButton>
+            <MIconButton
+              icon="close"
+              size="xs"
+              aria-label="关闭筛选面板"
+              popovertarget="messages-filter-popover"
+              popovertargetaction="hide"
+            />
+          </div>
+        </div>
+
+        <div class="space-y-4 pt-3">
+          <div class="space-y-2">
+            <p class="typescale-label-md font-medium text-on-surface-variant">消息分类</p>
+            <div class="flex flex-wrap gap-1.5">
+              <MChip
+                v-for="opt in MESSAGE_CATEGORY_OPTIONS"
+                :key="opt.value"
+                variant="filter"
+                :label="opt.label"
+                :selected="messageCategory === opt.value"
+                @update:selected="selectMessageCategory(opt.value)"
+              />
+            </div>
+          </div>
+
+          <div class="space-y-2">
+            <p class="typescale-label-md font-medium text-on-surface-variant">阅读状态</p>
+            <div class="flex flex-wrap gap-1.5">
+              <MChip
+                variant="filter"
+                label="仅看未读"
+                :selected="messageUnreadOnly"
+                @update:selected="toggleMessageUnreadOnly"
+              />
+            </div>
+          </div>
+        </div>
       </div>
 
       <!-- 校园动态标签与排序浮层卡片 -->
@@ -1837,8 +2154,13 @@ onUnmounted(() => {
   anchor-name: --dynamics-filter-trigger;
 }
 
+.messages-filter-trigger {
+  anchor-name: --messages-filter-trigger;
+}
+
 .home-filter-popover,
-.dynamics-filter-popover {
+.dynamics-filter-popover,
+.messages-filter-popover {
   opacity: 0;
   transition-property: opacity, transform, display, overlay;
   transition-duration: 0.2s;
@@ -1848,32 +2170,37 @@ onUnmounted(() => {
 
 @media (prefers-reduced-motion: no-preference) {
   .home-filter-popover,
-  .dynamics-filter-popover {
+  .dynamics-filter-popover,
+  .messages-filter-popover {
     transform: translateY(-6px) scale(0.97);
   }
 }
 
 .home-filter-popover:popover-open,
-.dynamics-filter-popover:popover-open {
+.dynamics-filter-popover:popover-open,
+.messages-filter-popover:popover-open {
   opacity: 1;
 }
 
 @starting-style {
   .home-filter-popover:popover-open,
-  .dynamics-filter-popover:popover-open {
+  .dynamics-filter-popover:popover-open,
+  .messages-filter-popover:popover-open {
     opacity: 0;
   }
 }
 
 @media (prefers-reduced-motion: no-preference) {
   .home-filter-popover:popover-open,
-  .dynamics-filter-popover:popover-open {
+  .dynamics-filter-popover:popover-open,
+  .messages-filter-popover:popover-open {
     transform: translateY(0) scale(1);
   }
 
   @starting-style {
     .home-filter-popover:popover-open,
-    .dynamics-filter-popover:popover-open {
+    .dynamics-filter-popover:popover-open,
+    .messages-filter-popover:popover-open {
       transform: translateY(-6px) scale(0.97);
     }
   }
@@ -1897,14 +2224,24 @@ onUnmounted(() => {
     position-area: block-end span-inline-start;
     position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
   }
+
+  .messages-filter-popover {
+    position-anchor: --messages-filter-trigger;
+    inset: auto;
+    margin: 0;
+    margin-block-start: 8px;
+    position-area: block-end span-inline-start;
+    position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
+  }
 }
 
 @supports not (position-area: block-end) {
   .home-filter-popover,
-  .dynamics-filter-popover {
+  .dynamics-filter-popover,
+  .messages-filter-popover {
     position: fixed;
     inset: auto;
-    top: 4.5rem;
+    top: calc(var(--topbar-height, 64px) + 8px);
     right: 1rem;
     margin: 0;
   }
@@ -1912,18 +2249,24 @@ onUnmounted(() => {
 
 @media (max-width: 639px) {
   .home-filter-popover,
-  .dynamics-filter-popover {
+  .dynamics-filter-popover,
+  .messages-filter-popover {
     position: fixed;
     position-anchor: none;
     position-area: none;
-    inset: 0;
-    margin: auto;
+    inset: auto;
+    top: calc(var(--topbar-height, 108px) + 8px);
+    left: 0;
+    right: 0;
+    margin-inline: auto;
+    max-height: calc(100dvh - var(--topbar-height, 108px) - 24px);
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .home-filter-popover,
-  .dynamics-filter-popover {
+  .dynamics-filter-popover,
+  .messages-filter-popover {
     transition-duration: 0.1s;
   }
 }

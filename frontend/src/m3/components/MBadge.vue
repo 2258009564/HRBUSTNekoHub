@@ -24,7 +24,7 @@ const text = computed(() => {
     <span
       v-if="show && (dot || text)"
       :class="[
-        'absolute -top-1 -right-1 flex items-center justify-center rounded-full bg-error typescale-label-sm text-on-error',
+        'pointer-events-none absolute -top-1 -right-1 z-10 flex items-center justify-center rounded-full bg-error typescale-label-sm tabular-nums text-on-error',
         dot ? 'h-2.5 w-2.5' : 'h-4 min-w-4 px-1',
       ]"
       :aria-label="dot ? '有新内容' : `${text} 条`"

@@ -416,3 +416,30 @@ export interface ModerationLogItem {
   reason: string
   created_at: string
 }
+
+export type AnnouncementLevel = 'info' | 'important' | 'feature'
+
+export interface AnnouncementItem {
+  id: number
+  title: string
+  content: string
+  level: AnnouncementLevel
+  is_pinned: boolean
+  is_published: boolean
+  published_at?: string | null
+  created_by: number
+  created_at: string
+  updated_at: string
+}
+
+export interface AdminSentNotificationItem {
+  id: number
+  recipient_id: number
+  recipient_nickname: string
+  recipient_email: string
+  title: string
+  content: string
+  is_read: boolean
+  created_by_admin_id?: number | null
+  created_at: string
+}

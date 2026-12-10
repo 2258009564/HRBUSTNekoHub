@@ -494,6 +494,11 @@ func (h *AdminHandler) HideContent(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"message": "目标内容当前已处于隐藏状态"})
 		return
 	}
+	if h.notifSvc != nil {
+		if ownerID, title, extra := lookupModerationTargetOwner(h.db, req.TargetType, req.TargetID); ownerID != 0 {
+			h.notifSvc.NotifyModerationAction(c.Request.Context(), ownerID, admin.ID, req.TargetType, req.TargetID, title, model.ModerationActionHide, reason, extra)
+		}
+	}
 	c.JSON(http.StatusOK, gin.H{"message": "已临时隐藏该内容（可在管理端随时恢复）"})
 }
 
@@ -532,7 +537,43 @@ func (h *AdminHandler) RestoreContent(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"message": "目标内容已处于公开状态"})
 		return
 	}
+	if h.notifSvc != nil {
+		if ownerID, title, extra := lookupModerationTargetOwner(h.db, req.TargetType, req.TargetID); ownerID != 0 {
+			h.notifSvc.NotifyModerationAction(c.Request.Context(), ownerID, admin.ID, req.TargetType, req.TargetID, title, model.ModerationActionRestore, note, extra)
+		}
+	}
 	c.JSON(http.StatusOK, gin.H{"message": "已恢复为正常可见状态"})
+}
+
+func lookupModerationTargetOwner(db *gorm.DB, targetType string, targetID uint) (uint, string, map[string]any) {
+	switch targetType {
+	case model.ModerationTargetMaterial:
+		var m model.Material
+		if err := db.Select("id, uploader_id, title").First(&m, targetID).Error; err == nil {
+			return m.UploaderID, m.Title, map[string]any{"material_id": m.ID}
+		}
+	case model.ModerationTargetComment:
+		var cmt model.Comment
+		if err := db.Select("id, user_id, material_id, content").First(&cmt, targetID).Error; err == nil {
+			return cmt.UserID, cmt.Content, map[string]any{"material_id": cmt.MaterialID, "comment_id": cmt.ID}
+		}
+	case model.ModerationTargetDynamic:
+		var d model.DynamicPost
+		if err := db.Select("id, user_id, content").First(&d, targetID).Error; err == nil {
+			return d.UserID, d.Content, map[string]any{"dynamic_id": d.ID}
+		}
+	case model.ModerationTargetDynamicComment:
+		var dc model.DynamicComment
+		if err := db.Select("id, user_id, dynamic_id, content").First(&dc, targetID).Error; err == nil {
+			return dc.UserID, dc.Content, map[string]any{"dynamic_id": dc.DynamicID, "dynamic_comment_id": dc.ID}
+		}
+	case model.ModerationTargetCollection:
+		var col model.Collection
+		if err := db.Select("id, user_id, title").First(&col, targetID).Error; err == nil {
+			return col.UserID, col.Title, map[string]any{"collection_id": col.ID}
+		}
+	}
+	return 0, "", nil
 }
 
 type batchRestoreItem struct {

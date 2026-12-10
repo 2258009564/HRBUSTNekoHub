@@ -15,6 +15,7 @@ const navItems: MNavItem[] = [
   { value: 'moderation', label: '审核与隐藏', icon: 'visibility_off' },
   { value: 'audit-logs', label: '审计日志', icon: 'history' },
   { value: 'featured', label: '精选管理', icon: 'workspace_premium' },
+  { value: 'announcements', label: '公告与站内信', icon: 'campaign' },
   { value: 'materials', label: '资料管理', icon: 'description' },
   { value: 'users', label: '用户', icon: 'group' },
   { value: 'buckets', label: '存储池', icon: 'database' },

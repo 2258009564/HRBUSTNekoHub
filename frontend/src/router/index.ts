@@ -61,6 +61,12 @@ const router = createRouter({
       component: () => import('../views/ProfileView.vue'),
       meta: { title: '设置' },
     },
+    {
+      path: '/messages',
+      name: 'messages',
+      component: () => import('../views/MessagesView.vue'),
+      meta: { title: '消息中心' },
+    },
     ...(import.meta.env.DEV
       ? [
           {

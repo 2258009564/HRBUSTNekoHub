@@ -69,6 +69,9 @@ func main() {
 		&model.DynamicCommentLike{},
 		&model.ModerationLog{},
 		&model.AuditLog{},
+		&model.Announcement{},
+		&model.AnnouncementRead{},
+		&model.Notification{},
 	); err != nil {
 		logger.Error("auto migrate failed", "error", err)
 		os.Exit(1)

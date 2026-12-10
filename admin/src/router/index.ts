@@ -43,6 +43,12 @@ const router = createRouter({
           meta: { title: '精选管理' },
         },
         {
+          path: 'announcements',
+          name: 'announcements',
+          component: () => import('../views/AnnouncementsView.vue'),
+          meta: { title: '公告与站内信' },
+        },
+        {
           path: 'materials',
           name: 'materials',
           component: () => import('../views/MaterialsView.vue'),

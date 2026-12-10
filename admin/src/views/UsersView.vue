@@ -1,6 +1,12 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { listUsers, setUserBanned, setUserFeaturedAuthor, setUserVerified } from '../api/admin'
+import {
+  listUsers,
+  sendAdminNotification,
+  setUserBanned,
+  setUserFeaturedAuthor,
+  setUserVerified,
+} from '../api/admin'
 import { usePagedList } from '../composables/usePagedList'
 import {
   MBanner,
@@ -13,6 +19,7 @@ import {
   MSearchBar,
   MSegmentedButton,
   MStatusPill,
+  MTextarea,
   MTextField,
   useDebouncedFn,
   useSnackbar,
@@ -164,6 +171,57 @@ async function submit() {
 }
 
 onMounted(() => list.load())
+
+const noticeDialog = ref<{
+  open: boolean
+  user: User | null
+  title: string
+  content: string
+  sending: boolean
+  error: string
+}>({
+  open: false,
+  user: null,
+  title: '',
+  content: '',
+  sending: false,
+  error: '',
+})
+
+function openNoticeDialog(user: User) {
+  noticeDialog.value = {
+    open: true,
+    user,
+    title: '',
+    content: '',
+    sending: false,
+    error: '',
+  }
+}
+
+async function submitQuickNotice() {
+  const target = noticeDialog.value.user
+  if (!target) return
+  if (!noticeDialog.value.title.trim() || !noticeDialog.value.content.trim()) {
+    noticeDialog.value.error = '请填写站内信标题与正文'
+    return
+  }
+  noticeDialog.value.sending = true
+  noticeDialog.value.error = ''
+  try {
+    await sendAdminNotification({
+      recipient_ids: [target.id],
+      title: noticeDialog.value.title.trim(),
+      content: noticeDialog.value.content.trim(),
+    })
+    snackbar.show(`已向 ${target.nickname} 发送官方站内信`)
+    noticeDialog.value.open = false
+  } catch (err) {
+    noticeDialog.value.error = (err as Error).message || '发送失败'
+  } finally {
+    noticeDialog.value.sending = false
+  }
+}
 </script>
 
 <template>
@@ -242,6 +300,14 @@ onMounted(() => list.load())
             {{ row.is_verified ? (row.is_banned ? '封禁锁定' : '撤销认证') : '手动认证' }}
           </MButton>
           <MButton
+            variant="text"
+            size="s"
+            icon="mail"
+            @click="openNoticeDialog(row as User)"
+          >
+            发站内信
+          </MButton>
+          <MButton
             v-if="row.role !== 'admin'"
             variant="text"
             size="s"
@@ -311,6 +377,39 @@ onMounted(() => list.load())
           @click="submit"
         >
           确认
+        </MButton>
+      </template>
+    </MDialog>
+
+    <MDialog
+      v-model:open="noticeDialog.open"
+      :title="`发送站内信给 ${noticeDialog.user?.nickname || ''}`"
+      icon="mail"
+    >
+      <div class="space-y-3">
+        <MTextField
+          v-model="noticeDialog.title"
+          label="通知标题"
+          placeholder="请输入站内信标题"
+          :maxlength="160"
+        />
+        <MTextarea
+          v-model="noticeDialog.content"
+          label="通知正文"
+          placeholder="请输入单向官方通知内容（用户不可回复）"
+          :rows="4"
+        />
+        <MBanner v-if="noticeDialog.error" tone="error">{{ noticeDialog.error }}</MBanner>
+      </div>
+      <template #actions>
+        <MButton variant="text" @click="noticeDialog.open = false">取消</MButton>
+        <MButton
+          variant="filled"
+          icon="send"
+          :loading="noticeDialog.sending"
+          @click="submitQuickNotice"
+        >
+          发送
         </MButton>
       </template>
     </MDialog>
