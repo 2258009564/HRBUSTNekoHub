@@ -4,10 +4,12 @@ import { useRoute, useRouter } from 'vue-router'
 import { apiRequest, resolveApiUrl } from '../api/client'
 import DeleteMaterialDialog from '../components/DeleteMaterialDialog.vue'
 import EditMaterialDialog from '../components/EditMaterialDialog.vue'
+import InfiniteScrollFooter from '../components/InfiniteScrollFooter.vue'
 import LinkCourseDialog from '../components/LinkCourseDialog.vue'
 import OutdatedDialog from '../components/OutdatedDialog.vue'
 import ReportDialog from '../components/ReportDialog.vue'
 import ShareDialog from '../components/ShareDialog.vue'
+import { useInfiniteScroll } from '../composables/useInfiniteScroll'
 import {
   MAvatar,
   MBanner,
@@ -17,11 +19,11 @@ import {
   MEmptyState,
   MIcon,
   MIconButton,
-  MPagination,
   MSkeleton,
   MStatusPill,
   MTag,
   MTooltip,
+  isAbortError,
   useLatestRequest,
   useSnackbar,
 } from '../m3'
@@ -42,8 +44,14 @@ const pageSize = 20
 
 const materials = ref<Material[]>([])
 const total = ref(0)
+const currentPage = ref(1)
+const hasMore = ref(true)
 const loading = ref(true)
+const loadingMore = ref(false)
 const loadError = ref('')
+const loadMoreError = ref('')
+const footerRef = ref<InstanceType<typeof InfiniteScrollFooter> | null>(null)
+const sentinelEl = computed(() => footerRef.value?.sentinelRef ?? null)
 const majorCourses = ref<Course[]>([])
 const courseChipsRef = ref<HTMLElement | null>(null)
 const courseBarExpanded = ref(false)
@@ -125,11 +133,6 @@ const sortBy = computed(() => {
   const s = typeof route.query.sort === 'string' ? route.query.sort : 'latest'
   return s === 'hot' || s === 'likes' ? s : 'latest'
 })
-const page = computed(() => {
-  const n = parseOptionalInt(route.query.page)
-  return n !== null && n >= 1 ? n : 1
-})
-const pageCount = computed(() => Math.max(1, Math.ceil(total.value / pageSize)))
 
 const hasActiveFilters = computed(
   () =>
@@ -286,12 +289,12 @@ async function loadCollectionMeta() {
   }
 }
 
-async function loadMaterials() {
-  loading.value = true
-  catalog.materialsLoading = true
-  loadError.value = ''
+let requestGen = 0
+let loadMoreController: AbortController | null = null
+
+function buildMaterialParams(targetPage: number): URLSearchParams {
   const params = new URLSearchParams({
-    page: String(page.value),
+    page: String(targetPage),
     page_size: String(pageSize),
     category: activeCategory.value,
   })
@@ -309,6 +312,22 @@ async function loadMaterials() {
   if (outdatedFilter.value) params.set('outdated', outdatedFilter.value)
   if (sortBy.value !== 'latest') params.set('sort', sortBy.value)
   if (keyword.value.trim()) params.set('q', keyword.value.trim())
+  return params
+}
+
+async function loadMaterials() {
+  requestGen += 1
+  loadMoreController?.abort()
+  loadMoreController = null
+  loadingMore.value = false
+  loadMoreError.value = ''
+  currentPage.value = 1
+  hasMore.value = true
+
+  loading.value = true
+  catalog.materialsLoading = true
+  loadError.value = ''
+  const params = buildMaterialParams(1)
 
   try {
     const res = await latest.run((signal) =>
@@ -318,6 +337,7 @@ async function loadMaterials() {
     materials.value = res.items
     total.value = res.total
     catalog.materialsTotal = res.total
+    hasMore.value = res.items.length >= pageSize && materials.value.length < res.total
     loading.value = false
     catalog.materialsLoading = false
   } catch (error) {
@@ -326,6 +346,48 @@ async function loadMaterials() {
     loadError.value = (error as Error).message || '加载资料失败'
   }
 }
+
+async function loadMoreMaterials() {
+  if (loading.value || loadingMore.value || !hasMore.value) return
+  const gen = requestGen
+  const nextPage = currentPage.value + 1
+  loadingMore.value = true
+  loadMoreError.value = ''
+  loadMoreController?.abort()
+  const controller = new AbortController()
+  loadMoreController = controller
+
+  try {
+    const params = buildMaterialParams(nextPage)
+    const res = await apiRequest<MaterialPage>(`/api/materials?${params.toString()}`, {
+      signal: controller.signal,
+    })
+    if (gen !== requestGen) return
+    const existingIds = new Set(materials.value.map((m) => m.id))
+    const appended = res.items.filter((m) => !existingIds.has(m.id))
+    if (appended.length > 0) {
+      materials.value = [...materials.value, ...appended]
+    }
+    currentPage.value = nextPage
+    total.value = res.total
+    catalog.materialsTotal = res.total
+    hasMore.value = res.items.length >= pageSize && materials.value.length < res.total
+  } catch (error) {
+    if (isAbortError(error) || gen !== requestGen) return
+    loadMoreError.value = (error as Error).message || '加载更多资料失败'
+  } finally {
+    if (gen === requestGen) {
+      loadingMore.value = false
+      loadMoreController = null
+    }
+  }
+}
+
+useInfiniteScroll({
+  sentinelRef: sentinelEl,
+  onLoadMore: loadMoreMaterials,
+  enabled: computed(() => !loading.value && !loadingMore.value && hasMore.value && !loadMoreError.value),
+})
 
 /* ------------------------------------------------------------------ 交互 */
 function selectCourse(name: string | null) {
@@ -339,10 +401,6 @@ function selectCollection(colId: number | null) {
 
 function resetAllFilters() {
   router.replace({ query: activeCategory.value === 'major' ? { category: 'major' } : {} })
-}
-
-function goPage(next: number) {
-  setQuery({ page: next > 1 ? next : null })
 }
 
 async function handleDownload(item: Material) {
@@ -518,6 +576,7 @@ async function syncDeepLinkComment() {
 watch(
   () => route.fullPath,
   () => {
+    document.getElementById('main-content')?.scrollTo({ top: 0 })
     loadMaterials()
   },
 )
@@ -703,6 +762,8 @@ onMounted(async () => {
 })
 
 onUnmounted(() => {
+  loadMoreController?.abort()
+  loadMoreController = null
   courseChipsResizeObserver?.disconnect()
   courseChipsResizeObserver = null
   gridResizeObserver?.disconnect()
@@ -1212,11 +1273,15 @@ onUnmounted(() => {
       </div>
     </div>
 
-    <MPagination
-      v-if="pageCount > 1"
-      :page="page"
-      :page-count="pageCount"
-      @update:page="goPage"
+    <InfiniteScrollFooter
+      v-if="!loading && !loadError && materials.length > 0"
+      ref="footerRef"
+      :has-more="hasMore"
+      :loading-more="loadingMore"
+      :has-items="materials.length > 0"
+      :error="loadMoreError"
+      done-text="已加载全部资料"
+      @retry="loadMoreMaterials"
     />
 
     <ReportDialog

@@ -2,6 +2,8 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { apiRequest } from '../api/client'
+import InfiniteScrollFooter from '../components/InfiniteScrollFooter.vue'
+import { useInfiniteScroll } from '../composables/useInfiniteScroll'
 import {
   MBanner,
   MButton,
@@ -10,9 +12,9 @@ import {
   MIcon,
   MIconButton,
   MLoadingIndicator,
-  MPagination,
   MTag,
   MTooltip,
+  isAbortError,
   useSnackbar,
   type IconName,
 } from '../m3'
@@ -43,10 +45,6 @@ const notifCategory = computed<'all' | NotificationCategory>(() => {
   return 'all'
 })
 const unreadOnly = computed(() => route.query.unread === '1')
-const page = computed(() => {
-  const n = Number(route.query.page)
-  return Number.isInteger(n) && n >= 1 ? n : 1
-})
 const selectedId = computed<number | null>(() => {
   const n = Number(route.query.id)
   return Number.isInteger(n) && n > 0 ? n : null
@@ -65,23 +63,44 @@ function setQuery(patch: Record<string, string | null | undefined>) {
 
 // --- 站内信 ---
 const notifPageSize = 20
+const notifPage = ref(1)
 const notifTotal = ref(0)
+const notifHasMore = ref(true)
 const notifications = ref<NotificationItem[]>([])
 const notifLoading = ref(false)
+const notifLoadingMore = ref(false)
 const notifError = ref('')
+const notifLoadMoreError = ref('')
 
 // --- 平台公告 ---
 const annPageSize = 20
+const annPage = ref(1)
 const annTotal = ref(0)
+const annHasMore = ref(true)
 const announcements = ref<Announcement[]>([])
 const annLoading = ref(false)
+const annLoadingMore = ref(false)
 const annError = ref('')
+const annLoadMoreError = ref('')
+
+const leftListRef = ref<HTMLElement | null>(null)
+const gridFooterRef = ref<InstanceType<typeof InfiniteScrollFooter> | null>(null)
+const asideFooterRef = ref<InstanceType<typeof InfiniteScrollFooter> | null>(null)
+const gridSentinelEl = computed(() => gridFooterRef.value?.sentinelRef ?? null)
+const asideSentinelEl = computed(() => asideFooterRef.value?.sentinelRef ?? null)
 
 const loading = computed(() => (activeTab.value === 'inbox' ? notifLoading.value : annLoading.value))
+const loadingMore = computed(() =>
+  activeTab.value === 'inbox' ? notifLoadingMore.value : annLoadingMore.value,
+)
+const hasMore = computed(() => (activeTab.value === 'inbox' ? notifHasMore.value : annHasMore.value))
 const loadError = computed(() => (activeTab.value === 'inbox' ? notifError.value : annError.value))
-const totalCount = computed(() => (activeTab.value === 'inbox' ? notifTotal.value : annTotal.value))
-const pageSize = computed(() => (activeTab.value === 'inbox' ? notifPageSize : annPageSize))
-const pageCount = computed(() => Math.max(1, Math.ceil(totalCount.value / pageSize.value)))
+const loadMoreError = computed(() =>
+  activeTab.value === 'inbox' ? notifLoadMoreError.value : annLoadMoreError.value,
+)
+const hasItems = computed(() =>
+  activeTab.value === 'inbox' ? orderedNotifications.value.length > 0 : orderedAnnouncements.value.length > 0,
+)
 
 const selectedNotification = computed<NotificationItem | null>(() => {
   if (activeTab.value !== 'inbox' || !selectedId.value) return null
@@ -105,51 +124,144 @@ const orderedAnnouncements = computed(() => {
   return [active, ...announcements.value.filter((a) => a.id !== active.id)]
 })
 
-async function fetchNotifications() {
+let notifGen = 0
+let notifController: AbortController | null = null
+let annGen = 0
+let annController: AbortController | null = null
+
+async function fetchNotifications(append = false) {
   if (!auth.isLoggedIn) {
+    notifGen += 1
+    notifController?.abort()
+    notifController = null
     notifications.value = []
     notifTotal.value = 0
+    notifPage.value = 1
+    notifHasMore.value = false
+    notifLoading.value = false
+    notifLoadingMore.value = false
+    notifLoadMoreError.value = ''
     return
   }
-  notifLoading.value = true
-  notifError.value = ''
+
+  if (append) {
+    if (notifLoading.value || notifLoadingMore.value || !notifHasMore.value) return
+    notifLoadingMore.value = true
+    notifLoadMoreError.value = ''
+  } else {
+    notifGen += 1
+    notifController?.abort()
+    notifController = null
+    notifPage.value = 1
+    notifHasMore.value = true
+    notifLoading.value = true
+    notifLoadingMore.value = false
+    notifError.value = ''
+    notifLoadMoreError.value = ''
+  }
+
+  const gen = notifGen
+  const targetPage = append ? notifPage.value + 1 : 1
+  const controller = new AbortController()
+  notifController = controller
+
   try {
     const params = new URLSearchParams({
-      page: String(page.value),
+      page: String(targetPage),
       page_size: String(notifPageSize),
     })
     if (notifCategory.value !== 'all') params.set('category', notifCategory.value)
     if (unreadOnly.value) params.set('unread_only', 'true')
     const res = await apiRequest<{ items: NotificationItem[]; total: number }>(
       `/api/notifications?${params.toString()}`,
+      { signal: controller.signal },
     )
-    notifications.value = res.items ?? []
+    if (gen !== notifGen) return
+    const items = res.items ?? []
+    if (append) {
+      const existingIds = new Set(notifications.value.map((n) => n.id))
+      const appended = items.filter((n) => !existingIds.has(n.id))
+      if (appended.length > 0) {
+        notifications.value = [...notifications.value, ...appended]
+      }
+      notifPage.value = targetPage
+    } else {
+      notifications.value = items
+      notifPage.value = 1
+    }
     notifTotal.value = res.total ?? 0
+    notifHasMore.value = items.length >= notifPageSize && notifications.value.length < notifTotal.value
   } catch (err) {
-    notifError.value = (err as Error).message || '加载站内信失败'
+    if (isAbortError(err) || gen !== notifGen) return
+    const msg = (err as Error).message || '加载站内信失败'
+    if (append) notifLoadMoreError.value = msg
+    else notifError.value = msg
   } finally {
-    notifLoading.value = false
+    if (gen === notifGen) {
+      notifLoading.value = false
+      notifLoadingMore.value = false
+      notifController = null
+    }
   }
 }
 
-async function fetchAnnouncements() {
-  annLoading.value = true
-  annError.value = ''
+async function fetchAnnouncements(append = false) {
+  if (append) {
+    if (annLoading.value || annLoadingMore.value || !annHasMore.value) return
+    annLoadingMore.value = true
+    annLoadMoreError.value = ''
+  } else {
+    annGen += 1
+    annController?.abort()
+    annController = null
+    annPage.value = 1
+    annHasMore.value = true
+    annLoading.value = true
+    annLoadingMore.value = false
+    annError.value = ''
+    annLoadMoreError.value = ''
+  }
+
+  const gen = annGen
+  const targetPage = append ? annPage.value + 1 : 1
+  const controller = new AbortController()
+  annController = controller
+
   try {
     const params = new URLSearchParams({
-      page: String(page.value),
+      page: String(targetPage),
       page_size: String(annPageSize),
     })
     const res = await apiRequest<{ items: Announcement[]; total: number }>(
       `/api/announcements?${params.toString()}`,
-      { skipUnauthorized: true },
+      { skipUnauthorized: true, signal: controller.signal },
     )
-    announcements.value = res.items ?? []
+    if (gen !== annGen) return
+    const items = res.items ?? []
+    if (append) {
+      const existingIds = new Set(announcements.value.map((a) => a.id))
+      const appended = items.filter((a) => !existingIds.has(a.id))
+      if (appended.length > 0) {
+        announcements.value = [...announcements.value, ...appended]
+      }
+      annPage.value = targetPage
+    } else {
+      announcements.value = items
+      annPage.value = 1
+    }
     annTotal.value = res.total ?? 0
+    annHasMore.value = items.length >= annPageSize && announcements.value.length < annTotal.value
   } catch (err) {
-    annError.value = (err as Error).message || '加载平台公告失败'
+    if (isAbortError(err) || gen !== annGen) return
+    const msg = (err as Error).message || '加载平台公告失败'
+    if (append) annLoadMoreError.value = msg
+    else annError.value = msg
   } finally {
-    annLoading.value = false
+    if (gen === annGen) {
+      annLoading.value = false
+      annLoadingMore.value = false
+      annController = null
+    }
   }
 }
 
@@ -180,11 +292,36 @@ async function loadAnnouncementDetail(id: number) {
 
 function loadActiveTab() {
   if (activeTab.value === 'inbox') {
-    void fetchNotifications()
+    void fetchNotifications(false)
   } else {
-    void fetchAnnouncements()
+    void fetchAnnouncements(false)
   }
 }
+
+function loadMoreActiveTab() {
+  if (activeTab.value === 'inbox') {
+    void fetchNotifications(true)
+  } else {
+    void fetchAnnouncements(true)
+  }
+}
+
+const infiniteEnabled = computed(
+  () => !loading.value && !loadingMore.value && hasMore.value && !loadMoreError.value,
+)
+
+useInfiniteScroll({
+  sentinelRef: gridSentinelEl,
+  onLoadMore: loadMoreActiveTab,
+  enabled: infiniteEnabled,
+})
+
+useInfiniteScroll({
+  sentinelRef: asideSentinelEl,
+  onLoadMore: loadMoreActiveTab,
+  enabled: infiniteEnabled,
+  root: leftListRef,
+})
 
 async function markNotificationRead(item: NotificationItem) {
   if (item.is_read) return
@@ -225,10 +362,6 @@ async function openAnnouncementDetail(item: Announcement) {
 function closeDetail() {
   selectedAnnouncement.value = null
   setQuery({ id: null })
-}
-
-function setPage(nextPage: number) {
-  setQuery({ page: nextPage > 1 ? String(nextPage) : null, id: null })
 }
 
 async function deleteNotification(item: NotificationItem) {
@@ -351,8 +484,9 @@ function handleExternalRefresh() {
 }
 
 watch(
-  [activeTab, notifCategory, unreadOnly, page, () => auth.isLoggedIn],
+  [activeTab, notifCategory, unreadOnly, () => auth.isLoggedIn],
   () => {
+    document.getElementById('main-content')?.scrollTo({ top: 0 })
     loadActiveTab()
   },
 )
@@ -380,6 +514,10 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+  notifController?.abort()
+  notifController = null
+  annController?.abort()
+  annController = null
   window.removeEventListener('nekohub:messages-refresh', handleExternalRefresh)
 })
 </script>
@@ -569,9 +707,15 @@ onUnmounted(() => {
         </div>
       </div>
 
-      <div v-if="pageCount > 1" class="flex justify-center pt-4">
-        <MPagination :page="page" :page-count="pageCount" @update:page="setPage" />
-      </div>
+      <InfiniteScrollFooter
+        ref="gridFooterRef"
+        :has-more="hasMore"
+        :loading-more="loadingMore"
+        :has-items="hasItems"
+        :error="loadMoreError"
+        :done-text="activeTab === 'inbox' ? '已加载全部站内信' : '已加载全部公告'"
+        @retry="loadMoreActiveTab"
+      />
     </template>
 
     <!-- 模式二：进入详情 -> PC 左列表 + 右详情；移动端仅显示次级详情页 -->
@@ -580,7 +724,10 @@ onUnmounted(() => {
       class="grid grid-cols-1 gap-5 md:grid-cols-[360px_minmax(0,1fr)] lg:grid-cols-[420px_minmax(0,1fr)]"
     >
       <!-- 左侧列表 -->
-      <aside class="-m-1.5 hidden space-y-3 p-1.5 md:block md:max-h-[calc(100dvh-7.5rem)] md:overflow-y-auto md:overscroll-contain">
+      <aside
+        ref="leftListRef"
+        class="-m-1.5 hidden space-y-3 p-1.5 md:block md:max-h-[calc(100dvh-7.5rem)] md:overflow-y-auto md:overscroll-contain"
+      >
         <template v-if="activeTab === 'inbox'">
           <MCard
             v-for="item in orderedNotifications"
@@ -645,9 +792,16 @@ onUnmounted(() => {
           </MCard>
         </template>
 
-        <div v-if="pageCount > 1" class="flex justify-center pt-2">
-          <MPagination :page="page" :page-count="pageCount" @update:page="setPage" />
-        </div>
+        <InfiniteScrollFooter
+          ref="asideFooterRef"
+          compact
+          :has-more="hasMore"
+          :loading-more="loadingMore"
+          :has-items="hasItems"
+          :error="loadMoreError"
+          :done-text="activeTab === 'inbox' ? '已加载全部站内信' : '已加载全部公告'"
+          @retry="loadMoreActiveTab"
+        />
       </aside>
 
       <!-- 右侧详情 -->

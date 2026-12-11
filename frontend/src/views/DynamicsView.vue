@@ -1,18 +1,21 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { apiRequest } from '../api/client'
 import DynamicCard from '../components/DynamicCard.vue'
 import DynamicDetailPanel from '../components/DynamicDetailPanel.vue'
+import InfiniteScrollFooter from '../components/InfiniteScrollFooter.vue'
 import ReportDialog from '../components/ReportDialog.vue'
 import ShareDialog from '../components/ShareDialog.vue'
+import { useInfiniteScroll } from '../composables/useInfiniteScroll'
 import {
   MBanner,
   MButton,
   MDialog,
   MEmptyState,
   MLoadingIndicator,
-  MPagination,
+  isAbortError,
+  useLatestRequest,
   useSnackbar,
 } from '../m3'
 import { useAuthStore } from '../stores/auth'
@@ -27,8 +30,16 @@ const pageSize = 20
 
 const items = ref<DynamicPostItem[]>([])
 const total = ref(0)
+const currentPage = ref(1)
+const hasMore = ref(true)
 const loading = ref(true)
+const loadingMore = ref(false)
 const loadError = ref('')
+const loadMoreError = ref('')
+const gridFooterRef = ref<InstanceType<typeof InfiniteScrollFooter> | null>(null)
+const asideFooterRef = ref<InstanceType<typeof InfiniteScrollFooter> | null>(null)
+const gridSentinelEl = computed(() => gridFooterRef.value?.sentinelRef ?? null)
+const asideSentinelEl = computed(() => asideFooterRef.value?.sentinelRef ?? null)
 
 // 详情状态（支持 /dynamics/:id 与兼容旧 ?dynamic=id）
 const selectedDetail = ref<DynamicPostItem | null>(null)
@@ -45,10 +56,6 @@ const reportingPost = ref<DynamicPostItem | null>(null)
 const keyword = computed(() => (typeof route.query.q === 'string' ? route.query.q.trim() : ''))
 const selectedTag = computed(() => (typeof route.query.tag === 'string' ? route.query.tag.trim() : ''))
 const sortBy = computed<'latest' | 'hot'>(() => (route.query.sort === 'hot' ? 'hot' : 'latest'))
-const page = computed(() => {
-  const n = Number(route.query.page)
-  return Number.isInteger(n) && n >= 1 ? n : 1
-})
 
 const selectedId = computed<number | null>(() => {
   const paramId = Number(route.params.id)
@@ -58,7 +65,6 @@ const selectedId = computed<number | null>(() => {
 })
 
 const isDetailMode = computed(() => selectedId.value !== null)
-const pageCount = computed(() => Math.max(1, Math.ceil(total.value / pageSize)))
 
 // 选中动态时，将其置顶到左侧列表第一位并高亮
 const orderedItems = computed(() => {
@@ -76,27 +82,100 @@ const shareUrl = computed(() =>
     : '',
 )
 
-async function loadDynamics() {
-  loading.value = true
-  loadError.value = ''
+const latest = useLatestRequest()
+let requestGen = 0
+let loadMoreController: AbortController | null = null
+
+function buildDynamicParams(targetPage: number): URLSearchParams {
   const params = new URLSearchParams({
-    page: String(page.value),
+    page: String(targetPage),
     page_size: String(pageSize),
     sort: sortBy.value,
   })
   if (keyword.value) params.set('q', keyword.value)
   if (selectedTag.value) params.set('tag', selectedTag.value)
+  return params
+}
+
+async function loadDynamics() {
+  requestGen += 1
+  loadMoreController?.abort()
+  loadMoreController = null
+  loadingMore.value = false
+  loadMoreError.value = ''
+  currentPage.value = 1
+  hasMore.value = true
+
+  loading.value = true
+  loadError.value = ''
+  const params = buildDynamicParams(1)
 
   try {
-    const res = await apiRequest<DynamicPage>(`/api/dynamics?${params.toString()}`)
+    const res = await latest.run((signal) =>
+      apiRequest<DynamicPage>(`/api/dynamics?${params.toString()}`, { signal }),
+    )
+    if (res === undefined) return
     items.value = res.items
     total.value = res.total
-  } catch (e) {
-    loadError.value = (e as Error).message || '加载校园动态失败'
-  } finally {
+    hasMore.value = res.items.length >= pageSize && items.value.length < res.total
     loading.value = false
+  } catch (e) {
+    loading.value = false
+    loadError.value = (e as Error).message || '加载校园动态失败'
   }
 }
+
+async function loadMoreDynamics() {
+  if (loading.value || loadingMore.value || !hasMore.value) return
+  const gen = requestGen
+  const nextPage = currentPage.value + 1
+  loadingMore.value = true
+  loadMoreError.value = ''
+  loadMoreController?.abort()
+  const controller = new AbortController()
+  loadMoreController = controller
+
+  try {
+    const params = buildDynamicParams(nextPage)
+    const res = await apiRequest<DynamicPage>(`/api/dynamics?${params.toString()}`, {
+      signal: controller.signal,
+    })
+    if (gen !== requestGen) return
+    const existingIds = new Set(items.value.map((d) => d.id))
+    const appended = res.items.filter((d) => !existingIds.has(d.id))
+    if (appended.length > 0) {
+      items.value = [...items.value, ...appended]
+    }
+    currentPage.value = nextPage
+    total.value = res.total
+    hasMore.value = res.items.length >= pageSize && items.value.length < res.total
+  } catch (e) {
+    if (isAbortError(e) || gen !== requestGen) return
+    loadMoreError.value = (e as Error).message || '加载更多动态失败'
+  } finally {
+    if (gen === requestGen) {
+      loadingMore.value = false
+      loadMoreController = null
+    }
+  }
+}
+
+const infiniteEnabled = computed(
+  () => !loading.value && !loadingMore.value && hasMore.value && !loadMoreError.value,
+)
+
+useInfiniteScroll({
+  sentinelRef: gridSentinelEl,
+  onLoadMore: loadMoreDynamics,
+  enabled: infiniteEnabled,
+})
+
+useInfiniteScroll({
+  sentinelRef: asideSentinelEl,
+  onLoadMore: loadMoreDynamics,
+  enabled: infiniteEnabled,
+  root: leftListRef,
+})
 
 async function loadSelectedDetail(id: number) {
   const existing = items.value.find((d) => d.id === id)
@@ -119,8 +198,9 @@ async function loadSelectedDetail(id: number) {
 }
 
 watch(
-  [keyword, selectedTag, sortBy, page],
+  [keyword, selectedTag, sortBy],
   () => {
+    document.getElementById('main-content')?.scrollTo({ top: 0 })
     void loadDynamics()
   },
 )
@@ -147,16 +227,6 @@ function openDetail(post: DynamicPostItem) {
 
 function closeDetail() {
   router.push({ path: '/dynamics', query: route.query })
-}
-
-function setPage(nextPage: number) {
-  const next: Record<string, string> = {}
-  for (const [k, v] of Object.entries(route.query)) {
-    if (k === 'page' || typeof v !== 'string' || !v) continue
-    next[k] = v
-  }
-  if (nextPage > 1) next.page = String(nextPage)
-  router.replace({ query: next })
 }
 
 function goToPublish() {
@@ -202,6 +272,11 @@ async function confirmDeleteDynamic() {
 
 onMounted(() => {
   void loadDynamics()
+})
+
+onUnmounted(() => {
+  loadMoreController?.abort()
+  loadMoreController = null
 })
 </script>
 
@@ -252,9 +327,15 @@ onMounted(() => {
         </div>
       </div>
 
-      <div v-if="pageCount > 1" class="flex justify-center pt-4">
-        <MPagination :page="page" :page-count="pageCount" @update:page="setPage" />
-      </div>
+      <InfiniteScrollFooter
+        ref="gridFooterRef"
+        :has-more="hasMore"
+        :loading-more="loadingMore"
+        :has-items="orderedItems.length > 0"
+        :error="loadMoreError"
+        done-text="已加载全部动态"
+        @retry="loadMoreDynamics"
+      />
     </template>
 
     <!-- 模式二：进入动态详情 -> PC 左列表 + 右详情；移动端仅显示次级详情页 -->
@@ -281,9 +362,16 @@ onMounted(() => {
           @report="reportingPost = $event"
         />
 
-        <div v-if="pageCount > 1" class="flex justify-center pt-2">
-          <MPagination :page="page" :page-count="pageCount" @update:page="setPage" />
-        </div>
+        <InfiniteScrollFooter
+          ref="asideFooterRef"
+          compact
+          :has-more="hasMore"
+          :loading-more="loadingMore"
+          :has-items="orderedItems.length > 0"
+          :error="loadMoreError"
+          done-text="已加载全部动态"
+          @retry="loadMoreDynamics"
+        />
       </aside>
 
       <!-- 右侧详情（含底部内置评论区；移动端作为次级详情页独占） -->

@@ -1,7 +1,9 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { apiRequest, resolveApiUrl } from '../api/client'
+import { useInfiniteScroll } from '../composables/useInfiniteScroll'
+import InfiniteScrollFooter from './InfiniteScrollFooter.vue'
 import ReportDialog from './ReportDialog.vue'
 import {
   MAvatar,
@@ -12,6 +14,7 @@ import {
   MProgressCircular,
   MStatusPill,
   MTag,
+  isAbortError,
   useBackHandler,
   useSnackbar,
 } from '../m3'
@@ -60,10 +63,18 @@ useBackHandler({
     sortPopoverOpen.value = false
   },
 })
+const commentPageSize = 30
 const comments = ref<CommentItem[]>([])
 const total = ref(0)
+const currentPage = ref(1)
+const hasMore = ref(true)
 const loading = ref(false)
+const loadingMore = ref(false)
 const error = ref('')
+const loadMoreError = ref('')
+const commentListRef = ref<HTMLElement | null>(null)
+const footerRef = ref<InstanceType<typeof InfiniteScrollFooter> | null>(null)
+const sentinelEl = computed(() => footerRef.value?.sentinelRef ?? null)
 
 const replyTarget = ref<{ rootId: number; parentId: number; nickname: string } | null>(null)
 const draft = ref('')
@@ -198,17 +209,41 @@ watch(draft, () => {
   syncComposerLayout()
 })
 
+let commentGen = 0
+let commentController: AbortController | null = null
+
+function buildCommentEndpoint(targetPage: number): string {
+  if (!activeTarget.value) return ''
+  return isDynamic.value
+    ? `/api/dynamics/${activeTarget.value.id}/comments?sort=${sort.value}&page=${targetPage}&page_size=${commentPageSize}`
+    : `/api/materials/${activeTarget.value.id}/comments?sort=${sort.value}&page=${targetPage}&page_size=${commentPageSize}`
+}
+
 async function loadComments() {
   if (!activeTarget.value) return
+  commentGen += 1
+  commentController?.abort()
+  commentController = null
+  currentPage.value = 1
+  hasMore.value = true
   loading.value = true
+  loadingMore.value = false
   error.value = ''
+  loadMoreError.value = ''
+
+  const gen = commentGen
+  const controller = new AbortController()
+  commentController = controller
+
   try {
-    const endpoint = isDynamic.value
-      ? `/api/dynamics/${activeTarget.value.id}/comments?sort=${sort.value}&page=1&page_size=50`
-      : `/api/materials/${activeTarget.value.id}/comments?sort=${sort.value}&page=1&page_size=50`
-    const res = await apiRequest<{ items: CommentItem[]; total: number }>(endpoint)
+    const endpoint = buildCommentEndpoint(1)
+    const res = await apiRequest<{ items: CommentItem[]; total: number }>(endpoint, {
+      signal: controller.signal,
+    })
+    if (gen !== commentGen) return
     comments.value = res.items
     total.value = res.total
+    hasMore.value = res.items.length >= commentPageSize && comments.value.length < res.total
     expandedReplies.value = {}
     if (props.highlightCommentId) {
       const visible = comments.value.some(
@@ -224,11 +259,70 @@ async function loadComments() {
       }
     }
   } catch (e) {
+    if (isAbortError(e) || gen !== commentGen) return
     error.value = (e as Error).message || '加载评论失败'
   } finally {
-    loading.value = false
+    if (gen === commentGen) {
+      loading.value = false
+      commentController = null
+    }
   }
 }
+
+async function loadMoreComments() {
+  if (!activeTarget.value || loading.value || loadingMore.value || !hasMore.value) return
+  const gen = commentGen
+  const nextPage = currentPage.value + 1
+  loadingMore.value = true
+  loadMoreError.value = ''
+  commentController?.abort()
+  const controller = new AbortController()
+  commentController = controller
+
+  try {
+    const endpoint = buildCommentEndpoint(nextPage)
+    const res = await apiRequest<{ items: CommentItem[]; total: number }>(endpoint, {
+      signal: controller.signal,
+    })
+    if (gen !== commentGen) return
+    const existingIds = new Set(comments.value.map((c) => c.id))
+    const appended = res.items.filter((c) => !existingIds.has(c.id))
+    if (appended.length > 0) {
+      comments.value = [...comments.value, ...appended]
+    }
+    currentPage.value = nextPage
+    total.value = res.total
+    hasMore.value = res.items.length >= commentPageSize && comments.value.length < res.total
+  } catch (e) {
+    if (isAbortError(e) || gen !== commentGen) return
+    loadMoreError.value = (e as Error).message || '加载更多评论失败'
+  } finally {
+    if (gen === commentGen) {
+      loadingMore.value = false
+      commentController = null
+    }
+  }
+}
+
+useInfiniteScroll({
+  sentinelRef: sentinelEl,
+  onLoadMore: loadMoreComments,
+  enabled: computed(
+    () =>
+      props.open &&
+      Boolean(activeTarget.value) &&
+      !loading.value &&
+      !loadingMore.value &&
+      hasMore.value &&
+      !loadMoreError.value,
+  ),
+  root: commentListRef,
+})
+
+onUnmounted(() => {
+  commentController?.abort()
+  commentController = null
+})
 
 watch(
   () => [props.open, props.material?.id, props.dynamic?.id, sort.value],
@@ -506,7 +600,7 @@ function visibleReplies(root: CommentItem): CommentItem[] {
         {{ targetSubtitle }}
       </p>
 
-      <div class="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain pr-1">
+      <div ref="commentListRef" class="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain pr-1">
         <div v-if="loading" class="flex justify-center py-10">
           <MProgressCircular indeterminate />
         </div>
@@ -752,6 +846,18 @@ function visibleReplies(root: CommentItem): CommentItem[] {
             </div>
           </div>
         </div>
+
+        <InfiniteScrollFooter
+          v-if="!loading && !error && comments.length > 0"
+          ref="footerRef"
+          compact
+          :has-more="hasMore"
+          :loading-more="loadingMore"
+          :has-items="comments.length > 0"
+          :error="loadMoreError"
+          done-text="已加载全部评论"
+          @retry="loadMoreComments"
+        />
       </div>
 
       <!-- 底部输入区（无上方分割线；发送按钮内置于输入框右侧；多行时自动上下换行） -->
