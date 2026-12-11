@@ -86,6 +86,7 @@ export interface CollectionRef {
 
 export interface CollectionSummary {
   id: number
+  parent_id?: number | null
   user_id: number
   scope?: 'personal' | 'public'
   title: string
