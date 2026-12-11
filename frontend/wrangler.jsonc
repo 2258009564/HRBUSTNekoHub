@@ -1,0 +1,14 @@
+// Cloudflare Workers / Pages 静态资源部署配置
+// 目的：显式声明把 `npm run build` 产出的 dist 目录作为纯静态资源发布，
+// 避免 wrangler 在缺少配置时按框架自动识别（被误判为 Hydrogen）而中断构建。
+{
+  "name": "hrbustnekohub",
+  "compatibility_date": "2026-11-01",
+  "assets": {
+    "directory": "./dist",
+    "not_found_handling": "single-page-application"
+  },
+  "observability": {
+    "enabled": true
+  }
+}
