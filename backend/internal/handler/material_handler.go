@@ -735,6 +735,10 @@ type presignUploadReq struct {
 
 // overUploadDailyQuota enforces a rolling 24h per-user upload budget. It counts
 // pending rows too, so repeatedly obtaining presign URLs cannot bypass it.
+// Effective featured authors (IsFeaturedAuthor + verified + not banned, see
+// model.User.IsEffectiveFeaturedAuthor) are exempt from the file-count cap
+// only: the daily total-bytes cap, the single-file size cap and the presign
+// rate limit still apply.
 func (h *MaterialHandler) overUploadDailyQuota(c *gin.Context, user *model.User, size int64) bool {
 	if user == nil || h.cfg == nil || h.db == nil {
 		return false
@@ -753,7 +757,7 @@ func (h *MaterialHandler) overUploadDailyQuota(c *gin.Context, user *model.User,
 		Scan(&agg).Error; err != nil {
 		return false
 	}
-	if h.cfg.UploadDailyMaxFiles > 0 && agg.Count >= int64(h.cfg.UploadDailyMaxFiles) {
+	if !user.IsEffectiveFeaturedAuthor() && h.cfg.UploadDailyMaxFiles > 0 && agg.Count >= int64(h.cfg.UploadDailyMaxFiles) {
 		c.JSON(http.StatusTooManyRequests, gin.H{
 			"error": fmt.Sprintf("过去 24 小时最多上传 %d 个文件，请明天再试", h.cfg.UploadDailyMaxFiles),
 		})
