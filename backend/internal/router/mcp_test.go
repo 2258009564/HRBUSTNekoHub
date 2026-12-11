@@ -1,7 +1,6 @@
 package router
 
 import (
-	"log/slog"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -10,6 +9,7 @@ import (
 	"hrbust-nekohub/internal/model"
 	"hrbust-nekohub/internal/pkg/jwtutil"
 	"hrbust-nekohub/internal/pkg/s3util"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -225,18 +225,18 @@ func TestMCPProtocolSearchLoginAndUploadClosedLoop(t *testing.T) {
 		t.Fatalf("ping failed: %+v", pingResp.Error)
 	}
 
-	// tools/list returns all 21 tools
+	// tools/list includes the full catalog
 	_, listResp := doMCPPost(t, r, sid, "", `{"jsonrpc":"2.0","id":3,"method":"tools/list"}`, http.StatusOK)
 	toolsRaw, _ := listResp.Result["tools"].([]any)
-	if len(toolsRaw) != 21 {
-		t.Fatalf("tools count = %d, want 21", len(toolsRaw))
+	if len(toolsRaw) != 24 {
+		t.Fatalf("tools count = %d, want 24", len(toolsRaw))
 	}
 	var toolNames []string
 	for _, it := range toolsRaw {
 		m, _ := it.(map[string]any)
 		toolNames = append(toolNames, fmt.Sprint(m["name"]))
 	}
-	for _, want := range []string{"auth_status", "auth_login", "auth_logout", "search_materials", "download_material", "presign_upload", "confirm_upload", "update_my_material", "delete_my_material"} {
+	for _, want := range []string{"auth_status", "auth_login", "auth_logout", "search_materials", "download_material", "presign_upload", "confirm_upload", "update_my_material", "delete_my_material", "list_my_collections", "create_personal_collection", "add_personal_collection_items"} {
 		if !slices.Contains(toolNames, want) {
 			t.Fatalf("missing expected tool %q in %v", want, toolNames)
 		}
@@ -371,6 +371,20 @@ func TestMCPProtocolSearchLoginAndUploadClosedLoop(t *testing.T) {
 	}
 	newColID := uint(sc["item"].(map[string]any)["id"].(float64))
 
+	isErr, sc, _ = callMCPTool(t, r, "", "", 101, "list_my_collections", nil)
+	if !isErr {
+		t.Fatalf("list_my_collections accepted anonymous caller: %v", sc)
+	}
+	isErr, sc, _ = callMCPTool(t, r, sid, "", 102, "create_personal_collection", map[string]any{"title": "线代练习合集"})
+	if isErr {
+		t.Fatalf("create_personal_collection failed: %v", sc)
+	}
+	personalID := uint(sc["item"].(map[string]any)["id"].(float64))
+	isErr, sc, _ = callMCPTool(t, r, sid, "", 103, "list_my_collections", nil)
+	if isErr || len(sc["items"].([]any)) != 1 {
+		t.Fatalf("list_my_collections should list personal, not major collections: %v", sc)
+	}
+
 	hash := sha256.Sum256([]byte("unique-mcp-upload"))
 	hexHash := hex.EncodeToString(hash[:])
 	isErr, sc, _ = callMCPTool(t, r, sid, "", 33, "check_duplicate_material", map[string]any{"file_hash": strings.Repeat("a", 64)})
@@ -409,8 +423,25 @@ func TestMCPProtocolSearchLoginAndUploadClosedLoop(t *testing.T) {
 		t.Fatalf("update_my_material failed: isErr=%v sc=%v", isErr, sc)
 	}
 
+	isErr, sc, _ = callMCPTool(t, r, sid, "", 104, "add_personal_collection_items",
+		map[string]any{"collection_id": personalID, "material_ids": []uint{newMatID}})
+	if isErr || sc["added"] != float64(1) {
+		t.Fatalf("add_personal_collection_items failed: %v", sc)
+	}
+	isErr, sc, _ = callMCPTool(t, r, sid, "", 105, "add_personal_collection_items",
+		map[string]any{"collection_id": newColID, "material_ids": []uint{newMatID}})
+	if !isErr {
+		t.Fatalf("personal collection tool accepted a major collection: %v", sc)
+	}
+
 	// Admin's Agent key cannot mutate/delete someone else's material
 	adminKey := issueAgentKey(issueJWT(adminUser), "/api/auth/agent-key", http.StatusCreated)
+	isErr, sc, _ = callMCPTool(t, r, "", adminKey, 106, "add_personal_collection_items",
+		map[string]any{"collection_id": personalID, "material_ids": []uint{newMatID}})
+	if !isErr {
+		t.Fatalf("personal collection tool accepted an administrator's Agent key for another user's collection: %v", sc)
+	}
+
 	isErr, _, _ = callMCPTool(t, r, "", adminKey, 39, "delete_my_material", map[string]any{"material_id": newMatID})
 	if !isErr {
 		t.Fatal("expected foreign delete_my_material via admin key to fail")

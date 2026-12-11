@@ -395,6 +395,15 @@ type collectionBatchItemsReq struct {
 }
 
 func (h *CollectionHandler) AddItems(c *gin.Context) {
+	h.addItems(c, false)
+}
+
+// AddPersonalItems keeps Agent mutations limited to the caller's own personal collections.
+func (h *CollectionHandler) AddPersonalItems(c *gin.Context) {
+	h.addItems(c, true)
+}
+
+func (h *CollectionHandler) addItems(c *gin.Context, personalOnly bool) {
 	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "无效的合集 ID"})
@@ -414,6 +423,10 @@ func (h *CollectionHandler) AddItems(c *gin.Context) {
 			return
 		}
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "查询合集失败"})
+		return
+	}
+	if personalOnly && (col.UserID != user.ID || (col.Scope != model.CollectionScopePersonal && col.Scope != "")) {
+		c.JSON(http.StatusForbidden, gin.H{"error": "只能操作自己的个人合集"})
 		return
 	}
 	if col.UserID != user.ID && user.Role != model.RoleAdmin {

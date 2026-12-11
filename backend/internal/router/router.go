@@ -382,6 +382,9 @@ func registerAgentRoutes(
 		agent.GET("/limits", func(c *gin.Context) {
 			c.JSON(http.StatusOK, gin.H{"max_file_size_bytes": cfg.MaxUploadSizeBytes})
 		})
+		agent.GET("/personal-collections", colH.ListMine)
+		agent.POST("/personal-collections", colH.Create)
+		agent.POST("/personal-collections/:id/items", colH.AddPersonalItems)
 		agent.GET("/mine", matH.ListMine)
 		agent.GET("/collections", colH.ListPublicMajorCollections)
 		agent.POST("/collections", colH.CreatePublicMajorCollection)

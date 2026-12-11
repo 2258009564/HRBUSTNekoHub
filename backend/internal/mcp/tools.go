@@ -256,6 +256,30 @@ func allTools() []toolDef {
 			Annotations: idemp,
 		},
 		{
+			Name:        "list_my_collections",
+			Description: "列出当前账号拥有的个人合集及资料 ID（不是公开专业专题目录）",
+			InputSchema: objSchema(map[string]any{}),
+			Annotations: ro,
+		},
+		{
+			Name:        "create_personal_collection",
+			Description: "创建个人合集，可同时加入自己上传的资料；不同于创建公开专业专题",
+			InputSchema: objSchema(map[string]any{
+				"title":        prop("string", "合集名称"),
+				"description":  prop("string", "合集简介（可选）"),
+				"material_ids": propIntArray("待加入的自有资料 ID 列表（可选）"),
+			}, "title"),
+		},
+		{
+			Name:        "add_personal_collection_items",
+			Description: "批量加入自己上传的资料到指定个人合集，已有的关联不会重复加入",
+			InputSchema: objSchema(map[string]any{
+				"collection_id": prop("integer", "个人合集 ID"),
+				"material_ids":  propIntArray("待加入的自有资料 ID 列表"),
+			}, "collection_id", "material_ids"),
+			Annotations: idemp,
+		},
+		{
 			Name:        "check_duplicate_material",
 			Description: "根据文件 SHA-256 十六进制摘要查重，避免重复上传已有资料",
 			InputSchema: objSchema(map[string]any{
